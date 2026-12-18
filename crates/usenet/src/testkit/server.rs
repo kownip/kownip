@@ -23,7 +23,8 @@ use super::Article;
 pub struct Impairment {
     /// Delay before the greeting and before each AUTHINFO reply.
     pub handshake_delay: Duration,
-    /// Delay before each BODY response.
+    /// Delay from a BODY command's arrival to its response, at least: the delays of
+    /// pipelined commands run side by side, as a round trip does.
     pub response_delay: Duration,
     /// Article body bytes per second per connection; `None` is unlimited.
     pub bandwidth: Option<u64>,
@@ -460,116 +461,141 @@ async fn serve<S: AsyncRead + AsyncWrite>(
     delay(impairment.handshake_delay).await;
     write.write_all(b"200 loopback ready\r\n").await?;
 
-    while let Some(line) = lines.next_line().await? {
-        let (command, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
-        match command.to_ascii_uppercase().as_str() {
-            "AUTHINFO" => {
-                delay(impairment.handshake_delay).await;
-                write.write_all(b"281 authentication accepted\r\n").await?;
-            }
-            "BODY" if remaining == 0 => return write.flush().await,
-            "BODY" => {
-                remaining -= 1;
-                let nth = limit.bodies.fetch_add(1, Ordering::SeqCst);
-                let stall = limit
-                    .behavior
-                    .stall
-                    .filter(|&(stalled, _, _)| stalled == nth);
-                if let Some((_, duration, false)) = stall {
-                    delay(duration).await;
-                }
-                delay(impairment.response_delay).await;
-                let id = arg.trim().trim_start_matches('<').trim_end_matches('>');
-                *limit
-                    .asked
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .entry(id.to_owned())
-                    .or_default() += 1;
-                let hold = limit
-                    .holds
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .remove(id);
-                if let Some(hold) = hold {
-                    let _ = hold.arrived.send(());
-                    let _ = hold.release.await;
-                }
-                let held = limit
-                    .stalls
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .get_mut(id)
-                    .filter(|(left, _, _)| *left > 0)
-                    .map(|(left, duration, stalled)| {
-                        *left -= 1;
-                        *stalled += 1;
-                        *duration
-                    });
-                if let Some(duration) = held {
-                    delay(duration).await;
-                }
-                if let Some(wire) = articles.get(id) {
-                    write
-                        .write_all(format!("222 0 <{id}> body follows\r\n").as_bytes())
-                        .await?;
-                    let mut wire = wire.as_slice();
-                    if let Some((_, duration, true)) = stall {
-                        let (head, tail) = wire.split_at(wire.len() / 2);
-                        write.write_all(head).await?;
-                        write.flush().await?;
-                        delay(duration).await;
-                        wire = tail;
-                    }
-                    if impairment.bandwidth.is_none() && impairment.slow_start.is_none() {
-                        write.write_all(wire).await?;
-                    } else {
-                        // Pace against deadlines so timer rounding does not accumulate.
-                        let start = Instant::now();
-                        let (ramp_start, ramped) = ramp.get_or_insert((start, 0));
-                        let mut sent = 0u128;
-                        for chunk in wire.chunks(BODY_CHUNK) {
-                            write.write_all(chunk).await?;
-                            sent += chunk.len() as u128;
-                            *ramped += chunk.len() as u64;
-                            let mut until = start;
-                            if let Some(rate) = impairment.bandwidth {
-                                let nanos = sent * 1_000_000_000 / u128::from(rate.max(1));
-                                let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
-                                until = until.max(start + Duration::from_nanos(nanos));
-                            }
-                            if let Some(rtt) = impairment.slow_start {
-                                // Round trips for the window to have grown past `ramped`.
-                                #[allow(clippy::cast_precision_loss)]
-                                let rounds = (1.0 + *ramped as f64 / INITIAL_WINDOW as f64).log2();
-                                until = until.max(*ramp_start + rtt.mul_f64(rounds));
-                            }
-                            sleep_until(until).await;
-                        }
-                    }
-                } else {
-                    write.write_all(b"430 no such article\r\n").await?;
-                }
-            }
-            "STAT" => {
-                limit.stats.fetch_add(1, Ordering::SeqCst);
-                delay(impairment.response_delay).await;
-                let id = arg.trim().trim_start_matches('<').trim_end_matches('>');
-                let reply = if articles.contains_key(id) {
-                    format!("223 0 <{id}>\r\n")
-                } else {
-                    "430 no such article\r\n".to_owned()
-                };
-                write.write_all(reply.as_bytes()).await?;
-            }
-            "DATE" => write.write_all(b"111 20261013000000\r\n").await?,
-            "QUIT" => {
-                write.write_all(b"205 closing connection\r\n").await?;
+    // Commands are read as they arrive, so the delay of a pipelined one runs while the
+    // replies before it are sent, as a round trip does.
+    let (arrived, mut commands) = tokio::sync::mpsc::unbounded_channel();
+    let reading = async move {
+        while let Some(line) = lines.next_line().await? {
+            if arrived.send((line, Instant::now())).is_err() {
                 break;
             }
-            _ => write.write_all(b"500 unsupported command\r\n").await?,
         }
-        write.flush().await?;
+        Ok::<(), io::Error>(())
+    };
+    let answering = async {
+        while let Some((line, at)) = commands.recv().await {
+            let (command, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
+            match command.to_ascii_uppercase().as_str() {
+                "AUTHINFO" => {
+                    delay(impairment.handshake_delay).await;
+                    write.write_all(b"281 authentication accepted\r\n").await?;
+                }
+                "BODY" if remaining == 0 => return write.flush().await,
+                "BODY" => {
+                    remaining -= 1;
+                    let nth = limit.bodies.fetch_add(1, Ordering::SeqCst);
+                    let stall = limit
+                        .behavior
+                        .stall
+                        .filter(|&(stalled, _, _)| stalled == nth);
+                    if let Some((_, duration, false)) = stall {
+                        delay(duration).await;
+                    }
+                    // A timer already due still waits for the clock to move on, which a
+                    // paused one does not.
+                    let due = at + impairment.response_delay;
+                    if Instant::now() < due {
+                        sleep_until(due).await;
+                    }
+                    let id = arg.trim().trim_start_matches('<').trim_end_matches('>');
+                    *limit
+                        .asked
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .entry(id.to_owned())
+                        .or_default() += 1;
+                    let hold = limit
+                        .holds
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .remove(id);
+                    if let Some(hold) = hold {
+                        let _ = hold.arrived.send(());
+                        let _ = hold.release.await;
+                    }
+                    let held = limit
+                        .stalls
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .get_mut(id)
+                        .filter(|(left, _, _)| *left > 0)
+                        .map(|(left, duration, stalled)| {
+                            *left -= 1;
+                            *stalled += 1;
+                            *duration
+                        });
+                    if let Some(duration) = held {
+                        delay(duration).await;
+                    }
+                    if let Some(wire) = articles.get(id) {
+                        write
+                            .write_all(format!("222 0 <{id}> body follows\r\n").as_bytes())
+                            .await?;
+                        let mut wire = wire.as_slice();
+                        if let Some((_, duration, true)) = stall {
+                            let (head, tail) = wire.split_at(wire.len() / 2);
+                            write.write_all(head).await?;
+                            write.flush().await?;
+                            delay(duration).await;
+                            wire = tail;
+                        }
+                        if impairment.bandwidth.is_none() && impairment.slow_start.is_none() {
+                            write.write_all(wire).await?;
+                        } else {
+                            // Pace against deadlines so timer rounding does not accumulate.
+                            let start = Instant::now();
+                            let (ramp_start, ramped) = ramp.get_or_insert((start, 0));
+                            let mut sent = 0u128;
+                            for chunk in wire.chunks(BODY_CHUNK) {
+                                write.write_all(chunk).await?;
+                                sent += chunk.len() as u128;
+                                *ramped += chunk.len() as u64;
+                                let mut until = start;
+                                if let Some(rate) = impairment.bandwidth {
+                                    let nanos = sent * 1_000_000_000 / u128::from(rate.max(1));
+                                    let nanos = u64::try_from(nanos).unwrap_or(u64::MAX);
+                                    until = until.max(start + Duration::from_nanos(nanos));
+                                }
+                                if let Some(rtt) = impairment.slow_start {
+                                    // Round trips for the window to have grown past `ramped`.
+                                    #[allow(clippy::cast_precision_loss)]
+                                    let rounds =
+                                        (1.0 + *ramped as f64 / INITIAL_WINDOW as f64).log2();
+                                    until = until.max(*ramp_start + rtt.mul_f64(rounds));
+                                }
+                                sleep_until(until).await;
+                            }
+                        }
+                    } else {
+                        write.write_all(b"430 no such article\r\n").await?;
+                    }
+                }
+                "STAT" => {
+                    limit.stats.fetch_add(1, Ordering::SeqCst);
+                    delay(impairment.response_delay).await;
+                    let id = arg.trim().trim_start_matches('<').trim_end_matches('>');
+                    let reply = if articles.contains_key(id) {
+                        format!("223 0 <{id}>\r\n")
+                    } else {
+                        "430 no such article\r\n".to_owned()
+                    };
+                    write.write_all(reply.as_bytes()).await?;
+                }
+                "DATE" => write.write_all(b"111 20261013000000\r\n").await?,
+                "QUIT" => {
+                    write.write_all(b"205 closing connection\r\n").await?;
+                    break;
+                }
+                _ => write.write_all(b"500 unsupported command\r\n").await?,
+            }
+            write.flush().await?;
+        }
+        write.flush().await
+    };
+    tokio::pin!(reading);
+    tokio::pin!(answering);
+    tokio::select! {
+        result = &mut answering => result,
+        read = &mut reading => { read?; answering.await }
     }
-    write.flush().await
 }

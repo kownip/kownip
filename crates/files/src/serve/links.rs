@@ -42,6 +42,8 @@ pub struct Exports {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     /// Whether `/dav/` is on.
     webdav: Arc<dav::Switch>,
+    /// The roots of `/dav/` beside the library.
+    roots: Vec<Arc<dyn dav::Root>>,
 }
 
 impl Exports {
@@ -56,12 +58,19 @@ impl Exports {
             opener: None,
             now: Arc::new(Timestamp::now),
             webdav: Arc::new(dav::Switch::default()),
+            roots: Vec::new(),
         }
     }
 
     /// Serves `/dav/` while `switch` is on (off by default).
     pub fn with_webdav(mut self, switch: Arc<dav::Switch>) -> Exports {
         self.webdav = switch;
+        self
+    }
+
+    /// Serves `roots` under `/dav/` beside the library.
+    pub fn with_roots(mut self, roots: Vec<Arc<dyn dav::Root>>) -> Exports {
+        self.roots = roots;
         self
     }
 
@@ -102,10 +111,12 @@ impl Exports {
             Arc::clone(&self.counter),
             self.opener.clone(),
         );
+        let mut roots: Vec<Arc<dyn dav::Root>> = vec![Arc::new(library)];
+        roots.extend(self.roots.iter().cloned());
         Arc::new(dav::Dav::new(
             Arc::clone(&self.webdav),
             self.keys.clone(),
-            vec![Arc::new(library)],
+            roots,
             Arc::clone(&self.now),
         ))
         .routes(mux);

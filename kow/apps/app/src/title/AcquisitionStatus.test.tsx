@@ -284,6 +284,30 @@ test('a wait for the Usenet provider: Verifying, the step and the next try, with
   expect(l.querySelector('.acq-bar')).toHaveAttribute('data-bar', 'indeterminate')
 })
 
+test('a release that waits for its turn says so, with no percent and no bar', async () => {
+  for (const [status, step, why] of [['checking', 'Waiting to verify', 'Other releases are checked first'], ['queued', 'Waiting to download', 'Other releases are downloaded first']] as const) {
+    cleanup()
+    const held = grab({ live: { status, total_bytes: 1_400_000_000, remaining_bytes: 700_000_000, eta_seconds: null, message: null, seeding: false, step, step_percent: null } })
+    server(false, at({ grab: held as never }))
+    mount()
+    const l = await lane()
+    expect(l).toHaveTextContent(step)
+    expect(l).toHaveTextContent(why)
+    expect(l).not.toHaveTextContent('%')
+    expect(l.querySelector('.acq-bar')).toBeNull()
+  }
+})
+
+test('a repair and an extraction are named, with their percent', async () => {
+  const work = grab({ live: { status: 'checking', total_bytes: 1_400_000_000, remaining_bytes: 0, eta_seconds: null, message: null, seeding: false, step: 'Extracting', step_percent: 40 } })
+  server(false, at({ grab: work as never }))
+  mount()
+  const l = await lane()
+  expect(l).toHaveTextContent('Extracting')
+  expect(l).toHaveTextContent('Unpacking the archive · 40%')
+  expect(l).not.toHaveTextContent('Verifying')
+})
+
 test('when the search after a failed grab ends, the row does not say Added just now', async () => {
   acquisitionTiming.pollMs = 20
   const moss = server(true, at({ grab: grab({ state: 'failed', live: null, researching: true }) as never }))

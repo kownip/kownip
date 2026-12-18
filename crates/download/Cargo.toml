@@ -38,8 +38,10 @@ url.workspace = true
 zstd.workspace = true
 
 [dev-dependencies]
+md-5.workspace = true
 moss-download = { path = ".", features = ["testing"] }
 moss-mock.workspace = true
 moss-platform = { workspace = true, features = ["testing"] }
+sevenz-rust2 = { workspace = true, features = ["compress"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

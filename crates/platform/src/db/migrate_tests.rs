@@ -67,6 +67,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0012_client_path_mappings",
         "572a94ca7918a48219da9184acd8dd74545b9c49e1abc6169ef900d4db66a9d6",
     ),
+    (
+        "0013_usenet_password",
+        "37f168b32a9fb934a1e0aba9e10956e7878b5582711037baa5275849c84b19c3",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;

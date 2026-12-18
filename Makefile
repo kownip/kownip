@@ -48,4 +48,4 @@ vod-check: vod-corpus
 		bash crates/vod/tests/with_server.sh $(MAKE) -C crates/vod/tests check-server
 	cd "$(VOD_TEST)" && uv run pytest regression \
 		--vod-src "$(CURDIR)/crates/vod" --vod-bin "$(TARGET)/release/vod-test-server"
-	VOD_TEST_CORPUS="$(VOD_CORPUS)" cargo test -p vod --locked --lib -- database:: indexstore
+	VOD_TEST_CORPUS="$(VOD_CORPUS)" cargo test -p vod --locked --test consumer

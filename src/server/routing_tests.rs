@@ -57,6 +57,7 @@ pub(super) async fn full_env() -> (Env, tempfile::TempDir) {
     let env = new_env_with(move |cfg| {
         cfg.web_dir = dir;
         cfg.export_webdav_enabled = true;
+        cfg.export_sabnzbd_enabled = true;
     })
     .await;
     (env, base)

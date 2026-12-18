@@ -435,7 +435,7 @@ test("an administrator's episode menu ends with Delete, which asks first and the
   expect(moss.calls.some((c) => c.path === '/api/v1/admin/files/delete')).toBe(false)
   fireEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
   await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Delete S1 · E1 · Pilot?' })).toBeNull())
-  expect(moss.calls.filter((c) => c.path === '/api/v1/admin/files/delete')).toEqual([{ method: 'POST', path: '/api/v1/admin/files/delete', body: { ids: ['fe1'] } }])
+  expect(moss.calls.filter((c) => c.path === '/api/v1/admin/files/delete')).toEqual([{ method: 'POST', path: '/api/v1/admin/files/delete', body: { ids: ['fe1'], unmonitor: true } }])
 })
 
 test('table: Monitored shows a filled bookmark or a crossed one, a left-out row is greyed out, and a click on Intro/Credits opens that dialog', async () => {

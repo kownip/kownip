@@ -693,8 +693,8 @@ mod tests {
             let blob = encode_index(&asset(tracks)).unwrap();
             decode_index(&blob).is_ok()
         };
-        assert!(decodes(vec![track.clone(); 65]));
-        assert!(!decodes(vec![track.clone(); 66]));
+        assert!(decodes(vec![track.clone(); media::MAX_TRACK_COUNT]));
+        assert!(!decodes(vec![track.clone(); media::MAX_TRACK_COUNT + 1]));
         let changed = |f: &dyn Fn(&mut Track)| {
             let mut t = track.clone();
             f(&mut t);

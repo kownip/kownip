@@ -171,4 +171,8 @@ impl Stream for Tracked {
     fn set_end(mut self: Pin<&mut Self>, end: u64) {
         self.inner.as_mut().set_end(end);
     }
+
+    fn stop_ahead(mut self: Pin<&mut Self>) {
+        self.inner.as_mut().stop_ahead();
+    }
 }

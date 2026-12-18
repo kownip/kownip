@@ -42,7 +42,7 @@ export function useSettingsForm<F extends object>({ client, saved, problems, par
     formId,
     form: draft.value,
     dirty: draft.dirty,
-    saving: writes.saving || !!writes.checking,
+    saving: writes.saving,
     dialog: writes.dialog,
     set: (patch: Partial<F>) => { draft.set(patch); setRefused(undefined) },
     cancel: () => { draft.reset(); setRefused(undefined); setTried(false) },

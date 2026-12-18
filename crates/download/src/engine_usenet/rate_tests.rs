@@ -136,6 +136,7 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
     engine.jobs.lock().unwrap().insert(
         id.to_string(),
         Job {
+            passwords: super::Passwords::default(),
             name: id.to_string(),
             category: "kownip".into(),
             on_demand: false,
@@ -145,6 +146,7 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
             files: Vec::new(),
             total,
             dir: engine.folder.join("kownip").join(id),
+            unpack: None,
             nzb: Vec::new(),
             progress: None,
             rate: RateMeter::default(),
@@ -153,6 +155,7 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
             retry_attempt: 0,
             retry_at: None,
             retryable: false,
+            disk_failed: false,
             added_ms: 0,
             finished_ms: None,
             held: false,
@@ -225,4 +228,35 @@ async fn advance_leaves_a_job_that_no_longer_downloads() {
     let failed = item(engine, "job", t0 + secs(1.0));
     assert_eq!(failed.status, ItemStatus::Failed);
     assert_eq!(failed.eta, None);
+}
+
+#[tokio::test]
+async fn a_job_that_repairs_or_unpacks_shows_its_step_and_fetches_nothing() {
+    let folder = tempfile::tempdir().unwrap();
+    let downloader = idle_downloader(folder.path()).await;
+    let engine = downloader.engine();
+    put_job(engine, "job", 100 * MB);
+    let t0 = Instant::now();
+    engine.set_at("job", State::Downloading { done: 40 * MB }, t0);
+    let unpacking = |unpacking| {
+        engine.jobs.lock().unwrap().get_mut("job").unwrap().unpack = Some(unpacking);
+        let (snapshots, pending) = engine.job_snapshots(t0);
+        (item(engine, "job", t0), snapshots[0].state, pending)
+    };
+    let (fetching, state, pending) = unpacking(Unpacking::Fetching);
+    assert_eq!(
+        (fetching.status, fetching.step),
+        (ItemStatus::Downloading, None)
+    );
+    assert_eq!((state, pending), (JobState::Downloading, 60 * MB));
+    for (way, step) in [
+        (Unpacking::Repairing(Arc::default()), "Repairing"),
+        (Unpacking::Extracting(Arc::default()), "Extracting"),
+    ] {
+        let (item, state, pending) = unpacking(way);
+        assert_eq!(item.status, ItemStatus::Checking);
+        assert_eq!(item.step.as_deref(), Some(step));
+        assert_eq!((item.step_percent, item.remaining_bytes), (Some(0), None));
+        assert_eq!((state, pending), (JobState::Checking, 0));
+    }
 }

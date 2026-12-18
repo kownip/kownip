@@ -229,8 +229,8 @@ async fn blocking_reads_return_exact_bytes_and_stop_when_cancelled() {
 
 #[tokio::test]
 async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
-    use super::cache::FlightLookup;
-    use crate::nntp::Workload;
+    use super::cache::{FlightLookup, Kind};
+    use crate::nntp::{BodyOpts, Workload};
     use bytes::Bytes;
 
     let corpus = Corpus::generate(77, 1, ARTICLE_SIZE);
@@ -243,17 +243,16 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
 
     // Simulate Flight 1 finishing (inserting into memory and dropping Landing)
     // after Reader 2 missed the lock-free check in `Cache::body` and before
-    // Reader 2 acquired `inflight.lock()` inside `Cache::flight`.
+    // Reader 2 acquired `inflight.lock()` inside `Cache::start`.
     let expected = Bytes::from(corpus.data.clone());
     cache.insert(&article.message_id, expected.clone());
 
-    match cache.flight(
+    match cache.start(
         &client,
         &article.message_id,
         Workload::Stream,
-        None,
-        None,
-        None,
+        Kind::Fetch,
+        BodyOpts::default(),
         None,
     ) {
         FlightLookup::Hit(got) => assert_eq!(got, expected),
@@ -276,7 +275,7 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
         let id = article.message_id.clone();
         async move {
             cache
-                .body(&client, &id, Workload::Stream, None, None, None, None)
+                .body(&client, &id, Workload::Stream, BodyOpts::default(), None)
                 .await
                 .unwrap()
         }
@@ -286,18 +285,14 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
         &client,
         &article.message_id,
         Workload::Stream,
-        None,
-        None,
-        None,
+        BodyOpts::default(),
         None,
     );
     let f3 = cache.body(
         &client,
         &article.message_id,
         Workload::Stream,
-        None,
-        None,
-        None,
+        BodyOpts::default(),
         None,
     );
     let _ = release.send(());
@@ -468,6 +463,183 @@ async fn a_fetch_the_provider_is_sending_outlives_a_seek_away() {
         [1; 8],
         "each article of the head once: {asked:?}"
     );
+}
+
+/// A seek while the old place is still read ahead: what the new read waits for goes
+/// before every request not sent yet, whether nobody asked for it before or the reader at
+/// the old place already has it queued.
+#[tokio::test]
+async fn what_a_read_waits_for_goes_before_read_ahead() {
+    const ARTICLES: usize = 48;
+    // One connection, 4 requests deep: 1 to 4 are sent, 5 to 8 wait for a slot.
+    const SENT: usize = 5;
+    const WINDOW: usize = 9;
+    for target in [WINDOW - 1, 40] {
+        let (data, posted, layout) = posted("film", 2701, ARTICLES);
+        let server = LoopbackServer::start(posted.clone()).await.unwrap();
+        let client = testkit::client(&[&server], 1);
+        let cache = Arc::new(Cache::new((ARTICLES * ARTICLE_SIZE) as u64));
+        let reader = || {
+            SegmentReader::new(
+                Arc::clone(&client),
+                Arc::clone(&layout),
+                playback(16),
+                budget(),
+            )
+            .with_cache(Arc::clone(&cache))
+        };
+        let (stuck, go_on) = server.hold_article(&posted[1].message_id);
+        let mut old = reader();
+        read_article(&mut old, &data, 0).await;
+        stuck.await.unwrap();
+
+        let (asked, answer) = server.hold_article(&posted[target].message_id);
+        let mut new = reader();
+        let read = tokio::spawn(async move { read_article(&mut new, &data, target).await });
+        for _ in 0..32 {
+            tokio::task::yield_now().await;
+        }
+        go_on.send(()).unwrap();
+        asked.await.unwrap();
+        assert_eq!(
+            fetched(&server, &posted, SENT..WINDOW - 1),
+            0,
+            "article {target} went before the read-ahead of the old place"
+        );
+        answer.send(()).unwrap();
+        read.await.unwrap();
+        drop(old);
+    }
+}
+
+/// The player left a film after it read far into it: the reader at the old place gives up
+/// the read-ahead no provider was asked for, and the cache makes room there first. It can
+/// still read on. A reader that only opened the file keeps its short window.
+#[tokio::test]
+async fn a_reader_left_behind_asks_for_no_more_and_holds_no_room() {
+    const ARTICLE: usize = 512 << 10;
+    const ARTICLES: usize = 40;
+    const WINDOW: usize = 8;
+    // One connection, 4 requests deep.
+    const DEPTH: usize = 4;
+    for (read, left) in [(4, false), (12, true)] {
+        let corpus = Corpus::generate(2703, ARTICLES, ARTICLE);
+        let server = LoopbackServer::start(corpus.articles.clone())
+            .await
+            .unwrap();
+        let client = testkit::client(&[&server], 1);
+        let layout = testkit::layout(&corpus.articles, corpus.data.len(), ARTICLE);
+        let cache = Arc::new(Cache::new((12 * ARTICLE) as u64));
+        let reader = || {
+            let opts = ReaderOpts {
+                initial_ahead: 2,
+                ..playback(WINDOW)
+            };
+            SegmentReader::new(Arc::clone(&client), Arc::clone(&layout), opts, budget())
+                .with_cache(Arc::clone(&cache))
+        };
+        let (stuck, go_on) = server.hold_article(&corpus.articles[read].message_id);
+        let mut old = reader();
+        let mut buf = vec![0; read * ARTICLE];
+        old.read_exact(&mut buf).await.unwrap();
+        stuck.await.unwrap();
+
+        let window = old.pending.len();
+        old.stop_ahead();
+        assert!(window > DEPTH, "some of it is not sent yet");
+        if !left {
+            assert_eq!(old.pending.len(), window);
+            continue;
+        }
+        assert!(old.pending.len() <= DEPTH, "what is sent");
+        go_on.send(()).unwrap();
+        let mut new = reader();
+        let place = 24..36;
+        new.set_end((place.end * ARTICLE) as u64);
+        new.seek(SeekFrom::Start((place.start * ARTICLE) as u64))
+            .await
+            .unwrap();
+        let mut buf = vec![0; place.len() * ARTICLE];
+        new.read_exact(&mut buf).await.unwrap();
+        let ahead = &corpus.articles[read..read + WINDOW];
+        let asked: usize = requests(&server, ahead).iter().sum();
+        assert!(asked <= DEPTH, "{asked} asked for ahead");
+        assert!(!landed(&cache, ahead), "the cache holds room for it");
+
+        let mut buf = vec![0; 2 * ARTICLE];
+        old.read_exact(&mut buf).await.unwrap();
+        assert!(
+            buf == corpus.data[read * ARTICLE..][..buf.len()],
+            "reads on"
+        );
+    }
+}
+
+/// A reader that leaves gives up the fetches whose request is not sent yet, and only those.
+/// One handed to a connection at that very moment, and one answered whose body is not in
+/// the cache yet, go on: the next reader would ask for them again.
+#[tokio::test]
+async fn a_fetch_is_given_up_only_before_its_request_is_sent() {
+    use super::{unless_left, Stage, Step};
+    use tokio::sync::{watch, Notify};
+
+    for (stage, given_up) in [
+        (Stage::Queued, true),
+        (Stage::Permit, true),
+        (Stage::Connection, true),
+        (Stage::Pipeline, false),
+        (Stage::Reply, false),
+        (Stage::Transfer, false),
+        (Stage::Done, false),
+    ] {
+        let (tx, rx) = watch::channel(Step::default());
+        let (moves, lands, left) = (Notify::new(), Notify::new(), Notify::new());
+        let fetch = async {
+            moves.notified().await;
+            tx.send_modify(|step| *step = step.to(stage));
+            lands.notified().await;
+            Ok(())
+        };
+        let mut task = std::pin::pin!(unless_left(fetch, &left, &rx));
+        assert!(futures_util::poll!(&mut task).is_pending());
+        // Both before its task runs again.
+        left.notify_one();
+        moves.notify_one();
+        assert_eq!(
+            futures_util::poll!(&mut task).is_ready(),
+            given_up,
+            "{stage:?}"
+        );
+        if !given_up {
+            lands.notify_one();
+            task.await.unwrap();
+        }
+    }
+}
+
+/// A read asks at once for every article it takes, also when they are more than the
+/// opening window: here 12 articles with the first one held back.
+#[tokio::test]
+async fn a_read_asks_for_all_its_articles_at_once() {
+    const READ: usize = 12;
+    let (data, posted, layout) = posted("film", 2702, 32);
+    let server = LoopbackServer::start(posted.clone()).await.unwrap();
+    // A connection each, so the held one keeps no other back.
+    let client = testkit::client(&[&server], READ);
+    let mut reader = SegmentReader::new(client, layout, playback(32), budget());
+    let (held, go_on) = server.hold_article(&posted[0].message_id);
+    let read = tokio::spawn(async move {
+        let mut buf = vec![0; READ * ARTICLE_SIZE];
+        reader.read_exact(&mut buf).await.unwrap();
+        assert!(buf == data[..buf.len()]);
+    });
+    held.await.unwrap();
+    until(Duration::from_secs(5), "all of the read asked for", || {
+        fetched(&server, &posted, 0..READ) == READ
+    })
+    .await;
+    go_on.send(()).unwrap();
+    read.await.unwrap();
 }
 
 /// The remux steps back at each segment to re-read its start: by about 325 KB at

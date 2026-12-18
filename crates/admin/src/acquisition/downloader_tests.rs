@@ -7,7 +7,7 @@
 //! server or on hosts that end in `.invalid` with no connection kept open, so
 //! nothing reaches outside.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -376,6 +376,57 @@ async fn a_speed_limit_saved_on_one_downloader_limits_it_alone() {
         env.live(&b).await["speed_limit_bytes_per_second"],
         Value::Null
     );
+}
+
+#[tokio::test]
+async fn active_jobs_is_a_setting_of_each_usenet_downloader_in_download_mode() {
+    let env = env().await;
+    // Left out: 2.
+    let created = env.create(idle_usenet("News")).await;
+    assert_eq!(created["active_jobs"], "2");
+    let id = created["id"].as_str().unwrap();
+
+    let mut changed = idle_usenet("News");
+    changed["accounts"][0]["id"] = created["accounts"][0]["id"].clone();
+    for value in ["1", "2", "3", "4", "all"] {
+        changed["active_jobs"] = json!(value);
+        let (status, body) = env
+            .admin(Method::PUT, &client_uri(id), Some(changed.clone()))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["active_jobs"], value);
+    }
+    for bad in ["5", "0", "none", ""] {
+        changed["active_jobs"] = json!(bad);
+        let (status, body) = env
+            .admin(Method::PUT, &client_uri(id), Some(changed.clone()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+        assert_eq!(code(&body), "invalid_download_client");
+        assert_eq!(body["error"]["details"]["field"], "active_jobs");
+        assert_eq!(
+            body["error"]["details"]["allowed"],
+            json!(["1", "2", "3", "4", "all"])
+        );
+    }
+
+    // No other mode or kind has it.
+    let accounts = vec![cold_account("Main", "news.invalid", 563)];
+    let stream = usenet("Stream", "on_demand", accounts);
+    let others = [
+        (stream, "field_not_for_mode"),
+        (torrent("Torrents", "download"), "invalid_download_client"),
+        (external("SAB"), "invalid_download_client"),
+    ];
+    for (mut other, refusal) in others {
+        let created = env.create(other.clone()).await;
+        assert!(created.get("active_jobs").is_none(), "{created}");
+        other["name"] = json!("Other");
+        other["active_jobs"] = json!("2");
+        let (_, body) = env.admin(Method::POST, CLIENTS, Some(other)).await;
+        assert_eq!(code(&body), refusal, "{body}");
+        assert_eq!(body["error"]["details"]["field"], "active_jobs");
+    }
 }
 
 #[tokio::test]
@@ -790,6 +841,67 @@ async fn a_usenet_downloader_lists_its_jobs_held_by_its_pause_and_what_it_counte
     assert!(done["free_bytes"].as_u64().is_some_and(|free| free > 0));
 }
 
+/// Sonarr's job (the SABnzbd API) is in the downloader's list, marked, and an
+/// administrator removes it there with what it wrote. kownip's own are not removed so:
+/// the grab would stay and wait for a job that is gone.
+#[tokio::test]
+async fn an_administrator_removes_a_job_another_app_added() {
+    let post = posted("out", "show.mkv", &mkv(2 * ARTICLE), 1_700_000_000);
+    let nntp = LoopbackServer::start(post.articles.clone()).await.unwrap();
+    let nzb = nzb_of(&[post]);
+    let env = env().await;
+    let provider = account("Main", "127.0.0.1", nntp.addr().port());
+    let id = env
+        .create_id(usenet("News", "download", vec![provider]))
+        .await;
+    let engine = Arc::clone(env.runtime(&id).await.engine());
+    let settled = env.settled();
+    let mut jobs = Vec::new();
+    for (name, category) in [("Outside", "tv"), ("Own", "kownip"), ("Grabbed", "tv")] {
+        let job = engine.add(&nzb, name, category, false, Verify::Full);
+        jobs.push(job.unwrap());
+        tokio::time::timeout(WITHIN, settled.notified())
+            .await
+            .unwrap();
+    }
+    env.grab("grab-1", &id, &jobs[2], Protocol::Usenet).await;
+    let listed = |live: &Value| -> HashMap<String, bool> {
+        let jobs = live["jobs"].as_array().unwrap().iter();
+        jobs.map(|j| (j["name"].as_str().unwrap().into(), j["outside"] == true))
+            .collect()
+    };
+    assert_eq!(
+        listed(&env.live(&id).await),
+        HashMap::from([
+            ("Outside".into(), true),
+            ("Own".into(), false),
+            ("Grabbed".into(), false)
+        ])
+    );
+
+    let uri = |client: &str, job: &str| format!("{CLIENTS}/{client}/jobs/{job}");
+    let remove = |uri: String| async { env.admin(Method::DELETE, &{ uri }, None).await };
+    for own in &jobs[1..] {
+        let (status, body) = remove(uri(&id, own)).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::CONFLICT, "not_outside_job")
+        );
+    }
+    let folder = env.folder.path().join("tv/Outside");
+    assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 1);
+    let (status, _) = env
+        .call(Method::DELETE, &uri(&id, &jobs[0]), Some(false), None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(remove(uri(&id, &jobs[0])).await.0, StatusCode::NO_CONTENT);
+    assert!(!folder.exists());
+    assert_eq!(listed(&env.live(&id).await).len(), 2);
+    for gone in [uri(&id, &jobs[0]), uri("nope", &jobs[1])] {
+        assert_eq!(remove(gone).await.0, StatusCode::NOT_FOUND);
+    }
+}
+
 /// A snapshot as the engine would give it, with one of each kind of thing to
 /// map; its one account is `account`.
 fn engine_snapshot(account: &str) -> UsenetSnapshot {
@@ -851,6 +963,7 @@ fn engine_snapshot(account: &str) -> UsenetSnapshot {
             articles_done: 3,
             articles_missing: 1,
             message: Some("Missing articles".into()),
+            disk_failed: false,
             added_at: at,
             finished_at: Some(at),
         }],
@@ -897,8 +1010,13 @@ fn the_engine_snapshot_is_shaped_for_the_page() {
             client_id: Some("a".into()),
         },
     )]);
-    let body =
-        serde_json::to_value(usenet_body(&client, engine_snapshot("acc-1"), &grabs)).unwrap();
+    let body = serde_json::to_value(usenet_body(
+        &client,
+        engine_snapshot("acc-1"),
+        &grabs,
+        &HashSet::new(),
+    ))
+    .unwrap();
 
     assert_eq!(body["kind"], "usenet");
     assert_eq!(body["client_id"], "a");

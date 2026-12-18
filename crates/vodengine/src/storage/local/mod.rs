@@ -317,7 +317,8 @@ impl vod::source::File for StreamedFile {
         // shared by several requests, which ends only when none still waits.
         // Outside vod (the original-file download) the caller's
         // `with_read_cancel` stays in force.
-        let read = match vod::source::read_context() {
+        let ctx = vod::source::read_context();
+        let read = match &ctx {
             Some(ctx) => super::stream::with_read_cancel(ctx.cancel_token(), read),
             None => read(),
         };
@@ -330,13 +331,18 @@ impl vod::source::File for StreamedFile {
                     &vod::error::EOF,
                 )),
             ),
-            Err(e) => (
-                0,
-                Some(Error::wrap(
-                    format!("read {}: {}", self.id, e),
-                    &Error::from_io(&e),
-                )),
-            ),
+            Err(e) => {
+                // vod tells a client that left from a source that failed by the
+                // error its context ended with.
+                let left = ctx
+                    .filter(|_| super::stream::is_read_cancelled(&e))
+                    .and_then(|ctx| ctx.err());
+                let cause = left.unwrap_or_else(|| Error::from_io(&e));
+                (
+                    0,
+                    Some(Error::wrap(format!("read {}: {}", self.id, e), &cause)),
+                )
+            }
         }
     }
 

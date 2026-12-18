@@ -176,10 +176,12 @@ impl<'a> Repair<'a> {
                 limit: workspace_bytes,
             });
         }
-        let selected = select(missing, recovery, &cancelled)?;
-        let inverse = invert(missing, recovery, &selected, &cancelled)?;
-        let mut rows = reserved(count)?;
+        let offered: Vec<u32> = recovery.iter().map(|row| row.exponent).collect();
+        let selected = select(missing, &offered, &cancelled)?;
         let mut exponents = reserved(count)?;
+        exponents.extend(selected.iter().map(|&index| offered[index]));
+        let inverse = invert(missing, &exponents, &cancelled)?;
+        let mut rows = reserved(count)?;
         for index in selected {
             check_cancel(&cancelled)?;
             let mut row = reserved(slice_size)?;
@@ -188,7 +190,6 @@ impl<'a> Repair<'a> {
                 row.extend_from_slice(chunk);
             }
             rows.push(row);
-            exponents.push(recovery[index].exponent);
         }
         let seen = filled(inputs.len(), false)?;
         check_cancel(&cancelled)?;
@@ -310,7 +311,7 @@ pub(super) fn filled<T: Clone>(count: usize, value: T) -> Result<Vec<T>, Error> 
     Ok(output)
 }
 
-fn check_cancel(cancelled: &impl Fn() -> bool) -> Result<(), Error> {
+pub(super) fn check_cancel(cancelled: &impl Fn() -> bool) -> Result<(), Error> {
     if cancelled() {
         Err(Error::Cancelled)
     } else {
@@ -346,10 +347,11 @@ fn add_scaled(
     Ok(())
 }
 
-/// Choose linearly independent rows, including spares after a dependent row.
-fn select(
+/// Choose linearly independent rows among those of the `offered` exponents, including
+/// spares after a dependent row.
+pub(super) fn select(
     missing: &[usize],
-    recovery: &[Recovery<'_>],
+    offered: &[u32],
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<usize>, Error> {
     let mut selected = reserved(missing.len())?;
@@ -357,9 +359,9 @@ fn select(
         return Ok(selected);
     }
     let mut rank = Rank::new(missing)?;
-    for (index, recovery) in recovery.iter().enumerate() {
+    for (index, &exponent) in offered.iter().enumerate() {
         check_cancel(cancelled)?;
-        if rank.add_exponent(recovery.exponent, cancelled)? {
+        if rank.add_exponent(exponent, cancelled)? {
             selected.push(index);
             if rank.full() {
                 return Ok(selected);
@@ -447,20 +449,19 @@ impl<'a> Rank<'a> {
     }
 }
 
-fn invert(
+/// The inverse of the matrix of the `missing` inputs in the rows of `exponents`.
+pub(super) fn invert(
     missing: &[usize],
-    recovery: &[Recovery<'_>],
-    selected: &[usize],
+    exponents: &[u32],
     cancelled: &impl Fn() -> bool,
 ) -> Result<Vec<u16>, Error> {
     let count = missing.len();
     let width = count * 2;
     let mut matrix = filled(count * width, 0)?;
-    for (row, &index) in selected.iter().enumerate() {
+    for (row, &exponent) in exponents.iter().enumerate() {
         check_cancel(cancelled)?;
         for (column, &input) in missing.iter().enumerate() {
-            matrix[row * width + column] =
-                FIELD.pow(FIELD.constants[input], recovery[index].exponent);
+            matrix[row * width + column] = FIELD.pow(FIELD.constants[input], exponent);
         }
         matrix[row * width + count + row] = 1;
     }

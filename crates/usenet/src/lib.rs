@@ -11,8 +11,10 @@ pub mod archive;
 pub mod layout;
 pub mod nntp;
 pub mod nzb;
+pub mod password;
 pub mod plan;
 pub mod reader;
 #[cfg(any(test, feature = "testing"))]
 pub mod testkit;
+pub mod unpack;
 pub mod yenc;

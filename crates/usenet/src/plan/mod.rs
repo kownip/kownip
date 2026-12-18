@@ -3,11 +3,12 @@
 //! exact segment [`Layout`]s or stored archive [`Member`]s, PAR2 name recovery, name
 //! scoring & deobfuscation, article STAT verification, and a [`Release`] record.
 
-mod archive;
+pub(crate) mod archive;
 mod compact;
 #[cfg(test)]
 mod compact_tests;
-mod names;
+mod keys;
+pub(crate) mod names;
 #[cfg(test)]
 mod tests;
 
@@ -22,14 +23,17 @@ use std::time::{Duration, Instant};
 use futures_util::stream::{self, StreamExt as _};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncSeek, AsyncSeekExt, ReadBuf};
+use tokio::sync::watch;
 
 use crate::archive::{detect, Format, Member, MemberError, MemberReader};
 use crate::layout::{Layout, Segment};
 use crate::nntp::{self, Body, BodyOpts, Client, Workload};
 use crate::nzb::{self, Nzb};
+use crate::password::Passwords;
 use crate::reader::{BlockingReader, Budget, Cache, Gaps, ReaderOpts, Report, SegmentReader};
 
 use archive::{nntp_to_plan_error, PlannedEntry, Volume};
+use keys::Keys;
 use names::{Kind, NameOrigin};
 
 pub use compact::{CompactError, VERSION as COMPACT_VERSION};
@@ -43,6 +47,9 @@ const PAR2_MAX_BYTES: usize = 32_000_000;
 const PAR2_MAX_ARTICLES: usize = 64;
 const PAR2_TOTAL_BYTES: usize = 128_000_000;
 const PAR2_TOTAL_ARTICLES: usize = 256;
+/// What a post without importable media is refused with.
+pub(crate) const NOTHING_PLAYABLE: &str = "No playable files found.";
+pub(crate) const ONLY_NZB: &str = "the post holds only another NZB";
 const STAT_ATTEMPTS: usize = 3;
 /// A video named like a sample and smaller than 1/5 of the largest video is dropped.
 const SAMPLE_FRACTION: u64 = 5;
@@ -242,6 +249,15 @@ impl SourceReader {
         }
     }
 
+    /// Takes back the fetches ahead that no provider was asked for yet, for a reader whose
+    /// player seems to have left (see [`SegmentReader::stop_ahead`]).
+    pub fn stop_ahead(&mut self) {
+        match self {
+            Self::Plain(r) => r.stop_ahead(),
+            Self::Member(r) => r.stop_ahead(),
+        }
+    }
+
     /// Serves and keeps segments through `cache`, shared with other readers.
     #[must_use]
     pub fn with_cache(self, cache: Arc<Cache>) -> Self {
@@ -365,11 +381,59 @@ pub struct Release {
     pub files: Vec<DataFile>,
 }
 
+impl Release {
+    /// The record of `nzb` alone, without the sizes [`plan`] reads from the articles.
+    #[must_use]
+    pub fn of_nzb(nzb: &Nzb) -> Self {
+        let mut release = Self {
+            posted_at: posted_at(nzb),
+            ..Self::default()
+        };
+        for file in nzb.files.iter().filter(|f| !f.segments.is_empty()) {
+            let name = file.name().to_owned();
+            let segments = release_segments(file, |_| None);
+            if names::classify(&name) == Kind::Par2 {
+                release.par2.push(Par2Volume {
+                    name,
+                    size: None,
+                    segments,
+                });
+            } else {
+                release.files.push(DataFile { name, segments });
+            }
+        }
+        release
+    }
+}
+
+/// The earliest file date of `nzb`, in Unix milliseconds.
+fn posted_at(nzb: &Nzb) -> Option<i64> {
+    let first = nzb.files.iter().filter_map(|f| f.date).min()?;
+    Some(first.saturating_mul(1000))
+}
+
+/// The segments of `file`, each with the decoded `size` of its position.
+fn release_segments(file: &nzb::File, size: impl Fn(usize) -> Option<u32>) -> Vec<ReleaseSegment> {
+    file.segments
+        .iter()
+        .enumerate()
+        .map(|(i, seg)| ReleaseSegment {
+            id: seg.id.clone(),
+            bytes: seg.bytes,
+            size: size(i),
+            alternates: seg.alternates.clone(),
+        })
+        .collect()
+}
+
 /// Result of [`plan`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImportPlan {
     pub files: Vec<PlannedFile>,
     pub release: Release,
+    /// The passwords that opened an archive of the post; none when nothing was
+    /// encrypted. Keep them with the release: the posts stay encrypted.
+    pub passwords: Passwords,
 }
 
 /// Policy knobs for [`plan`].
@@ -379,6 +443,8 @@ pub struct Rules {
     pub check_percent: u8,
     /// Extra filename globs to drop.
     pub blocklist: Vec<String>,
+    /// Passwords to try on encrypted archives, after those of the NZB itself.
+    pub passwords: Passwords,
 }
 
 impl Rules {
@@ -387,7 +453,7 @@ impl Rules {
     pub fn full() -> Self {
         Self {
             check_percent: 100,
-            blocklist: Vec::new(),
+            ..Self::default()
         }
     }
 
@@ -403,6 +469,7 @@ impl Default for Rules {
         Self {
             check_percent: SAMPLE_PERCENT,
             blocklist: Vec::new(),
+            passwords: Passwords::default(),
         }
     }
 }
@@ -425,6 +492,7 @@ impl PlanError {
         PlanError::Refused(Refusal {
             file: None,
             reason: reason.into(),
+            cause: Cause::Other,
         })
     }
 
@@ -433,8 +501,40 @@ impl PlanError {
         PlanError::Refused(Refusal {
             file: Some(file.to_string()),
             reason: reason.into(),
+            cause: Cause::Other,
         })
     }
+
+    /// The same refusal, for `cause`.
+    pub(crate) fn because(self, cause: Cause) -> PlanError {
+        match self {
+            PlanError::Refused(refusal) => PlanError::Refused(Refusal { cause, ..refusal }),
+            unavailable @ PlanError::Unavailable(_) => unavailable,
+        }
+    }
+
+    /// What kind of refusal it is; `None` when the providers were unavailable.
+    #[must_use]
+    pub fn cause(&self) -> Option<Cause> {
+        match self {
+            PlanError::Refused(refusal) => Some(refusal.cause),
+            PlanError::Unavailable(_) => None,
+        }
+    }
+}
+
+/// What kind of fault a [`Refusal`] is about: a download to disk can still repair a
+/// damaged post and unpack a compressed one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    /// Articles, or whole files of the post, are missing or corrupt.
+    Damaged,
+    /// The content can be read only by unpacking an archive.
+    Compressed,
+    /// An archive is encrypted and no known password opens it.
+    Password,
+    /// Anything else: no download helps.
+    Other,
 }
 
 /// Why the post is unusable: the reason, and the file it names, if any. It
@@ -446,6 +546,7 @@ pub struct Refusal {
     pub file: Option<String>,
     /// The reason, without the file name.
     pub reason: String,
+    pub cause: Cause,
 }
 
 impl std::fmt::Display for Refusal {
@@ -471,17 +572,6 @@ pub enum Step {
 }
 
 impl Step {
-    const ALL: [Self; 8] = [
-        Self::Starting,
-        Self::Headers,
-        Self::Par2,
-        Self::Layouts,
-        Self::Archives,
-        Self::Checking,
-        Self::Verifying,
-        Self::Saving,
-    ];
-
     /// Human-readable label shown in the client items view.
     #[must_use]
     pub const fn label(self) -> &'static str {
@@ -508,6 +598,9 @@ pub struct Snapshot {
     pub eta: Option<Duration>,
 }
 
+/// A step and when it began.
+pub type StepAt = (Step, Instant);
+
 /// Thread-safe progress tracker updated by [`plan`] while running.
 #[derive(Debug)]
 pub struct Progress {
@@ -515,18 +608,20 @@ pub struct Progress {
     answered: AtomicU64,
     issued: AtomicU64,
     expected: AtomicU64,
-    step: AtomicU8,
+    /// Every step entered so far, in order; the last one is the current step.
+    steps: watch::Sender<Vec<StepAt>>,
     shown: AtomicU8,
 }
 
 impl Default for Progress {
     fn default() -> Self {
+        let started = Instant::now();
         Self {
-            started: Instant::now(),
+            started,
             answered: AtomicU64::new(0),
             issued: AtomicU64::new(0),
             expected: AtomicU64::new(0),
-            step: AtomicU8::new(Step::Starting as u8),
+            steps: watch::Sender::new(vec![(Step::Starting, started)]),
             shown: AtomicU8::new(0),
         }
     }
@@ -553,8 +648,34 @@ impl Progress {
     /// Current step.
     #[must_use]
     pub fn step(&self) -> Step {
-        let idx = usize::from(self.step.load(Ordering::Relaxed));
-        Step::ALL.get(idx).copied().unwrap_or(Step::Starting)
+        self.steps
+            .borrow()
+            .last()
+            .map_or(Step::Starting, |(step, _)| *step)
+    }
+
+    /// Every step entered so far with the time it began, in order. The channel changes
+    /// when a new step begins; a receiver that comes late still reads every step.
+    #[must_use]
+    pub fn steps(&self) -> watch::Receiver<Vec<StepAt>> {
+        self.steps.subscribe()
+    }
+
+    /// How long each step took up to `end`, as one line for a log:
+    /// `Reading file headers 120ms, Reading PAR2 45ms`.
+    #[must_use]
+    pub fn step_times(&self, end: Instant) -> String {
+        let steps = self.steps.borrow();
+        let ends = steps.iter().skip(1).map(|(_, at)| *at).chain([end]);
+        let parts: Vec<String> = steps
+            .iter()
+            .zip(ends)
+            .map(|((step, at), until)| {
+                let took = until.saturating_duration_since(*at).as_millis();
+                format!("{} {took}ms", step.label())
+            })
+            .collect();
+        parts.join(", ")
     }
 
     pub(crate) fn request(&self) {
@@ -568,7 +689,13 @@ impl Progress {
 
     /// Enters `step`, expecting `remaining` more requests after those already issued.
     pub fn enter(&self, step: Step, remaining: usize) {
-        self.step.store(step as u8, Ordering::Relaxed);
+        self.steps.send_if_modified(|steps| {
+            let new = steps.last().is_none_or(|(current, _)| *current != step);
+            if new {
+                steps.push((step, Instant::now()));
+            }
+            new
+        });
         let issued = self.issued.load(Ordering::Relaxed);
         self.expected
             .store(issued + remaining as u64, Ordering::Relaxed);
@@ -605,10 +732,11 @@ fn missing(name: &str) -> PlanError {
         name,
         "Missing articles on every provider. The NZB is likely taken down or expired.",
     )
+    .because(Cause::Damaged)
 }
 
 fn lacks(name: &str) -> PlanError {
-    PlanError::refused_in(name, "the NZB lacks segments of this file")
+    PlanError::refused_in(name, "the NZB lacks segments of this file").because(Cause::Damaged)
 }
 
 fn estimate_checks(segments: usize, media: usize, percent: u8) -> usize {
@@ -775,13 +903,6 @@ async fn build_release(
     nzb: &Nzb,
     firsts: &[Option<Body>],
 ) -> Release {
-    let posted_at = nzb
-        .files
-        .iter()
-        .filter_map(|f| f.date)
-        .min()
-        .map(|s| s.saturating_mul(1000));
-
     let mut par2 = Vec::new();
     let mut files = Vec::new();
     for (i, file) in nzb.files.iter().enumerate() {
@@ -804,48 +925,28 @@ async fn build_release(
                 None => (None, None),
             };
             let n = file.segments.len() as u64;
-            let segments = file
-                .segments
-                .iter()
-                .enumerate()
-                .map(|(j, seg)| {
-                    let decoded = match (size, part) {
-                        (Some(_), Some(part)) if (j as u64) + 1 < n => Some(part),
-                        (Some(total), Some(part)) => Some(total.saturating_sub(part * (n - 1))),
-                        _ => None,
-                    };
-                    ReleaseSegment {
-                        id: seg.id.clone(),
-                        bytes: seg.bytes,
-                        size: decoded.and_then(|d| u32::try_from(d).ok()),
-                        alternates: seg.alternates.clone(),
-                    }
-                })
-                .collect();
+            let segments = release_segments(file, |j| {
+                let decoded = match (size, part) {
+                    (Some(_), Some(part)) if (j as u64) + 1 < n => Some(part),
+                    (Some(total), Some(part)) => Some(total.saturating_sub(part * (n - 1))),
+                    _ => None,
+                };
+                decoded.and_then(|d| u32::try_from(d).ok())
+            });
             par2.push(Par2Volume {
                 name: file.name().to_owned(),
                 size,
                 segments,
             });
         } else {
-            let segments = file
-                .segments
-                .iter()
-                .map(|seg| ReleaseSegment {
-                    id: seg.id.clone(),
-                    bytes: seg.bytes,
-                    size: None,
-                    alternates: seg.alternates.clone(),
-                })
-                .collect();
             files.push(DataFile {
                 name: file.name().to_owned(),
-                segments,
+                segments: release_segments(file, |_| None),
             });
         }
     }
     Release {
-        posted_at,
+        posted_at: posted_at(nzb),
         par2,
         files,
     }
@@ -892,6 +993,27 @@ async fn match_par2<'a>(
             && f.length <= first.file_size
             && u128::from(f.length) * 100 >= decoded * 95
     }))
+}
+
+/// How a posted file takes part, by its name and its first bytes (when they are known).
+pub(crate) fn kind_of(name: &str, head: Option<&[u8]>) -> Kind {
+    match (names::classify(name), head) {
+        (Kind::Par2, _) => Kind::Par2,
+        (kind, None) => kind,
+        (kind, Some(head)) => match (kind, detect(head)) {
+            (kind @ Kind::Rar { .. }, Some(Format::Rar4 | Format::Rar5)) => kind,
+            (Kind::Rar { .. }, _) => Kind::Plain,
+            (Kind::Plain, Some(Format::Rar4 | Format::Rar5)) => Kind::Rar {
+                set: String::new(),
+                volume: u32::MAX,
+            },
+            (Kind::Plain, Some(Format::SevenZip)) => Kind::SevenZip {
+                set: name.to_ascii_lowercase(),
+                volume: 0,
+            },
+            (kind, _) => kind,
+        },
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1028,18 +1150,43 @@ async fn measure(
         .map_err(|e| PlanError::refused_in(name, e.to_string()))
 }
 
-fn filter_entries(entries: Vec<PlannedEntry>, blocklist: &[String]) -> Vec<PlannedEntry> {
-    let video_size = |e: &PlannedEntry| {
-        e.path
+/// A file found in a post, before it is known whether it is worth importing.
+pub(crate) trait Found {
+    fn path(&self) -> &[String];
+    fn size(&self) -> u64;
+
+    /// Whether it is media a library takes.
+    fn is_media(&self) -> bool {
+        self.path()
+            .last()
+            .and_then(|name| names::media_kind(name))
+            .is_some()
+    }
+}
+
+impl Found for PlannedEntry {
+    fn path(&self) -> &[String] {
+        &self.path
+    }
+
+    fn size(&self) -> u64 {
+        self.source.len()
+    }
+}
+
+/// Leaves out the blocked files and the samples.
+pub(crate) fn filter_entries<E: Found>(entries: Vec<E>, blocklist: &[String]) -> Vec<E> {
+    let video_size = |e: &E| {
+        e.path()
             .last()
             .filter(|n| names::is_video(n))
-            .map(|_| e.source.len())
+            .map(|_| e.size())
     };
     let largest = entries.iter().filter_map(video_size).max().unwrap_or(0);
     entries
         .into_iter()
         .filter(|entry| {
-            let Some((file, dirs)) = entry.path.split_last() else {
+            let Some((file, dirs)) = entry.path().split_last() else {
                 return false;
             };
             if names::is_blocked(file, blocklist) {
@@ -1058,10 +1205,10 @@ fn filter_entries(entries: Vec<PlannedEntry>, blocklist: &[String]) -> Vec<Plann
         .collect()
 }
 
-fn only_nested_nzbs(entries: &[PlannedEntry], blocklist: &[String]) -> bool {
+pub(crate) fn only_nested_nzbs<E: Found>(entries: &[E], blocklist: &[String]) -> bool {
     let mut saw_nzb = false;
     for entry in entries {
-        let Some(name) = entry.path.last() else {
+        let Some(name) = entry.path().last() else {
             continue;
         };
         if names::is_blocked(name, blocklist) {
@@ -1100,17 +1247,10 @@ async fn check_articles(
         })
         .collect();
 
-    let is_media = |entry: &PlannedEntry| {
-        entry
-            .path
-            .last()
-            .and_then(|n| names::media_kind(n))
-            .is_some()
-    };
     let fatal: HashSet<usize> = entries
         .iter()
         .zip(&uses)
-        .filter(|(e, _)| is_media(e))
+        .filter(|(e, _)| e.is_media())
         .flat_map(|(_, used)| used.iter().copied())
         .collect();
 
@@ -1123,7 +1263,7 @@ async fn check_articles(
     probes.sort_unstable();
     probes.dedup();
 
-    let media_count = entries.iter().filter(|e| is_media(e)).count();
+    let media_count = entries.iter().filter(|e| e.is_media()).count();
     progress.enter(Step::Checking, probes.len() + 2 * media_count);
 
     let mut missed = stat_all(client, progress, &segments, &probes, &fatal).await?;
@@ -1152,7 +1292,7 @@ async fn check_articles(
             continue;
         }
         let name = entry.path.join("/");
-        if is_media(&entry) {
+        if entry.is_media() {
             return Err(missing(&name));
         }
         tracing::warn!(
@@ -1163,9 +1303,9 @@ async fn check_articles(
         dropped.get_or_insert_with(|| missing(&name));
     }
 
-    let has_playable = kept.iter().any(is_media);
+    let has_playable = kept.iter().any(Found::is_media);
     if kept.is_empty() || !has_playable {
-        return Err(dropped.unwrap_or_else(|| PlanError::refused("No playable files found.")));
+        return Err(dropped.unwrap_or_else(|| PlanError::refused(NOTHING_PLAYABLE)));
     }
     Ok(kept)
 }
@@ -1209,9 +1349,10 @@ async fn stat_all(
     Ok(missed)
 }
 
-type Signature = fn(&[u8]) -> bool;
+pub(crate) type Signature = fn(&[u8]) -> bool;
 
-fn signature(name: &str) -> Option<(u64, Signature)> {
+/// The bytes to read from the start of a media file, and whether they are its type's.
+pub(crate) fn signature(name: &str) -> Option<(u64, Signature)> {
     let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match ext.as_str() {
         "mkv" | "mk3d" | "mka" | "webm" => (4, |b| b.starts_with(&[0x1A, 0x45, 0xDF, 0xA3])),
@@ -1234,10 +1375,7 @@ async fn verify_ready(
     progress: &Progress,
     entries: &[PlannedEntry],
 ) -> Result<(), PlanError> {
-    let media_entries: Vec<&PlannedEntry> = entries
-        .iter()
-        .filter(|e| e.path.last().and_then(|n| names::media_kind(n)).is_some())
-        .collect();
+    let media_entries: Vec<&PlannedEntry> = entries.iter().filter(|e| e.is_media()).collect();
     progress.enter(Step::Verifying, 2 * media_entries.len());
 
     let checks: Vec<Result<(), PlanError>> = stream::iter(0..media_entries.len())
@@ -1349,6 +1487,15 @@ pub async fn plan(
 
     let cache = Arc::new(Cache::new(PROBE_CACHE_BYTES));
     let budget = Budget::new(PROBE_BUDGET_BYTES);
+    let keys = Keys::new(&Passwords::of_nzb(nzb).and(&rules.passwords));
+    let probe = archive::Probe {
+        client,
+        cache: &cache,
+        budget: &budget,
+        keys: &keys,
+        blocklist: &rules.blocklist,
+        progress,
+    };
 
     let data_files: Vec<_> = nzb
         .files
@@ -1408,24 +1555,7 @@ pub async fn plan(
         let yenc_name = first.as_ref().and_then(|b| b.name.as_deref());
         let (chosen, origin) = names::pick_name(par2_name, file.name(), yenc_name);
         let name = chosen.to_owned();
-        let base_kind = names::classify(&name);
-        let kind = match (base_kind, first.as_ref()) {
-            (Kind::Par2, _) => Kind::Par2,
-            (kind, None) => kind,
-            (kind, Some(b)) => match (kind, detect(&b.data)) {
-                (kind @ Kind::Rar { .. }, Some(Format::Rar4 | Format::Rar5)) => kind,
-                (Kind::Rar { .. }, _) => Kind::Plain,
-                (Kind::Plain, Some(Format::Rar4 | Format::Rar5)) => Kind::Rar {
-                    set: String::new(),
-                    volume: u32::MAX,
-                },
-                (Kind::Plain, Some(Format::SevenZip)) => Kind::SevenZip {
-                    set: name.to_ascii_lowercase(),
-                    volume: 0,
-                },
-                (kind, _) => kind,
-            },
-        };
+        let kind = kind_of(&name, first.as_ref().map(|b| b.data.as_ref()));
         let par2_length = if origin == NameOrigin::Par2 {
             matched.map(|f| f.length)
         } else {
@@ -1558,49 +1688,24 @@ pub async fn plan(
             .filter_map(|(_, i)| volumes.remove(i))
             .collect();
         let found = match kind {
-            0 => {
-                archive::rar_set(vols, client, &cache, &budget, &rules.blocklist, progress).await?
-            }
-            1 => {
-                archive::sevenzip_set(
-                    vols,
-                    &numbers,
-                    client,
-                    &cache,
-                    &budget,
-                    &rules.blocklist,
-                    progress,
-                )
-                .await?
-            }
+            0 => archive::rar_set(&vols, probe).await?,
+            1 => archive::sevenzip_set(&vols, &numbers, probe).await?,
             _ => archive::split_set(vols, &numbers)?.into_iter().collect(),
         };
-        entries.extend(
-            archive::expand(
-                found,
-                1,
-                client,
-                &cache,
-                &budget,
-                &rules.blocklist,
-                progress,
-            )
-            .await?,
-        );
+        entries.extend(archive::expand(found, 1, probe).await?);
     }
 
     if only_nested_nzbs(&entries, &rules.blocklist) {
-        return Err(PlanError::refused("the post holds only another NZB"));
+        return Err(PlanError::refused(ONLY_NZB));
     }
 
     let mut entries = filter_entries(entries, &rules.blocklist);
-    let has_playable = entries
-        .iter()
-        .any(|e| e.path.last().and_then(|n| names::media_kind(n)).is_some());
+    let has_playable = entries.iter().any(Found::is_media);
     if entries.is_empty() || !has_playable {
-        return Err(
-            dropped_missing.unwrap_or_else(|| PlanError::refused("No playable files found."))
-        );
+        let sealed = entries.iter().find(|e| archive::is_sealed_archive(e));
+        return Err(dropped_missing
+            .or_else(|| sealed.map(|e| archive::sealed_error(&e.path.join("/"))))
+            .unwrap_or_else(|| PlanError::refused(NOTHING_PLAYABLE)));
     }
 
     let mut paths: Vec<Vec<String>> = entries.iter().map(|e| e.path.clone()).collect();
@@ -1625,5 +1730,6 @@ pub async fn plan(
     Ok(ImportPlan {
         files,
         release: release_record,
+        passwords: keys.opened(),
     })
 }

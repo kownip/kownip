@@ -13,7 +13,7 @@ mod tests;
 use std::collections::VecDeque;
 use std::future::Future;
 use std::io::{self, SeekFrom};
-use std::pin::Pin;
+use std::pin::{pin, Pin};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
@@ -31,8 +31,10 @@ use cache::{Cursor, Place};
 pub use gaps::Gaps;
 
 use crate::layout::{Layout, Segment};
-use crate::nntp::{BodyOpts, Client, Error, Progress, Step, Workload};
+use crate::nntp::{BodyOpts, Client, Error, Need, Progress, Stage, Step, Workload};
 
+/// What ffmpeg reads at most to open a file (its default `probesize`).
+const PROBE_BYTES: u64 = 5_000_000;
 /// Cap on initial segment bytes queued before sequential reading ramps up.
 const INITIAL_AHEAD_BYTES: u64 = 16 * 1024 * 1024;
 /// Segments at least this large ramp the window up per segment read.
@@ -297,8 +299,51 @@ struct Fetch {
     partial: Option<Partial>,
     /// Its lease's [`Lease::urgent`], until fired.
     urgent: Option<Arc<Notify>>,
+    /// Tells its task that the reader left ([`unless_left`]); a fetch without one is
+    /// aborted.
+    left: Option<Arc<Notify>>,
     /// Where its request is and since when, for hedging.
     stage: Option<watch::Receiver<Step>>,
+    /// Raised once a read waits for it.
+    need: Need,
+}
+
+impl Fetch {
+    /// Whether its request is on a provider connection, or was.
+    fn sent(&self) -> bool {
+        self.stage.as_ref().is_some_and(asked)
+    }
+}
+
+/// Whether a provider was asked: the request is on a connection, or answered. A body just
+/// answered is not in the cache before its fetch runs once more.
+fn asked(stage: &watch::Receiver<Step>) -> bool {
+    let stage = stage.borrow().stage;
+    stage.sent() || stage == Stage::Done
+}
+
+/// Runs `fetch`, and gives it up once its reader `left`, unless a provider was asked by
+/// then. Only the task that runs the fetch can tell: it is the one that hands the request
+/// to a connection. Aborted from the reader's thread, a fetch could hand it over at that
+/// moment, and the next reader asked again.
+async fn unless_left<T>(
+    fetch: impl Future<Output = io::Result<T>>,
+    left: &Notify,
+    stage: &watch::Receiver<Step>,
+) -> io::Result<T> {
+    let mut fetch = pin!(fetch);
+    tokio::select! {
+        // The fetch first, so `stage` is what this very poll left it at.
+        biased;
+        result = &mut fetch => return result,
+        () = left.notified() => {}
+    }
+    if asked(stage) {
+        return fetch.await;
+    }
+    Err(io::Error::other(
+        "the reader left before the request was sent",
+    ))
 }
 
 struct Partial {
@@ -527,6 +572,36 @@ impl SegmentReader {
         self.run = self.pos;
     }
 
+    /// Takes back the fetches at the end of the window that no provider was asked for yet,
+    /// for a reader whose player seems to have left. What it has, or a provider is sending,
+    /// stays, so one that does read on has lost nothing: its next read asks again.
+    ///
+    /// Its run starts again here: the cache keeps nothing for it, and the window grows from
+    /// its opening size as it reads on. A reader that stands still, also after the last
+    /// read its player had asked for, would hold in the cache what it was expected to read
+    /// for as long as it is open, and the readers at the new place would fetch twice what
+    /// had no room.
+    ///
+    /// A reader that has read no more than it takes to open a file ([`PROBE_BYTES`]) keeps
+    /// all: others soon read on from there, and its window is still short.
+    pub fn stop_ahead(&mut self) {
+        if self.pos.saturating_sub(self.run) < PROBE_BYTES {
+            return;
+        }
+        while let Some(last) = self.pending.back() {
+            if last.task.is_finished() || last.sent() {
+                break;
+            }
+            self.cancel(last);
+            self.pending.pop_back();
+            self.next -= 1;
+        }
+        (self.run, self.consumed) = (self.pos, 0);
+        if let Some(cursor) = &self.cursor {
+            cursor.moved(self.pos, self.pos);
+        }
+    }
+
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.layout.is_empty()
@@ -614,11 +689,11 @@ impl SegmentReader {
         self.head = index;
     }
 
-    /// Aborts `fetch`, unless it finishes in the background: when the reader already
+    /// Gives `fetch` up, unless it finishes in the background: when the reader already
     /// streamed some of it, so a CRC failure is still reported; and, through a cache,
-    /// when its request is on a provider connection, whose reply is read anyway. Then
-    /// the body lands in the cache, and a reader that comes for it meanwhile joins it
-    /// instead of asking the provider again.
+    /// when its request is on a provider connection, whose reply is read anyway
+    /// ([`unless_left`]). Then the body lands in the cache, and a reader that comes for it
+    /// meanwhile joins it instead of asking the provider again.
     fn cancel(&self, fetch: &Fetch) {
         let streamed = fetch.partial.as_ref().is_some_and(|partial| {
             let served = partial
@@ -627,13 +702,10 @@ impl SegmentReader {
                 .unwrap_or_else(PoisonError::into_inner);
             !served.bytes.is_empty()
         });
-        let sent = self.cache.is_some()
-            && fetch
-                .stage
-                .as_ref()
-                .is_some_and(|stage| stage.borrow().stage.sent());
-        if !streamed && !sent {
-            fetch.task.abort();
+        match &fetch.left {
+            _ if streamed => {}
+            Some(left) if self.cache.is_some() => left.notify_one(),
+            _ => fetch.task.abort(),
         }
     }
 
@@ -692,14 +764,16 @@ impl SegmentReader {
             return Fetch {
                 task: tokio::spawn(async move {
                     let (data, filled) =
-                        fetch(&spec, index, Mode::Direct, None, None, &hole).await?;
+                        fetch(&spec, index, Mode::Direct, BodyOpts::default(), &hole).await?;
                     Ok((data, None, filled))
                 }),
                 waited: false,
                 hedged: false,
                 partial: None,
                 urgent: None,
+                left: None,
                 stage: None,
+                need: Need::now(),
             };
         }
         let urgent = Arc::new(Notify::new());
@@ -722,16 +796,27 @@ impl SegmentReader {
             (Some(progress), Some(partial))
         };
         let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
+        let need = Need::default();
+        let opts = BodyOpts {
+            progress,
+            stage: Some(stage),
+            need: Some(need.clone()),
+            ..BodyOpts::default()
+        };
+        let left = Arc::new(Notify::new());
+        let (gone, stage) = (Arc::clone(&left), watching.clone());
+        let fetch = async move {
+            let permit = lease.acquire().await;
+            let (data, filled) = fetch(&spec, index, Mode::Shared, opts, &hole).await?;
+            if let Some(served) = served {
+                check_served(&served, &data, &hole);
+            }
+            Ok((data, permit, filled))
+        };
         Fetch {
-            task: tokio::spawn(async move {
-                let permit = lease.acquire().await;
-                let (data, filled) =
-                    fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
-                if let Some(served) = served {
-                    check_served(&served, &data, &hole);
-                }
-                Ok((data, permit, filled))
-            }),
+            need,
+            task: tokio::spawn(async move { unless_left(fetch, &gone, &stage).await }),
+            left: Some(left),
             waited: false,
             hedged: false,
             partial,
@@ -740,13 +825,18 @@ impl SegmentReader {
         }
     }
 
-    fn schedule(&mut self, read_index: usize) {
+    /// Keeps the window full for a read of segments `read_index..=last`, which go before
+    /// any read-ahead.
+    fn schedule(&mut self, read_index: usize, last: usize) {
         if self.consumed > self.opts.initial_ahead {
             if let Some(cursor) = &self.cursor {
                 cursor.read_on();
             }
         }
-        let ahead = self.ahead();
+        let ahead = self
+            .ahead()
+            .max((last + 1).saturating_sub(self.head))
+            .min(self.opts.max_ahead);
         let end = self
             .end
             .max(read_index + 1)
@@ -757,6 +847,13 @@ impl SegmentReader {
             self.acquired = previous;
             self.pending.push_back(fetch);
             self.next += 1;
+        }
+        for fetch in self
+            .pending
+            .iter()
+            .take((last + 1).saturating_sub(self.head))
+        {
+            fetch.need.raise();
         }
         for fetch in self.pending.iter_mut().skip(1) {
             if fetch.partial.is_some() && fetch.task.is_finished() {
@@ -823,14 +920,21 @@ impl SegmentReader {
             (Some(progress), Some(partial))
         };
         let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
-        let task = tokio::spawn(async move {
-            let (data, filled) =
-                fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
+        let opts = BodyOpts {
+            progress,
+            stage: Some(stage),
+            ..BodyOpts::default()
+        };
+        let left = Arc::new(Notify::new());
+        let (gone, stage) = (Arc::clone(&left), watching.clone());
+        let fetch = async move {
+            let (data, filled) = fetch(&spec, index, Mode::Shared, opts, &hole).await?;
             if let Some(served) = served {
                 check_served(&served, &data, &hole);
             }
             Ok((data, None, filled))
-        });
+        };
+        let task = tokio::spawn(async move { unless_left(fetch, &gone, &stage).await });
         self.drop_hedge();
         self.recheck = None;
         let head = self
@@ -843,7 +947,9 @@ impl SegmentReader {
             hedged: false,
             partial,
             urgent: None,
+            left: Some(left),
             stage: Some(watching),
+            need: Need::now(),
         };
     }
 
@@ -927,7 +1033,7 @@ impl SegmentReader {
                 .expect("the head fetch is still queued")
                 .hedged = true;
             self.hedge = Some(tokio::spawn(async move {
-                fetch(&spec, index, Mode::Hedge, None, None, &hole).await
+                fetch(&spec, index, Mode::Hedge, BodyOpts::default(), &hole).await
             }));
             cx.waker().wake_by_ref();
             return Poll::Pending;
@@ -956,8 +1062,9 @@ impl SegmentReader {
                 if let Some((held, (data, _, _))) = self.current.take() {
                     self.previous = Some((held, data));
                 }
+                let last = self.last_wanted(buf.remaining());
                 self.align(index);
-                self.schedule(index);
+                self.schedule(index, last);
                 let Poll::Ready(result) = self.poll_head(cx) else {
                     if self.read_partial(cx, index, buf) {
                         return Poll::Ready(Ok(()));
@@ -970,7 +1077,7 @@ impl SegmentReader {
                 self.read += 1;
                 self.account(index, data.2)?;
                 self.current = Some((index, data));
-                self.schedule(index);
+                self.schedule(index, last);
                 &self.current.as_ref().expect("held segment set above").1 .0
             }
         };
@@ -980,6 +1087,14 @@ impl SegmentReader {
         buf.put_slice(&data[offset..offset + n]);
         self.set_pos(self.pos + n as u64);
         Poll::Ready(Ok(()))
+    }
+
+    /// The last segment a read of `want` bytes from the read position takes.
+    fn last_wanted(&self, want: usize) -> usize {
+        let end = self.pos.saturating_add(want as u64).min(self.layout.len());
+        self.layout
+            .locate(end.saturating_sub(1))
+            .expect("a read within the file ends in a segment")
     }
 
     /// Tells [`Gaps`] the reader moved onto segment `index`; fails once the file has more
@@ -1159,51 +1274,24 @@ struct Hole {
 }
 
 /// One copy of a segment's article, by message-id, read at `place`.
-#[allow(clippy::too_many_arguments)]
 async fn body(
     spec: &Spec,
     message_id: &str,
-    begin: Option<u64>,
     place: Option<Place>,
     mode: Mode,
-    stage: Option<Arc<watch::Sender<Step>>>,
-    progress: Option<Progress>,
+    opts: BodyOpts,
 ) -> Result<Bytes, Arc<Error>> {
-    let workload = spec.workload;
-    let opts = || BodyOpts {
-        begin,
-        size: None,
-        progress: progress.clone(),
-        stage: stage.clone(),
-    };
+    let (client, workload) = (&spec.client, spec.workload);
     match (mode, &spec.cache) {
-        (Mode::Shared, Some(cache)) => {
-            cache
-                .body(
-                    &spec.client,
-                    message_id,
-                    workload,
-                    begin,
-                    place,
-                    stage.clone(),
-                    progress.clone(),
-                )
-                .await
-        }
-        (Mode::Hedge, Some(cache)) => {
-            cache
-                .hedge(&spec.client, message_id, workload, begin, place)
-                .await
-        }
-        (Mode::Hedge, None) => spec
-            .client
-            .provider_hedge(message_id, workload, opts())
+        (Mode::Shared, Some(cache)) => cache.body(client, message_id, workload, opts, place).await,
+        (Mode::Hedge, Some(cache)) => cache.hedge(client, message_id, workload, opts, place).await,
+        (Mode::Hedge, None) => client
+            .provider_hedge(message_id, workload, opts)
             .await
             .map(|body| body.data)
             .map_err(Arc::new),
-        (Mode::Direct | Mode::Shared, _) => spec
-            .client
-            .provider_body_with(message_id, workload, opts())
+        (Mode::Direct | Mode::Shared, _) => client
+            .provider_body_with(message_id, workload, opts)
             .await
             .map(|body| body.data)
             .map_err(Arc::new),
@@ -1219,14 +1307,14 @@ async fn fetch(
     spec: &Spec,
     index: usize,
     mode: Mode,
-    stage: Option<Arc<watch::Sender<Step>>>,
-    progress: Option<Progress>,
+    opts: BodyOpts,
     hole: &Hole,
 ) -> io::Result<(Bytes, bool)> {
     let segment: &Segment = &spec.layout.segments()[index];
     let size = usize::try_from(segment.size)
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "segment too large"))?;
     let begin = segment.begin;
+    let opts = BodyOpts { begin, ..opts };
     let repaired = spec
         .client
         .repaired(&segment.message_id, begin)
@@ -1260,17 +1348,7 @@ async fn fetch(
     let mut last = Arc::new(Error::NotFound);
     for id in ids {
         let place = place.clone();
-        match body(
-            spec,
-            id,
-            begin,
-            place,
-            mode,
-            stage.clone(),
-            progress.clone(),
-        )
-        .await
-        {
+        match body(spec, id, place, mode, opts.clone()).await {
             Ok(data) if data.len() == size => return Ok((data, false)),
             Ok(data) => misfit = Some((id, data)),
             Err(error) if is_unusable(&error) => last = error,

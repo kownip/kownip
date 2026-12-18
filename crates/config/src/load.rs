@@ -57,6 +57,9 @@ pub const DEFAULT_TMDB_TASK_SHARE: i64 = 80;
 
 /// Covers a long film plus pauses.
 pub const DEFAULT_PLAYBACK_LINK_TTL: Duration = Duration(6 * HOUR.nanos());
+/// The download categories other apps may use: the ones Sonarr, Radarr and
+/// Lidarr start with.
+pub const DEFAULT_SABNZBD_CATEGORIES: &str = "tv,movies,music";
 /// The gap after which a playback session is idle.
 pub const DEFAULT_SESSION_IDLE: Duration = Duration(30 * SECOND.nanos());
 /// The gap after which a playback session is no longer listed.
@@ -344,6 +347,12 @@ pub struct Config {
     /// KOWNIP_EXPORT_WEBDAV_ENABLED, writable: `/dav/` serves the export
     /// tree over WebDAV.
     pub export_webdav_enabled: bool,
+    /// KOWNIP_EXPORT_SABNZBD_ENABLED, writable: `/sabnzbd/api` answers apps
+    /// that send downloads to SABnzbd.
+    pub export_sabnzbd_enabled: bool,
+    /// KOWNIP_EXPORT_SABNZBD_CATEGORIES, writable: the categories those apps
+    /// may use, separated by commas.
+    pub export_sabnzbd_categories: String,
     /// KOWNIP_EXPORT_NFS_ENABLED, writable: the NFSv3 export listens on
     /// `127.0.0.1`.
     pub export_nfs_enabled: bool,
@@ -466,6 +475,8 @@ impl Default for Config {
             export_strm_base_url: String::new(),
             export_strm_files: String::new(),
             export_webdav_enabled: false,
+            export_sabnzbd_enabled: false,
+            export_sabnzbd_categories: String::new(),
             export_nfs_enabled: false,
             export_nfs_port: nfs::DEFAULT_PORT,
             export_jellyfin_enabled: false,
@@ -547,6 +558,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         metadata_country: env_str(env, "KOWNIP_METADATA_COUNTRY", "US"),
         metadata_provider: env_str(env, "KOWNIP_METADATA_PROVIDER", "tmdb"),
         export_strm_files: "on_demand".to_string(),
+        export_sabnzbd_categories: DEFAULT_SABNZBD_CATEGORIES.to_string(),
         ..Config::default()
     };
 
@@ -562,6 +574,8 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_EXPORT_STRM_BASE_URL",
         "KOWNIP_EXPORT_STRM_FILES",
         "KOWNIP_EXPORT_WEBDAV_ENABLED",
+        "KOWNIP_EXPORT_SABNZBD_ENABLED",
+        "KOWNIP_EXPORT_SABNZBD_CATEGORIES",
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
         "KOWNIP_EXPORT_MOUNT_KEY",

@@ -11,6 +11,7 @@ use std::ops::Range;
 
 use md5::{Digest, Md5};
 
+pub mod disk;
 mod field;
 mod plan;
 mod repair;

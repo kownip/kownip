@@ -29,8 +29,8 @@ export function GeneralSection({ client }: { client: Downloader }) {
     onRefused: (refusal) => toast(refusal.text),
   })
   const del = (
-    <button className="btn danger drawer-foot-start" type="button" disabled={!!deletion.checking || f.saving} onClick={() => deletion.remove(downloaderInput(client))}>
-      {deletion.checking === 'delete' ? 'Checking…' : 'Delete'}
+    <button className="btn danger drawer-foot-start" type="button" disabled={deletion.checking || f.saving} onClick={() => deletion.remove(downloaderInput(client))}>
+      {deletion.checking ? 'Checking…' : 'Delete'}
     </button>
   )
   return (

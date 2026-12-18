@@ -34,6 +34,7 @@ pub mod http;
 pub mod import;
 pub mod layout_reconcile;
 pub mod naming;
+pub mod outside_jobs;
 pub mod poll;
 pub mod quality;
 pub mod redownload;

@@ -451,12 +451,28 @@ async fn deleting_files_removes_them_from_disk_and_the_catalog() {
         }
     };
     assert!(has_file(eps["1.1"].id.clone()).await);
+    let monitored = |table: &'static str, id: &str| {
+        let (db, id) = (env.db.db().clone(), id.to_string());
+        async move {
+            db.query(&format!("SELECT monitored FROM {table} WHERE id = ?"))
+                .bind(id)
+                .fetch_one(&db)
+                .await
+                .unwrap()
+                .get::<bool>("monitored")
+                .unwrap()
+        }
+    };
+    for table in ["movies", "episodes"] {
+        let sql = format!("UPDATE {table} SET monitored = TRUE");
+        env.db.db().query(&sql).execute(env.db.db()).await.unwrap();
+    }
 
     let (status, body) = call(
         &env.app,
         Method::POST,
         "/api/v1/admin/files/delete",
-        Some(json!({"ids": [a.id, gone.id, ep.id, a.id]})),
+        Some(json!({"ids": [a.id, gone.id, ep.id, a.id], "unmonitor": true})),
         ADMIN,
     )
     .await;
@@ -478,6 +494,8 @@ async fn deleting_files_removes_them_from_disk_and_the_catalog() {
         );
     }
     assert!(!has_file(eps["1.1"].id.clone()).await, "has_file follows");
+    assert!(!monitored("episodes", &eps["1.1"].id).await);
+    assert!(!monitored("movies", &movie.id).await);
 
     let rows = env.history(TITLE_MOVIE, &movie.id).await;
     assert_eq!(rows.len(), 2, "{rows:?}");
@@ -598,6 +616,7 @@ fn removing_client(port: u16) -> moss_acquisition::clients::model::ClientSetting
         mode: None,
         accounts: Vec::new(),
         speed_limit_bytes_per_second: None,
+        active_jobs: None,
         verify: None,
         repair: None,
         on_unhealthy: None,

@@ -186,7 +186,9 @@ pub fn parse_total(text: &str) -> Option<u32> {
 }
 
 fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
-    let title = child_text(node, "title")?;
+    // A title can end in `{{password}}`: it is shown and stored in many places, and
+    // the NZB or its file name has the password too.
+    let (title, _) = crate::engine_usenet::split_name(&child_text(node, "title")?);
     let mut release = IndexerRelease {
         title,
         info_url: child_text(node, "comments").and_then(|c| super::page_url(&c)),

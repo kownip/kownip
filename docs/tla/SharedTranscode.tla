@@ -12,10 +12,11 @@ CONSTANTS
   MaxFails,     \* source reads and launches that fail
   MaxReplans,   \* MAX_REPLANS
   Bug           \* "none", "unwatched", "endsfinished", "seekwaited", "nojoin", "leakreserve",
-                \* "releasewaited"
+                \* "releasewaited", "pausewaited", "noresume"
 
-VARIABLES cache, run, viewer, fails, badStop
-vars == <<cache, run, viewer, fails, badStop>>
+VARIABLES cache, run, viewer, fails, badStop,
+  onDemand      \* the source is downloaded as it is read; never changes
+vars == <<cache, run, viewer, fails, badStop, onDemand>>
 
 Runs == 1..MaxRuns
 Ks == 0..(Segs - 1)
@@ -25,7 +26,8 @@ Max(a, b) == IF a > b THEN a ELSE b
 
 NoRun == [state |-> "free", start |-> 0, next |-> 0, sent |-> 0, put |-> None,
           stopping |-> FALSE, reason |-> "", broken |-> FALSE, buf |-> FALSE,
-          gaveUp |-> FALSE, held |-> None, heldCut |-> FALSE, used |-> FALSE]
+          gaveUp |-> FALSE, held |-> None, heldCut |-> FALSE, used |-> FALSE,
+          paused |-> FALSE]
 
 Init ==
   /\ cache = [k \in Ks |-> "none"]
@@ -33,6 +35,7 @@ Init ==
   /\ viewer \in [Viewers -> {[pc |-> "plan", k |-> k, r |-> 0, replans |-> 0, res |-> ""] : k \in Ks}]
   /\ fails = 0
   /\ badStop = FALSE
+  /\ onDemand \in BOOLEAN
 
 Waiting(r) == {v \in Viewers : viewer[v].r = r /\ viewer[v].pc \in {"launch", "wait"}}
 \* In the stream's run list: `stop_locked` and `forget_locked` take a run out.
@@ -53,11 +56,17 @@ Plan(v) ==
   LET k == viewer[v].k
       marked == [r \in Runs |->
         IF Listed(r) /\ run[r].start <= k /\ k <= run[r].next + Gap
-        THEN [run[r] EXCEPT !.used = TRUE] ELSE run[r]]
+        THEN [run[r] EXCEPT !.used = TRUE,
+                \* resume_locked; what a run is further ahead of is in the cache.
+                !.paused = @ /\ (run[r].next - k > 1 \/ Bug = "noresume")] ELSE run[r]]
       spare(r) == marked[r].used \/ (Waiting(r) # {} /\ Bug # "seekwaited")
       seek == {r \in Runs : Listed(r) /\ ~spare(r)}
       swept == [r \in Runs |-> IF r \in seek
-                 THEN [marked[r] EXCEPT !.stopping = TRUE, !.reason = "seek"] ELSE marked[r]]
+                 THEN [marked[r] EXCEPT !.stopping = TRUE, !.reason = "seek"]
+                 \* pause_locked: nobody waits, and the rest of the lead is downloaded.
+                 ELSE IF onDemand /\ Listed(r) /\ run[r].state = "running"
+                         /\ (Waiting(r) = {} \/ Bug = "pausewaited")
+                 THEN [marked[r] EXCEPT !.paused = TRUE] ELSE marked[r]]
       ending == {r \in Runs : Alive(r) /\ swept[r].stopping}
       free == {r \in Runs : run[r].state = "free"}
   IN
@@ -98,6 +107,7 @@ LaunchFails(v) ==
 
 (* --- ffmpeg and the loopback ------------------------------------------------ *)
 Encoding(r) == run[r].state = "running" /\ ~run[r].stopping /\ ~run[r].gaveUp /\ run[r].put = None
+               /\ ~run[r].paused
 
 \* A read of the source fails. ffmpeg may still hold the input of one segment.
 SourceFails(r) ==
@@ -109,7 +119,7 @@ SourceFails(r) ==
 
 \* ffmpeg's retry gets the bytes.
 SourceHeals(r) ==
-  /\ run[r].broken /\ run[r].state = "running" /\ ~run[r].gaveUp
+  /\ run[r].broken /\ run[r].state = "running" /\ ~run[r].gaveUp /\ ~run[r].paused
   /\ run' = [run EXCEPT ![r].broken = FALSE]
   /\ UNCHANGED <<cache, viewer, fails, badStop>>
 
@@ -152,7 +162,7 @@ SegmentDone(r) ==
 
 Exits(r) ==
   /\ run[r].state = "running" /\ run[r].put = None
-  /\ run[r].stopping \/ run[r].gaveUp \/ run[r].sent = Segs
+  /\ run[r].stopping \/ (~run[r].paused /\ (run[r].gaveUp \/ run[r].sent = Segs))
   /\ run' = [run EXCEPT ![r].state = "exited"]
   /\ UNCHANGED <<cache, viewer, fails, badStop>>
 
@@ -215,14 +225,15 @@ RunStep(r) ==
   \/ SegmentDone(r) \/ Exits(r) \/ SuperviseHeld(r) \/ Supervise(r)
 ViewerStep(v) == Plan(v) \/ Launched(v) \/ Answer(v) \/ RunEnded(v) \/ NotBusy(v)
 
-Next ==
+Step ==
   \/ \E r \in Runs : RunStep(r) \/ SourceFails(r) \/ Release(r)
   \/ \E v \in Viewers : ViewerStep(v) \/ LaunchFails(v) \/ Leaves(v)
-  \/ Over
+
+Next == (Step /\ UNCHANGED onDemand) \/ Over
 
 Spec == Init /\ [][Next]_vars
-        /\ \A r \in Runs : WF_vars(RunStep(r))
-        /\ \A v \in Viewers : WF_vars(ViewerStep(v))
+        /\ \A r \in Runs : WF_vars(RunStep(r) /\ UNCHANGED onDemand)
+        /\ \A v \in Viewers : WF_vars(ViewerStep(v) /\ UNCHANGED onDemand)
 
 (* --- What must hold ----------------------------------------------------------- *)
 \* The cache every viewer reads never holds a segment cut by a failed read.

@@ -1647,3 +1647,33 @@ fn a_run_over_an_on_demand_file_pauses_close_to_the_player() {
         h.finish();
     }
 }
+
+/// A seek starts a run at the new place. The run at the old place then pauses
+/// before its lead when the source is on demand: the player left, and the rest of
+/// the lead would be downloaded for nobody. Another viewer's next request there
+/// resumes it. A run over a local file makes its lead.
+#[test]
+fn a_seek_pauses_the_on_demand_run_it_leaves() {
+    for on_demand in [false, true] {
+        let h = Harness::with("memory", None, |_, _| {});
+        h.on_demand.store(on_demand, Ordering::SeqCst);
+        let first = h.request(0);
+        let run = h.run(0);
+        let left = h.proc_of(&run);
+        run.emit(0);
+        h.body(first);
+        assert!(!left.is_paused());
+
+        let seek = h.request(50);
+        let there = h.run(1);
+        assert_eq!(left.is_paused(), on_demand, "on demand {on_demand}");
+        there.emit(50);
+        h.body(seek);
+
+        let next = h.request(1);
+        h.wait_for("the old run going on", || !left.is_paused());
+        run.emit(1);
+        h.body(next);
+        h.finish();
+    }
+}

@@ -107,6 +107,7 @@ pub fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSet
         seed_ratio: None,
         seed_minutes: None,
         speed_limit_bytes_per_second: None,
+        active_jobs: None,
         verify: None,
         repair: None,
         on_unhealthy: None,

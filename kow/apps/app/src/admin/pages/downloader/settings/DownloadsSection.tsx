@@ -2,10 +2,11 @@ import { ChoiceList } from '@kow/shared'
 import type { Downloader } from '../../../api/queries/downloader'
 import { Field, FormGroup } from '../../../components/ModalForm'
 import { SaveFooter } from './SectionFooter'
-import { VERIFY_CHOICES, seedingOf, seedingPart, seedingProblems, type SeedingForm, type Verify } from './settingsModel'
+import { ACTIVE_JOBS_CHOICES, VERIFY_CHOICES, seedingOf, seedingPart, seedingProblems, type ActiveJobs, type SeedingForm, type Verify } from './settingsModel'
 import { useSettingsForm } from './useSettingsForm'
 
-/** How a downloader in download mode treats a grab: a Usenet one checks its articles first, a torrent one seeds it. */
+/** How a downloader in download mode treats a grab: a Usenet one works on a few at a time and checks their
+    articles first, a torrent one seeds it. */
 export function DownloadsSection({ client }: { client: Downloader }) {
   return client.kind === 'usenet' ? <VerifyForm client={client} /> : <SeedingForm client={client} />
 }
@@ -13,7 +14,7 @@ export function DownloadsSection({ client }: { client: Downloader }) {
 function VerifyForm({ client }: { client: Downloader }) {
   const f = useSettingsForm({
     client,
-    saved: { verify: client.verify ?? 'header' },
+    saved: { verify: client.verify ?? 'header', active_jobs: client.active_jobs ?? '2' },
     problems: () => ({}),
     part: (form) => form,
   })
@@ -24,6 +25,13 @@ function VerifyForm({ client }: { client: Downloader }) {
           <div className="mform-wide">
             <ChoiceList label="Article check" stacked value={f.form.verify} choices={VERIFY_CHOICES} onChange={(verify) => f.set({ verify: verify as Verify })} />
           </div>
+        </FormGroup>
+        <FormGroup title="Active jobs" lead="How many grabs this downloader checks and downloads at the same time. The others wait for their turn, oldest first.">
+          <Field label="Active jobs" error={f.errorOf('active_jobs')}>
+            <select value={f.form.active_jobs} onChange={(e) => f.set({ active_jobs: e.target.value as ActiveJobs })}>
+              {ACTIVE_JOBS_CHOICES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+            </select>
+          </Field>
         </FormGroup>
       </form>
       <SaveFooter formId={f.formId} dirty={f.dirty} saving={f.saving} refusal={f.refusal} onCancel={f.cancel} />

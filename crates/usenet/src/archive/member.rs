@@ -192,6 +192,11 @@ impl MemberReader {
         self.inner_reader_mut().release_ahead();
     }
 
+    /// See [`SegmentReader::stop_ahead`].
+    pub fn stop_ahead(&mut self) {
+        self.inner_reader_mut().stop_ahead();
+    }
+
     /// Serves and keeps volume segments through `cache`, shared with other readers.
     #[must_use]
     pub fn with_cache(mut self, cache: Arc<Cache>) -> Self {

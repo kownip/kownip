@@ -128,12 +128,15 @@ pub(super) async fn to_https(
     response
 }
 
-/// Refuses WebDAV on the plain port while HTTPS is on. A WebDAV client signs in
-/// with HTTP Basic, which sends the access key's secret readable, and it does
-/// not follow a redirect, so the answer is a plain 403 with no
-/// `WWW-Authenticate` challenge: the client never sends the secret. Clients on
-/// this computer and trusted proxies pass.
-pub(super) async fn dav_needs_https(
+/// Refuses WebDAV and the SABnzbd API on the plain port while HTTPS is on.
+///
+/// A WebDAV client signs in with HTTP Basic, which sends the access key's secret
+/// readable, and it does not follow a redirect, so the answer is a plain 403
+/// with no `WWW-Authenticate` challenge: the client never sends the secret. An
+/// app of the SABnzbd API has sent the key in the address; the answer says what
+/// to change, and no redirect repeats the address with the key. Clients on this
+/// computer and trusted proxies pass.
+pub(super) async fn needs_https(
     State(redirect): State<Arc<Redirect>>,
     request: Request,
     next: Next,
@@ -141,8 +144,14 @@ pub(super) async fn dav_needs_https(
     let path = request.uri().path();
     let dav = path == moss_files::serve::dav::PREFIX.trim_end_matches('/')
         || path.starts_with(moss_files::serve::dav::PREFIX);
-    if !dav || redirect.is_near(&request) {
+    let sabnzbd = path == moss_usenet_api::sabnzbd::PATH;
+    if !(dav || sabnzbd) || redirect.is_near(&request) {
         return next.run(request).await;
+    }
+    if sabnzbd {
+        return moss_usenet_api::sabnzbd::refusal(
+            "Use the https address of kownip: turn on SSL and set its HTTPS port.",
+        );
     }
     let mut response = moss_platform::api::write_error(
         moss_platform::api::error(

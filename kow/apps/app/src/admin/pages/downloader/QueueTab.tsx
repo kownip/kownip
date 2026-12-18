@@ -8,15 +8,17 @@ import { Link } from '../../router'
 import { bytes, duration, shortDate } from '../acquisition/queueModel'
 import { DOWNLOADER_TABLE } from '../acquisition/tables'
 import { useJobLink } from './useJobLink'
+import { useJobRemove } from './useJobRemove'
 import { count, isActive, jobEta, jobPercent, jobStatePercent, jobWord, orderedJobs, rate } from './downloaderModel'
 
 type Column = 'name' | 'state' | 'progress' | 'speed' | 'missing' | 'left'
 
 /** The jobs of a Usenet downloader: the open ones first, then the finished. A row opens to its detail. `job` is the id
-    a link asked for: its row opens, scrolls into view and is lit once. `label` names the table and `empty` is what
+    a link asked for: its row opens, scrolls into view and is lit once. `client` is the downloader's name. `label` names the table and `empty` is what
     shows while there is no job (an on-demand downloader's jobs are the checks before a release is added). */
-export function QueueTab({ usenet: u, job, label = 'Downloads', empty = 'Nothing is downloading. A download that kownip starts shows here while it runs.' }: {
+export function QueueTab({ usenet: u, client, job, label = 'Downloads', empty = 'Nothing is downloading. A download that kownip starts shows here while it runs.' }: {
   usenet: UsenetSnapshot
+  client: string
   job?: string
   label?: string
   empty?: string
@@ -26,6 +28,7 @@ export function QueueTab({ usenet: u, job, label = 'Downloads', empty = 'Nothing
   const [open, setOpen] = useState<Set<string>>(() => new Set(job ? [job] : []))
   const found = !!job && jobs.some((j) => j.id === job)
   const lit = useJobLink(job, found)
+  const removal = useJobRemove(u, client)
 
   const toggle = (id: string) => setOpen((now) => {
     const next = new Set(now)
@@ -98,9 +101,10 @@ export function QueueTab({ usenet: u, job, label = 'Downloads', empty = 'Nothing
         plainClickOpens
         onRowOpen={toggle}
         expandedIds={open}
-        renderDetail={(j) => <JobDetail job={j} />}
+        renderDetail={(j) => <JobDetail job={j} onRemove={removal.ask} />}
         rowClassName={(j) => [isActive(j) ? undefined : 'dlr-done', lit === j.id ? 'dlr-lit' : undefined].filter(Boolean).join(' ') || undefined}
       />
+      {removal.dialog}
     </>
   )
 }
@@ -120,8 +124,9 @@ function Progress({ job }: { job: UsenetJob }) {
   )
 }
 
-/** What a job holds, as a definition list; the link goes to its download. */
-function JobDetail({ job: j }: { job: UsenetJob }) {
+/** What a job holds, as a definition list; the link goes to its download. One that another app added has no page of its
+    own, so it is removed here. */
+function JobDetail({ job: j, onRemove }: { job: UsenetJob; onRemove: (job: UsenetJob) => void }) {
   const done = j.total_bytes != null && j.remaining_bytes != null ? j.total_bytes - j.remaining_bytes : null
   return (
     <div className="dlr-detail">
@@ -130,11 +135,12 @@ function JobDetail({ job: j }: { job: UsenetJob }) {
         <div><dt>Size</dt><dd>{j.total_bytes != null ? bytes(j.total_bytes) : <Dash />}</dd></div>
         <div><dt>Downloaded</dt><dd>{done != null ? bytes(done) : <Dash />}</dd></div>
         <div><dt>Articles</dt><dd>{count(j.articles.done)} done{j.articles.missing > 0 && <span className="dlr-sub tone-warning">{count(j.articles.missing)} missing</span>}</dd></div>
-        <div><dt>Added</dt><dd>{shortDate(j.added_at)}</dd></div>
+        <div><dt>Added</dt><dd>{shortDate(j.added_at)}{j.outside && <span className="dlr-sub">by another app</span>}</dd></div>
         {j.finished_at && <div><dt>Finished</dt><dd>{shortDate(j.finished_at)}</dd></div>}
       </dl>
       {j.message && <p className={j.state === 'failed' ? 'dlr-message tone-negative' : 'dlr-message'}>{j.message}</p>}
       {j.grab_id && <Link className="dlr-detail-link" to={grabDownloadsPath(j.grab_id)}>Show in Downloads</Link>}
+      {j.outside && <button type="button" className="btn danger dlr-detail-remove" onClick={() => onRemove(j)}>Remove</button>}
     </div>
   )
 }

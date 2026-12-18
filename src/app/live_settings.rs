@@ -24,6 +24,7 @@ enum Target {
     Search,
     Strm,
     Webdav,
+    Sabnzbd,
     Nfs,
     Jellyfin,
     Hardware,
@@ -90,6 +91,7 @@ fn target(key: &str) -> Option<Target> {
         | "KOWNIP_EXPORT_STRM_BASE_URL"
         | "KOWNIP_EXPORT_STRM_FILES" => Target::Strm,
         "KOWNIP_EXPORT_WEBDAV_ENABLED" => Target::Webdav,
+        "KOWNIP_EXPORT_SABNZBD_ENABLED" | "KOWNIP_EXPORT_SABNZBD_CATEGORIES" => Target::Sabnzbd,
         nfs::ENABLED_KEY | nfs::PORT_KEY | nfs::MOUNT_KEY_KEY | nfs::PATH_KEY => Target::Nfs,
         jellyfin::ENABLED_KEY | jellyfin::PORT_KEY => Target::Jellyfin,
         "KOWNIP_TRANSCODE_HWACCEL"
@@ -143,6 +145,8 @@ pub(super) trait Components: Send + Sync {
     fn set_export_setting(&self, key: &str, value: &SettingValue);
     /// `KOWNIP_EXPORT_WEBDAV_ENABLED`.
     fn set_webdav_enabled(&self, on: bool);
+    /// `KOWNIP_EXPORT_SABNZBD_ENABLED` or `KOWNIP_EXPORT_SABNZBD_CATEGORIES`.
+    fn set_sabnzbd_setting(&self, key: &str, value: &SettingValue);
     /// A NFS export setting: `KOWNIP_EXPORT_NFS_ENABLED`,
     /// `KOWNIP_EXPORT_NFS_PORT`, `KOWNIP_EXPORT_MOUNT_KEY` or
     /// `KOWNIP_EXPORT_MOUNT_PATH`.
@@ -184,6 +188,7 @@ impl<C: Components> Applier for LiveSettings<C> {
                 Target::Search => to.set_search_setting(key, value),
                 Target::Strm => to.set_export_setting(key, value),
                 Target::Webdav => to.set_webdav_enabled(text == "true"),
+                Target::Sabnzbd => to.set_sabnzbd_setting(key, value),
                 Target::Nfs => to.set_nfs_setting(key, value),
                 Target::Jellyfin => to.set_jellyfin_setting(key, value),
                 Target::Hardware => hardware = true,

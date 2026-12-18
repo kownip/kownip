@@ -86,6 +86,7 @@
 .dlr-message { margin: var(--space-2xs) 0 0; color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .dlr-message.tone-negative { color: var(--pill-negative-ink); }
 .dlr-detail-link { justify-self: start; margin-top: var(--space-2xs); color: var(--accent); font-weight: 600; text-decoration: none; }
+.dlr-detail-remove { justify-self: start; margin-top: var(--space-2xs); }
 .dlr-detail-link:hover { text-decoration: underline; text-underline-offset: 3px; }
 .dlr-detail-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
 

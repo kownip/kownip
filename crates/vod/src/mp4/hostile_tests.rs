@@ -93,11 +93,19 @@ fn a_bitrate_does_not_wrap() {
 }
 
 #[test]
-fn the_65th_track_has_no_bit_in_the_mask() {
-    let data = file(&vec![Track::new(true, 1000, 1, 40); 65], &[0; 10]);
-    let tracks = parse_file(&data, ParseOptions::default()).unwrap().tracks;
+fn every_admitted_track_has_a_bit_in_the_mask() {
+    let many = |n| {
+        parse_file(
+            &file(&vec![Track::new(true, 1000, 1, 40); n], &[0; 10]),
+            ParseOptions::default(),
+        )
+    };
+    let tracks = many(media::MAX_TRACK_COUNT).unwrap().tracks;
+    assert_eq!(tracks.len(), media::MAX_TRACK_COUNT);
     let mut mask = media::TrackMask::default();
     media::track_mask_set_all(&mut mask);
-    assert!(media::track_mask_is_bit_set(&mask, tracks[63].index));
-    assert!(!media::track_mask_is_bit_set(&mask, tracks[64].index));
+    assert!(tracks
+        .iter()
+        .all(|t| media::track_mask_is_bit_set(&mask, t.index)));
+    assert!(many(media::MAX_TRACK_COUNT + 1).is_err());
 }

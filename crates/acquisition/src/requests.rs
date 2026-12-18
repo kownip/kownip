@@ -817,6 +817,15 @@ impl RequestRecord {
             state::PENDING | state::WANTED | state::GRABBED
         )
     }
+
+    /// Whether a show request asks for the episode `number` of `season`. One
+    /// with no season stands for every season but the specials.
+    fn asks_for(&self, season: u32, number: u32) -> bool {
+        match self.season {
+            Some(s) => s == season && (self.episodes.is_empty() || self.episodes.contains(&number)),
+            None => season > 0,
+        }
+    }
 }
 
 /// Keeps requests.
@@ -1648,6 +1657,213 @@ impl moss_catalog::DeleteHook for RequestStore {
     ) -> Result<(), db::Error> {
         cancel_deleted(tx, deletion).await
     }
+
+    async fn purged(&self, tx: &mut db::Tx, purge: &moss_catalog::Purge) -> Result<(), db::Error> {
+        reopen_purged(tx, purge).await
+    }
+}
+
+/// What the purge of files that are gone from disk does to requests, in the
+/// purge's transaction `tx`: an `available` request that no longer has what
+/// it asked for goes back to `wanted`, with a reason that says what is gone,
+/// and the sweep searches it. Its imported grabs that brought the lost files
+/// no longer count as its own ([`Requests::coverage`] would still see the
+/// files in them). An import made after the files were gone still counts: a
+/// scan may not have seen its files yet.
+///
+/// When another open request of the title asks for the same season (or the
+/// film), that one takes the lost episodes and this one is cancelled as its
+/// duplicate, as when a regroup puts two requests on one season.
+async fn reopen_purged(tx: &mut db::Tx, purge: &moss_catalog::Purge) -> Result<(), db::Error> {
+    use moss_catalog::Deleted;
+    let (metadata_id, kind, lost): (_, _, &[(u32, u32)]) = match &purge.gone {
+        Deleted::FilmFiles { metadata_id, .. } => (metadata_id, "movie", &[]),
+        Deleted::Episodes {
+            metadata_id,
+            episodes,
+            ..
+        } => (metadata_id, "episode", episodes),
+        Deleted::Film { .. } | Deleted::Show { .. } | Deleted::Library { .. } => return Ok(()),
+    };
+    let sql = format!(
+        "SELECT {COLUMNS} FROM requests WHERE library_id = ? AND metadata_id = ? AND kind = ? \
+         AND state IN ('pending', 'wanted', 'grabbed', 'available') ORDER BY created_at, id"
+    );
+    let rows = tx
+        .query(&sql)
+        .bind(purge.library_id.as_str())
+        .bind(metadata_id.as_str())
+        .bind(kind)
+        .fetch_all_tx(tx)
+        .await?;
+    let records = rows.iter().map(scan).collect::<Result<Vec<_>, _>>()?;
+    let (mut open, available): (Vec<RequestRecord>, Vec<RequestRecord>) =
+        records.into_iter().partition(RequestRecord::is_open);
+    let lost = aired(tx, purge, metadata_id, lost).await?;
+    for mut r in available {
+        let grabs = imported_grabs(tx, &r).await?;
+        let (old, newer): (Vec<_>, Vec<_>) = grabs
+            .into_iter()
+            .partition(|(_, _, at)| *at <= purge.removed_at);
+        let hit: Vec<(u32, u32)> = lost
+            .iter()
+            .copied()
+            .filter(|&(season, number)| r.asks_for(season, number))
+            .filter(|&place| !newer.iter().any(|(_, target, _)| names(target, place)))
+            .collect();
+        let gone = if kind == "movie" {
+            newer.is_empty()
+        } else {
+            !hit.is_empty()
+        };
+        if !gone {
+            continue;
+        }
+        r.updated_at = purge.at;
+        let holder = open.iter_mut().find(|o| {
+            o.season == r.season || (o.season.is_none() && r.season.is_some_and(|s| s > 0))
+        });
+        if let Some(holder) = holder {
+            let numbers: Vec<u32> = hit.iter().map(|&(_, number)| number).collect();
+            if holder.season == r.season && !holder.episodes.is_empty() && !numbers.is_empty() {
+                holder.episodes = widen(&holder.episodes, &numbers);
+                tx.query("UPDATE requests SET episodes = ?, updated_at = ? WHERE id = ?")
+                    .bind(serde_json::to_string(&holder.episodes).expect("numbers are JSON"))
+                    .bind(purge.at.0)
+                    .bind(holder.id.as_str())
+                    .execute_tx(tx)
+                    .await?;
+                tx.announce(Change::request(holder.id.as_str(), holder.user_id.as_str()));
+            }
+            r.state = state::CANCELLED.into();
+            r.reason = Some("duplicate".into());
+        } else {
+            for (id, _, _) in &old {
+                tx.query("UPDATE grabs SET request_id = NULL WHERE id = ?")
+                    .bind(id.as_str())
+                    .execute_tx(tx)
+                    .await?;
+                tx.announce(Change::grab(id.as_str()));
+            }
+            r.grab_id = r.grab_id.filter(|g| !old.iter().any(|(id, _, _)| id == g));
+            r.state = state::WANTED.into();
+            r.reason = Some(gone_reason(&r, &hit));
+        }
+        tx.query(
+            "UPDATE requests SET state = ?, reason = ?, grab_id = ?, updated_at = ? WHERE id = ?",
+        )
+        .bind(r.state.as_str())
+        .bind(r.reason.clone())
+        .bind(r.grab_id.clone())
+        .bind(r.updated_at.0)
+        .bind(r.id.as_str())
+        .execute_tx(tx)
+        .await?;
+        tx.announce(Change::request(r.id.as_str(), r.user_id.as_str()));
+        if r.is_open() {
+            open.push(r);
+        }
+    }
+    Ok(())
+}
+
+/// Why a request is wanted again: `the film's file is gone from disk`, or
+/// `E3–E5 are gone from disk` (with the season when `r` names none).
+fn gone_reason(r: &RequestRecord, hit: &[(u32, u32)]) -> String {
+    if r.kind == "movie" {
+        return "the film's file is gone from disk".into();
+    }
+    let verb = if hit.len() == 1 { "is" } else { "are" };
+    let mut seasons: std::collections::BTreeMap<u32, Vec<u32>> = Default::default();
+    for &(season, number) in hit {
+        seasons.entry(season).or_default().push(number);
+    }
+    let what: Vec<String> = seasons
+        .iter()
+        .map(|(season, numbers)| match r.season {
+            Some(_) => episode_ranges(numbers),
+            None => format!("Season {season} {}", episode_ranges(numbers)),
+        })
+        .collect();
+    format!("{} {verb} gone from disk", what.join(", "))
+}
+
+/// The `lost` episodes of the purged show that have aired: a request does
+/// not wait for the others ([`Coverage`]).
+async fn aired(
+    tx: &mut db::Tx,
+    purge: &moss_catalog::Purge,
+    metadata_id: &str,
+    lost: &[(u32, u32)],
+) -> Result<Vec<(u32, u32)>, db::Error> {
+    if lost.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rows = tx
+        .query(
+            "SELECT se.number AS season, e.number FROM episodes e \
+             JOIN seasons se ON se.id = e.season_id JOIN series s ON s.id = e.series_id \
+             WHERE s.library_id = ? AND s.metadata_id = ? \
+             AND e.air_date <> '' AND SUBSTR(e.air_date, 1, 10) <= ?",
+        )
+        .bind(purge.library_id.as_str())
+        .bind(metadata_id)
+        .bind(purge.at.rfc3339().chars().take(10).collect::<String>())
+        .fetch_all_tx(tx)
+        .await?;
+    let mut aired = std::collections::HashSet::new();
+    for row in &rows {
+        aired.insert((row.get::<i64>("season")?, row.get::<i64>("number")?));
+    }
+    Ok(lost
+        .iter()
+        .copied()
+        .filter(|&(s, n)| aired.contains(&(i64::from(s), i64::from(n))))
+        .collect())
+}
+
+/// The imported grabs `r` holds (see [`Requests::grabs_of`]): id, target and
+/// when each was imported.
+async fn imported_grabs(
+    tx: &mut db::Tx,
+    r: &RequestRecord,
+) -> Result<Vec<(String, serde_json::Value, Timestamp)>, db::Error> {
+    let rows = tx
+        .query(
+            "SELECT id, target, updated_at FROM grabs WHERE state = ? \
+             AND (request_id = ? OR (id = ? AND request_id IS NULL))",
+        )
+        .bind(super::grab::state::IMPORTED)
+        .bind(r.id.as_str())
+        .bind(r.grab_id.clone().unwrap_or_default())
+        .fetch_all_tx(tx)
+        .await?;
+    rows.iter()
+        .map(|row| {
+            let target: Option<String> = row.get("target")?;
+            Ok((
+                row.get("id")?,
+                target
+                    .and_then(|t| serde_json::from_str(&t).ok())
+                    .unwrap_or_default(),
+                Timestamp(row.get("updated_at")?),
+            ))
+        })
+        .collect()
+}
+
+/// Whether a grab `target` of a show names the episode `(season, number)`:
+/// in its list, or by its whole season.
+fn names(target: &serde_json::Value, (season, number): (u32, u32)) -> bool {
+    let of = |v: &serde_json::Value, key: &str| v.get(key).and_then(serde_json::Value::as_u64);
+    let whole = of(target, "season");
+    match target.get("episodes").and_then(serde_json::Value::as_array) {
+        Some(listed) if !listed.is_empty() => listed.iter().any(|e| {
+            of(e, "season").or(whole) == Some(u64::from(season))
+                && of(e, "number") == Some(u64::from(number))
+        }),
+        _ => whole == Some(u64::from(season)),
+    }
 }
 
 /// What an administrator's delete does to requests, in the delete's
@@ -1726,16 +1942,10 @@ fn deleted_reason(r: &RequestRecord, deletion: &moss_catalog::Deletion) -> Optio
             emptied_seasons,
             ..
         } => {
-            // A request with no season stands for every season but the
-            // specials.
-            let asks = |season: u32, number: u32| match r.season {
-                Some(s) => s == season && (r.episodes.is_empty() || r.episodes.contains(&number)),
-                None => season > 0,
-            };
             let hit: Vec<(u32, u32)> = episodes
                 .iter()
                 .copied()
-                .filter(|&(s, e)| asks(s, e))
+                .filter(|&(s, e)| r.asks_for(s, e))
                 .collect();
             if hit.is_empty() {
                 return None;

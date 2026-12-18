@@ -11,7 +11,7 @@
 (*            on failure; queued -> gone when every reader dropped it      *)
 (*                                                                         *)
 (* A reader (`Cache::body`) checks memory without a lock, then takes the   *)
-(* lock and joins the entry or starts a fetch (`Cache::flight`). The fetch *)
+(* lock and joins the entry or starts a fetch (`Cache::start`).  The fetch *)
 (* asks the provider once its request is on a connection (`Send`, the      *)
 (* request's `Stage::Pipeline`). It inserts the body into memory, then its *)
 (* `Landing` drop takes the lock and removes the entry: two separate steps. *)
@@ -76,7 +76,7 @@ Check(r) ==
     /\ pc' = [pc EXCEPT ![r] = IF memory THEN "done" ELSE "miss"]
     /\ UNCHANGED <<memory, entry, flights, gen, allowed, double, evictions>>
 
-\* `flight`, all under the inflight mutex: join the entry, or (fix only)
+\* `start`, all under the inflight mutex: join the entry, or (fix only)
 \* take the body another fetch put in memory since Check, or start a fetch.
 Lookup(r) ==
     /\ pc[r] = "miss"
@@ -97,7 +97,9 @@ Send(g) ==
     /\ allowed' = FALSE
     /\ UNCHANGED <<pc, memory, entry, gen, evictions>>
 
-\* `direct`: the provider answered and the body goes into memory.
+\* The provider answered and the body goes into memory. Between the two the fetch
+\* is still "sent": readers that leave do not drop it (`asked` in the reader counts
+\* `Stage::Done`).
 Insert(g) ==
     /\ flights[g] = "sent"
     /\ flights' = [flights EXCEPT ![g] = "inserted"]

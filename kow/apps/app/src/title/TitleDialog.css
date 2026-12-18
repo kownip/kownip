@@ -16,6 +16,7 @@
 .tdf-failed { margin: 4px 0 0; padding-left: 18px; font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .drawer-foot .tdf-error { min-width: 0; }
 .tdf-checks { display: grid; gap: 4px; }
+.confirm-body .tdf-checks { margin-top: 12px; }
 .tdf-checks .tdf-hint { padding-left: 30px; margin-bottom: 8px; }
 
 /* Tags: chips with a remove button, then the field, then the tags in use that match it. */

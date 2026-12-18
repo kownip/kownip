@@ -60,6 +60,8 @@ beforeEach(() => {
     setting('KOWNIP_EXPORT_MOUNT_PATH'),
     setting('KOWNIP_EXPORT_JELLYFIN_ENABLED', 'false', { type: 'enum', options: ['true', 'false'] }),
     setting('KOWNIP_EXPORT_JELLYFIN_PORT', undefined, { type: 'integer', minimum: 1, default: 8096 }),
+    setting('KOWNIP_EXPORT_SABNZBD_ENABLED', 'false', { type: 'enum', options: ['true', 'false'] }),
+    setting('KOWNIP_EXPORT_SABNZBD_CATEGORIES', undefined, { default: 'tv,movies,music' }),
     setting('KOWNIP_SERVER_HTTP_ADDR', '0.0.0.0:8080', { writable: false }),
   ]
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
@@ -169,6 +171,7 @@ test('without acquisition there is no choice of files: the export holds all of t
   expect(screen.queryByRole('radiogroup', { name: 'Files' })).toBeNull()
   expect(screen.queryByRole('radio', { name: 'Only on-demand' })).toBeNull()
   expect(document.body.textContent).not.toMatch(/Usenet|torrent|provider/)
+  expect(screen.queryByText('Connect a SABnzbd app')).toBeNull()
 })
 
 test('a refused base URL names the setting in words', async () => {
@@ -203,6 +206,35 @@ test('the switch turns the share on', async () => {
   await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(1))
   expect(sent('PATCH /api/v1/admin/config')[0]!.body).toEqual({ KOWNIP_EXPORT_WEBDAV_ENABLED: 'true' })
   await waitFor(() => expect(within(rowNamed('WebDAV')).getByRole('switch').getAttribute('aria-checked')).toBe('true'))
+})
+
+/* SABnzbd apps */
+
+test('the SABnzbd switch and categories save, and the details come from the public URL', async () => {
+  renderAt('/library/settings/sharing')
+  expect((await screen.findByLabelText('SABnzbd host')).textContent).toBe('media.example.com')
+  expect(screen.getByLabelText('SABnzbd port').textContent).toBe('443')
+  expect(screen.getByLabelText('SABnzbd URL base').textContent).toBe('/sabnzbd')
+  fireEvent.click(within(rowNamed('SABnzbd apps')).getByRole('switch'))
+  await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(1))
+  expect(sent('PATCH /api/v1/admin/config')[0]!.body).toEqual({ KOWNIP_EXPORT_SABNZBD_ENABLED: 'true' })
+  await waitFor(() => expect(within(rowNamed('SABnzbd apps')).getByRole('switch').getAttribute('aria-checked')).toBe('true'))
+
+  const categories = within(rowNamed('Categories')).getByRole('textbox')
+  expect(categories.getAttribute('placeholder')).toBe('tv,movies,music')
+  fireEvent.change(categories, { target: { value: 'tv, anime' } })
+  fireEvent.blur(categories)
+  await waitFor(() => expect(sent('PATCH /api/v1/admin/config')).toHaveLength(2))
+  expect(sent('PATCH /api/v1/admin/config')[1]!.body).toEqual({ KOWNIP_EXPORT_SABNZBD_CATEGORIES: 'tv, anime' })
+})
+
+test('a SABnzbd app without HTTPS gets the port of the address and a warning', async () => {
+  withSetting('KOWNIP_SERVER_PUBLIC_URL', 'http://kownip:8080/')
+  renderAt('/library/settings/sharing')
+  expect((await screen.findByLabelText('SABnzbd host')).textContent).toBe('kownip')
+  expect(screen.getByLabelText('SABnzbd port').textContent).toBe('8080')
+  const section = screen.getByLabelText('SABnzbd host').closest('.oa-connect') as HTMLElement
+  expect(within(section).getByRole('note').textContent).toContain('does not use HTTPS')
 })
 
 /* Local mount */

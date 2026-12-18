@@ -76,7 +76,8 @@ pub struct ServerSnapshot {
 /// What a job is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
-    /// Held by a pause, or waiting to ask the servers again.
+    /// Waiting for a place among the active jobs, held by a pause, or waiting to ask the
+    /// servers again (`step` says which).
     Waiting,
     Checking,
     Downloading,
@@ -103,6 +104,8 @@ pub struct JobSnapshot {
     /// Articles no server has.
     pub articles_missing: u64,
     pub message: Option<String>,
+    /// The job failed because the disk was full or had an error.
+    pub disk_failed: bool,
     pub added_at: SystemTime,
     pub finished_at: Option<SystemTime>,
 }
@@ -219,12 +222,14 @@ fn at_unix_ms(ms: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
 }
 
-fn job_snapshot(id: &str, j: &Job, now: Instant) -> JobSnapshot {
-    let item = item_of(id, j, now);
+fn job_snapshot(id: &str, j: &Job, queued: bool, now: Instant) -> JobSnapshot {
+    let item = item_of(id, j, queued, now);
     let state = match &j.state {
+        State::Importing | State::Downloading { .. } if queued => JobState::Waiting,
         State::Importing if j.held || j.retry_at.is_some() => JobState::Waiting,
         State::Importing => JobState::Checking,
-        State::Downloading { .. } if j.held => JobState::Waiting,
+        State::Downloading { .. } if j.held || j.retry_at.is_some() => JobState::Waiting,
+        State::Downloading { .. } if UsenetEngine::is_on_disk(j) => JobState::Checking,
         State::Downloading { .. } => JobState::Downloading,
         State::Completed => JobState::Completed,
         State::Failed(_) => JobState::Failed,
@@ -248,6 +253,7 @@ fn job_snapshot(id: &str, j: &Job, now: Instant) -> JobSnapshot {
         articles_done: j.articles,
         articles_missing: j.missing.load(std::sync::atomic::Ordering::Relaxed),
         message: item.message,
+        disk_failed: state == JobState::Failed && j.disk_failed,
         added_at: at_unix_ms(j.added_ms),
         finished_at: j.finished_ms.map(at_unix_ms),
     }
@@ -261,6 +267,7 @@ impl UsenetEngine {
         let pending = jobs
             .values()
             .map(|j| match &j.state {
+                State::Downloading { .. } if UsenetEngine::is_on_disk(j) => 0,
                 State::Downloading { done } => j.total.saturating_sub(*done),
                 // Its post is not read yet: the size of its articles stands in.
                 State::Importing if !j.on_demand => j.nzb_bytes.unwrap_or(0),
@@ -269,7 +276,7 @@ impl UsenetEngine {
             .sum();
         let snapshots = jobs
             .iter()
-            .map(|(id, j)| job_snapshot(id, j, now))
+            .map(|(id, j)| job_snapshot(id, j, self.queue.is_waiting(id), now))
             .collect();
         (snapshots, pending)
     }

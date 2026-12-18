@@ -81,6 +81,15 @@ export const useResume = (id: string) => {
   })
 }
 
+/** Remove a job of one downloader that another app added (`outside`). */
+export const useRemoveJob = (id: string) => {
+  const refresh = useRefreshDownloader()
+  return useMutation({
+    mutationFn: (job: string) => api.delete('/api/v1/admin/download-clients/{id}/jobs/{job}', { path: { id, job } }),
+    onSuccess: refresh,
+  })
+}
+
 /** The ids of the built-in clients: a download of one of them has a place on that downloader's page. */
 export function useDownloaderIds(): ReadonlySet<string> {
   const clients = useClients()
@@ -114,6 +123,7 @@ export function downloaderInput(client: Downloader): DownloadClientInput {
     ...(usenet ? { accounts: accountInputs(client) } : {}),
     ...(client.speed_limit_bytes_per_second !== undefined ? { speed_limit_bytes_per_second: client.speed_limit_bytes_per_second } : {}),
     ...(usenet && client.verify ? { verify: client.verify } : {}),
+    ...(client.active_jobs ? { active_jobs: client.active_jobs } : {}),
     ...(client.repair ? { repair: client.repair } : {}),
     ...(client.on_unhealthy ? { on_unhealthy: client.on_unhealthy } : {}),
     ...(!usenet && client.seed_ratio != null ? { seed_ratio: client.seed_ratio } : {}),

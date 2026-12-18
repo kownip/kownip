@@ -7,6 +7,9 @@
 //! - `PUT`, `DELETE /api/v1/admin/download-clients/{id}/pause`: the pause of a
 //!   downloader in `download` mode.
 //!
+//! - `DELETE /api/v1/admin/download-clients/{id}/jobs/{job}`: removes a job another
+//!   app added. kownip's own are removed with their grabs (`queue.rs`).
+//!
 //! The pause is kept in the client's stored settings, the one place that says what
 //! the downloader is held to. A change reaches the running downloader in the same
 //! request, after the write: [`moss_acquisition::downloaders::sync`] reads the pause
@@ -14,7 +17,7 @@
 //! itself; the stored one reads as over from its end ([`Pause::at`]) and is cleared
 //! at the next sync.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::SystemTime;
 
@@ -28,6 +31,7 @@ use super::{lookup_error, Handler, CLIENT_TAKEN};
 use moss_acquisition::clients::downloader::{Pause, PauseInput};
 use moss_acquisition::clients::model::{ClientSettings, Mode};
 use moss_acquisition::clients::store::Stored;
+use moss_acquisition::outside_jobs;
 use moss_download::engine_torrent::{self, TorrentSnapshot, TorrentState};
 use moss_download::engine_usenet::{JobState, Level, ServerState, UsenetSnapshot};
 use moss_download::ClientKind;
@@ -122,6 +126,7 @@ struct JobBody {
     id: String,
     client_id: Option<String>,
     grab_id: Option<String>,
+    outside: bool,
     name: String,
     category: String,
     state: &'static str,
@@ -240,11 +245,12 @@ fn pause_fields(client: &Stored<ClientSettings>) -> PauseFields {
 
 /// The body of Usenet client `client` from its downloader's `snapshot`. Every
 /// account is listed, in priority order: one the downloader does not run (it or the
-/// client is switched off) is `disabled`.
+/// client is switched off) is `disabled`. `outside` has the jobs other apps added.
 pub(super) fn usenet_body(
     client: &Stored<ClientSettings>,
     snapshot: UsenetSnapshot,
     grabs: &HashMap<String, Followed>,
+    outside: &HashSet<String>,
 ) -> UsenetBody {
     let s = &client.settings;
     let mut accounts: Vec<&moss_acquisition::clients::model::Account> = s.accounts.iter().collect();
@@ -325,6 +331,7 @@ pub(super) fn usenet_body(
             JobBody {
                 client_id: followed.and_then(|f| f.client_id.clone()),
                 grab_id: followed.map(|f| f.grab_id.clone()),
+                outside: outside.contains(&job.id),
                 id: job.id,
                 name: job.name,
                 category: job.category,
@@ -634,7 +641,13 @@ pub(super) async fn get_live(
     match client.settings.client_kind() {
         ClientKind::BuiltinUsenet => {
             let snapshot = h.usenet_snapshot(&client).await?;
-            let body = usenet_body(&client, snapshot, &h.followed().await?);
+            let jobs = snapshot
+                .jobs
+                .iter()
+                .map(|j| (j.id.as_str(), j.category.as_str()));
+            let outside = outside_jobs::outside(&h.store, jobs).await;
+            let outside = outside.map_err(Failure::internal)?;
+            let body = usenet_body(&client, snapshot, &h.followed().await?, &outside);
             Ok(api::write_json(StatusCode::OK, &body))
         }
         ClientKind::BuiltinTorrent => {
@@ -658,6 +671,29 @@ pub(super) async fn get_live(
         )
         .into()),
     }
+}
+
+/// Removes job `job` of downloader `id`, which another app added, and what it wrote.
+pub(super) async fn delete_job(
+    State(h): State<Arc<Handler>>,
+    Path((id, job)): Path<(String, String)>,
+) -> Result<StatusCode, Failure> {
+    h.client(&id).await?;
+    let gone = || api::not_found("download", &job, "download not found");
+    let runtime = h.usenet()?.get(&id).await.ok_or_else(gone)?;
+    let engine = runtime.engine();
+    let found = engine.entries().into_iter().find(|e| e.job.id == job);
+    let category = found.ok_or_else(gone)?.job.category;
+    let outside = outside_jobs::outside(&h.store, [(job.as_str(), category.as_str())]).await;
+    if outside.map_err(Failure::internal)?.is_empty() {
+        return Err(api::conflict(
+            crate::codes::NOT_OUTSIDE_JOB,
+            "kownip added this download; remove it on the Downloads page",
+        )
+        .into());
+    }
+    engine.remove(&job, true).await.map_err(Failure::internal)?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// The body of a pause answer.

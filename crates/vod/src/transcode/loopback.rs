@@ -23,10 +23,11 @@ use std::time::SystemTime;
 
 use bytes::{Buf, Bytes};
 use http_body_util::combinators::BoxBody;
-use http_body_util::{BodyExt, Full};
+use http_body_util::{BodyExt, Either, Full};
 use hyper::body::{Body, Frame, Incoming};
 use hyper::service::service_fn;
 use hyper::{Request, Response, StatusCode};
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::sync::mpsc;
 
 use crate::error::Error;
@@ -448,11 +449,91 @@ fn acquire(state: &State, conn_id: u64, token: &str) -> Option<Inflight> {
     Some(Inflight { entry })
 }
 
+/// A connection whose uploads all arrive, whoever still reads the answers. ffmpeg sends
+/// its last segment and playlist without waiting for the answers before them, and exits.
+/// An answer then fails to go out, and a server that closes the connection on that drops
+/// the requests it has not read yet: the film ends one segment early. A failed answer to
+/// an upload is dropped instead, and the connection ends where ffmpeg's bytes do.
+struct Conn {
+    stream: tokio::net::TcpStream,
+    /// The last request was an upload. A dead reader of the source still ends its connection.
+    uploads: Arc<AtomicBool>,
+}
+
+impl Conn {
+    fn answered<T>(&self, sent: Poll<std::io::Result<T>>, unread: T) -> Poll<std::io::Result<T>> {
+        match sent {
+            Poll::Ready(Err(_)) if self.uploads.load(Ordering::SeqCst) => Poll::Ready(Ok(unread)),
+            sent => sent,
+        }
+    }
+}
+
+impl AsyncRead for Conn {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(cx, buf)
+    }
+}
+
+impl AsyncWrite for Conn {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let sent = Pin::new(&mut self.stream).poll_write(cx, buf);
+        self.answered(sent, buf.len())
+    }
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        let sent = Pin::new(&mut self.stream).poll_write_vectored(cx, bufs);
+        self.answered(sent, bufs.iter().map(|b| b.len()).sum())
+    }
+    fn is_write_vectored(&self) -> bool {
+        self.stream.is_write_vectored()
+    }
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        let sent = Pin::new(&mut self.stream).poll_flush(cx);
+        self.answered(sent, ())
+    }
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
+}
+
 async fn serve_connection(stream: tokio::net::TcpStream, conn_id: u64, state: Arc<State>) {
-    let io = hyper_util::rt::TokioIo::new(stream);
+    let uploads = Arc::new(AtomicBool::new(false));
+    let io = hyper_util::rt::TokioIo::new(Conn {
+        stream,
+        uploads: uploads.clone(),
+    });
     let service = service_fn(move |req: Request<Incoming>| {
-        let state = state.clone();
-        async move { handle_request(state, conn_id, req).await }
+        let upload = req.method() == hyper::Method::PUT && req.uri().path().starts_with("/out/");
+        uploads.store(upload, Ordering::SeqCst);
+        let answer = handle_request(state.clone(), conn_id, req);
+        // In a task: hyper drops the answer of a connection that ended, at worst before it
+        // ever polled it, and the last upload is taken in all the same.
+        let answer = if upload {
+            Either::Left(tokio::spawn(answer))
+        } else {
+            Either::Right(answer)
+        };
+        async move {
+            match answer {
+                Either::Left(task) => task.await.map_err(std::io::Error::other),
+                Either::Right(answer) => Ok(answer.await),
+            }
+        }
     });
     let _ = hyper::server::conn::http1::Builder::new()
         .title_case_headers(true)
@@ -468,25 +549,25 @@ async fn handle_request(
     state: Arc<State>,
     conn_id: u64,
     req: Request<Incoming>,
-) -> Result<Response<BodyBox>, std::convert::Infallible> {
+) -> Response<BodyBox> {
     let path = req.uri().path().to_string();
     let method = req.method().clone();
     if let Some(token) = path.strip_prefix("/in/") {
         if token.is_empty() || token.contains('/') {
-            return Ok(not_found());
+            return not_found();
         }
-        return Ok(serve_input(state, conn_id, token, req).await);
+        return serve_input(state, conn_id, token, req).await;
     }
     if let Some(rest) = path.strip_prefix("/out/") {
         let Some((token, name)) = rest.split_once('/') else {
-            return Ok(not_found());
+            return not_found();
         };
         if token.is_empty() || name.is_empty() || name.contains('/') {
-            return Ok(not_found());
+            return not_found();
         }
-        return Ok(serve_output(state, conn_id, token, name, method, req).await);
+        return serve_output(state, conn_id, token, name, method, req).await;
     }
-    Ok(not_found())
+    not_found()
 }
 
 fn not_found() -> Response<BodyBox> {
@@ -833,6 +914,58 @@ mod tests {
 
     fn server() -> Server {
         Server::new().unwrap()
+    }
+
+    /// ffmpeg's end of a run: it sends its last uploads without reading an answer, and it is
+    /// gone before the server answers the first. Every upload still arrives whole.
+    #[test]
+    fn the_uploads_of_an_encoder_that_exited_all_arrive() {
+        const LAST: usize = 8;
+        let got = Collector::new();
+        let (gone, exited) = std::sync::mpsc::channel::<()>();
+        let exited = StdMutex::new(exited);
+        let (arrived, uploads) = std::sync::mpsc::channel::<()>();
+        let arrived = StdMutex::new(arrived);
+        let collector = got.clone();
+        let server = server();
+        let (run, unregister) = server.register(
+            Arc::new(BytesFile(Vec::new())),
+            Time::zero(),
+            Some(Arc::new(move |name: &str, body: &mut dyn Read| {
+                if name == "seg-0.ts" {
+                    let _ = exited.lock().unwrap().recv();
+                }
+                let status = collector.upload(name, body);
+                let _ = arrived.lock().unwrap().send(());
+                status
+            })),
+        );
+        let base = run
+            .output_base
+            .split_once(&server.addr().to_string())
+            .unwrap()
+            .1;
+        let body = input_data();
+        let mut encoder = std::net::TcpStream::connect(server.addr()).unwrap();
+        for k in 0..=LAST {
+            let len = body.len();
+            write!(
+                encoder,
+                "PUT {base}/seg-{k}.ts HTTP/1.1\r\nHost: vod\r\nContent-Length: {len}\r\n\r\n"
+            )
+            .unwrap();
+            encoder.write_all(&body).unwrap();
+        }
+        drop(encoder);
+        gone.send(()).unwrap();
+        for k in 0..=LAST {
+            uploads
+                .recv_timeout(std::time::Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("seg-{k}.ts did not arrive"));
+            assert_eq!(got.get(&format!("seg-{k}.ts")).as_ref(), Some(&body));
+        }
+        assert!(got.errs.lock().unwrap().is_empty());
+        unregister();
     }
 
     struct HttpResponse {

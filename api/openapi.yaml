@@ -19,8 +19,9 @@ info:
     `cookieAuth`) and answers 401 `unauthenticated` without one, except those
     marked `security: []`: the health check, the server information
     (`/api/v1/server`), `login`, `logout`, the setup operations, the signed
-    `/video/` link, the `/x/` per-file URLs (an access key and a mac) and the
-    `/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` has its own
+    `/video/` link, the `/x/` per-file URLs (an access key and a mac), the
+    `/dav/` WebDAV share (HTTP Basic with an access key) and the SABnzbd API
+    (`/sabnzbd/api`, an access key as its API key). `/metrics` has its own
     rule (see `getMetrics`). Operations tagged only `admin`
     also need an administrator and answer 403 `forbidden` otherwise.
 
@@ -2265,6 +2266,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/download-clients/{id}/jobs/{job}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - name: job
+        in: path
+        required: true
+        description: The job's id (`UsenetJob.id`).
+        schema: { type: string }
+    delete:
+      operationId: deleteDownloaderJob
+      summary: Remove a job another app added
+      description: |
+        Removes a job of a built-in Usenet client that another app added
+        through the SABnzbd API or the WebDAV share (`UsenetJob.outside`),
+        and deletes what it wrote to the downloads folder. One of kownip's
+        own downloads is 409 `not_outside_job`: it is removed with its grab
+        (`DELETE /api/v1/admin/grabs/{id}`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: The job is gone.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The job is one of kownip's own downloads (`not_outside_job`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/download-clients/{id}/pause:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -4218,7 +4254,9 @@ paths:
         has no other) and writes `file_deleted` history. In that transaction
         an `available` request whose film, or one of whose episodes, is left
         with no live file becomes `cancelled`, its `reason` naming what was
-        deleted, by whom and when (see `TitleRequest.state`). `ids` holds 1 to 500 file ids; repeats are
+        deleted, by whom and when (see `TitleRequest.state`). With
+        `unmonitor`, that film or episode also stops being monitored, so the
+        server does not download it again. `ids` holds 1 to 500 file ids; repeats are
         ignored. Nothing is deleted when an id names no live file (404,
         `error.details.unknown_ids`) or when the server cannot write to a
         file's library folder (403 `files_not_writable`). A file already
@@ -4243,6 +4281,13 @@ paths:
                   minItems: 1
                   maxItems: 500
                   items: { type: string }
+                unmonitor:
+                  type: boolean
+                  default: false
+                  description: |
+                    Also stop monitoring each film or episode that is left
+                    with no live file. One that keeps another file does not
+                    change.
       responses:
         "200":
           description: What happened to each file.
@@ -12088,14 +12133,180 @@ paths:
           content:
             text/plain:
               schema: { type: string }
+  /dav/nzbs/{path}:
+    put:
+      operationId: putDavNzb
+      summary: Add a Usenet download by uploading its NZB
+      description: |
+        The only write of the WebDAV share (see `getDavLibraryFile` for the
+        share, its switch and its sign-in), for the key of an administrator.
+        The body is an NZB, gzipped or not, of at most 100 MB. It becomes a
+        job, named after the file, of the built-in Usenet client a grab of
+        kownip's own would use: the enabled one with the lowest priority
+        number and no tags. Its files are at `/dav/content/<category>/<name>/`
+        once it completed.
+
+        An upload does not replace. A name a job of the category has is 409,
+        so a client that sends a file again adds no second job. A job added
+        here is removed on its downloader's page (`deleteDownloaderJob`).
+      tags: [admin]
+      security: []
+      parameters:
+        - name: path
+          in: path
+          required: true
+          description: |
+            `<name>.nzb` (no category), or `<category>/<name>.nzb` with one of
+            the categories of `KOWNIP_EXPORT_SABNZBD_CATEGORIES`.
+          allowReserved: true
+          schema: { type: string }
+      requestBody:
+        required: true
+        content:
+          application/x-nzb:
+            schema: { type: string, format: binary }
+      responses:
+        "201":
+          description: The job is added.
+          content:
+            text/plain:
+              schema: { type: string }
+        "400":
+          description: The request has a `Content-Range`; a part of a file is not an NZB.
+          content:
+            text/plain:
+              schema: { type: string }
+        "401":
+          description: No credential, a wrong secret, a revoked key or a key of a disabled user.
+          headers:
+            WWW-Authenticate:
+              description: "`Basic realm=\"kownip\"`"
+              schema: { type: string }
+          content:
+            text/plain:
+              schema: { type: string }
+        "404":
+          description: The share is off.
+          content:
+            text/plain:
+              schema: { type: string }
+        "405":
+          description: |
+            Not a name that ends in `.nzb` in `/dav/nzbs/` or in a folder of
+            it, a key of a user who is not an administrator, or acquisition is
+            off.
+          headers:
+            Allow:
+              schema: { type: string }
+          content:
+            text/plain:
+              schema: { type: string }
+        "409":
+          description: A job of the category has the name, or there is no such category.
+          content:
+            text/plain:
+              schema: { type: string }
+        "413":
+          description: The NZB is larger than 100 MB.
+          content:
+            text/plain:
+              schema: { type: string }
+        "422":
+          description: The body is not an NZB.
+          content:
+            text/plain:
+              schema: { type: string }
+        "503":
+          description: No enabled built-in Usenet client takes it.
+          content:
+            text/plain:
+              schema: { type: string }
+  /sabnzbd/api:
+    get:
+      operationId: sabnzbdApi
+      summary: The SABnzbd API over the built-in Usenet clients
+      description: |
+        For Sonarr, Radarr and other apps that send NZBs to SABnzbd. Set the
+        app up with kownip's host and port, the URL base `/sabnzbd` and an
+        access key's secret as the API key
+        (`POST /api/v1/admin/access-keys`); the key's user must be an
+        administrator. This operation stands for `GET` and `POST`. It exists
+        only while `KOWNIP_EXPORT_SABNZBD_ENABLED` is `true` and acquisition
+        is on; off, it is a plain 404, as for an unknown path.
+
+        **Answers** are JSON in SABnzbd's form (its numbers with a fraction
+        are text), as SABnzbd 4.5.1 writes the parts these apps read. A
+        failure is 200 with `{"status": false, "error": "..."}`, as in
+        SABnzbd: Sonarr reads the reason from a 200 only. A request with no
+        key is `API Key Required`, with a wrong one `API Key Incorrect`. On
+        the plain HTTP port while HTTPS is on, the error says to use the https
+        address.
+
+        **Modes.** `version` (no key needed), `status`, `fullstatus`,
+        `get_cats`, `get_config` (`section`, `keyword`), `addfile` (a
+        multipart form with the NZB as its file), `addurl` (`name` is the
+        link), `queue` and `history`, each with `name=delete` and `value` (ids
+        separated by commas, or `all`; in the history also `completed` and
+        `failed`). Any other mode or action is `not implemented`.
+
+        - A new job goes to the enabled built-in Usenet client in download
+          mode with the lowest priority number and no tags. An on-demand
+          client writes no files an app could import: without one in download
+          mode, and for a `cat` that is the category of an on-demand client,
+          the add is refused and the error says so. `cat` must be one of
+          `KOWNIP_EXPORT_SABNZBD_CATEGORIES`, or `*` or nothing for none.
+          `priority`, `pp` and `script` are taken and do nothing.
+        - kownip fetches an `addurl` link by the rules of its own grabs: http
+          and https only, never the local network, at most 20 MB.
+        - Only jobs other apps added are listed and deleted, never kownip's
+          own downloads.
+        - `storage` of a completed job is its folder on the server's disk. A
+          job of an on-demand client (an NZB put in the WebDAV share) is not
+          listed.
+        - A job that failed because the disk is full has SABnzbd's own
+          `fail_message` for it. Sonarr and Radarr then warn, and do not
+          blocklist the release.
+        - `del_files=1` deletes what an unfinished or a failed job wrote. As
+          in SABnzbd the files of a completed job stay.
+      tags: [admin]
+      security: []
+      parameters:
+        - { name: mode, in: query, required: true, schema: { type: string } }
+        - { name: apikey, in: query, schema: { type: string }, description: An access key's secret. }
+        - { name: name, in: query, schema: { type: string }, description: The action (`delete`) or the link of `addurl`. }
+        - { name: value, in: query, schema: { type: string } }
+        - { name: cat, in: query, schema: { type: string } }
+        - { name: nzbname, in: query, schema: { type: string }, description: The name of the new job; default the file's. }
+        - { name: start, in: query, schema: { type: string } }
+        - { name: limit, in: query, schema: { type: string }, description: 0 (the default) lists every job. }
+        - { name: search, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: The answer of the mode, or the error.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "404":
+          description: The API is off.
+          content:
+            text/plain:
+              schema: { type: string }
+        "405":
+          description: Not a `GET` or a `POST`.
+          content:
+            text/plain:
+              schema: { type: string }
   /dav/library/{path}:
     get:
       operationId: getDavLibraryFile
-      summary: The libraries as a read-only WebDAV share
+      summary: The libraries and the Usenet downloads as a WebDAV share
       description: |
         Not a JSON endpoint. Registered as the prefix `/dav/`; this operation
-        stands for every method on it. A read-only WebDAV (class 1) share
-        for players and file managers (Infuse, VLC, Kodi, Finder, `rclone`).
+        stands for every method on it but the upload of an NZB (`putDavNzb`).
+        A WebDAV (class 1) share for players and file managers (Infuse, VLC,
+        Kodi, Finder, `rclone`), read-only apart from that upload.
         It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
         every `/dav/` request is a plain 404, as for an unknown path. The
         share's address is the server's public URL
@@ -12111,7 +12322,9 @@ paths:
         secret readable. The share holds the libraries the key's user may
         see, checked on every request.
 
-        **Tree.** `/dav/` lists the roots (`library/`). `/dav/library/` lists
+        **Tree.** `/dav/` lists the roots: `library/`, and for the key of an
+        administrator, while acquisition is on, `content/` and `nzbs/` (for
+        any other key they do not exist). `/dav/library/` lists
         a folder per library (its name made safe as a file name; a name
         taken twice gets ` (2)`); under it are the folders of each file's
         library path, then the files, named as in the `.strm` export (an
@@ -12119,6 +12332,15 @@ paths:
         under it; a removed file is absent. `path` is percent-encoded per
         segment; a segment that decodes to `.` or `..`, or holds `/` or NUL,
         is 400.
+
+        `/dav/content/<category>/<job>/` has the files of each completed job
+        of the built-in Usenet clients, also kownip's own: those of a
+        download from disk, those of an on-demand job as streams from Usenet
+        (the file in an archive, not the archive). Of two jobs with one name
+        in one category the newer one's folder ends in ` (<id>)`.
+        `/dav/nzbs/<category>/<job>.nzb` is the NZB of every job; those of
+        jobs with no category are in `/dav/nzbs/` itself. Every category that
+        takes uploads is a folder there.
 
         **Methods.**
 
@@ -12129,18 +12351,20 @@ paths:
           400. A body may ask for `allprop`, `propname` or named properties;
           the answer is always the same set: `displayname`, `resourcetype`,
           `getlastmodified` (RFC 1123), `creationdate` (RFC 3339), and for a
-          file `getcontentlength` and `getcontenttype` (from the catalog)
+          file `getcontentlength` and `getcontenttype` (as kownip knows them)
           and `getetag` (the `ETag` GET sends). A body that is not
           well-formed XML or not a `DAV:propfind` is 400; one over 64 KiB is
           413. Folder hrefs end in `/`; a folder may be asked for without
-          it. Listing reads the catalog only, never a file.
+          it. Listing reads no file.
         - `GET` and `HEAD` of a file answer as
           `GET /x/{key}/{mac}/{file}/{name}`: the bytes with
           `Content-Disposition: inline`, one `Range`, `If-Range`,
           `If-None-Match`, and 503 with `X-Kownip-Unavailable` for an
-          on-demand file whose source is not available. Of a folder they
-          are 405 (there is no HTML listing).
-        - Every other method (`PUT`, `DELETE`, `MKCOL`, `COPY`, `MOVE`,
+          on-demand file whose source is not available. An NZB is always
+          sent whole. Of a folder they are 405 (there is no HTML listing).
+        - `PUT` adds a job (see `putDavNzb`) under `/dav/nzbs/` for the key
+          of an administrator; anywhere else it is 405.
+        - Every other method (`DELETE`, `MKCOL`, `COPY`, `MOVE`,
           `PROPPATCH`, `LOCK`, `UNLOCK`, `POST`, ...) is 405 with `Allow`.
       tags: [user, admin]
       security: []
@@ -13619,6 +13843,7 @@ components:
         - `not_failed` (409): The task is not failed.
         - `not_builtin_client` (409): The download client is an external one, not a built-in downloader.
         - `not_in_library` (409): No library holds the title.
+        - `not_outside_job` (409): The job is one of kownip's own downloads; it is removed with its grab.
         - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
@@ -13801,6 +14026,7 @@ components:
         - not_failed
         - not_builtin_client
         - not_in_library
+        - not_outside_job
         - not_pausable
         - not_paused
         - not_probed
@@ -15063,11 +15289,26 @@ components:
           type: [string, "null"]
           enum: ["true", "false", null]
           description: |
-            Turns the WebDAV share (`/dav/library/`, see
+            Turns the WebDAV share (`/dav/`, see
             `getDavLibraryFile`) on (`true`) or off (`false`, the default).
             Live. Its address is `KOWNIP_SERVER_PUBLIC_URL` plus
             `/dav/library/`; a client signs in with an access key's secret,
             sent readable unless that URL is HTTPS.
+        KOWNIP_EXPORT_SABNZBD_ENABLED:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: |
+            Turns the SABnzbd API over the built-in Usenet clients
+            (`/sabnzbd/api`, see `sabnzbdApi`) on (`true`) or off (`false`,
+            the default). Live. It has an effect only with acquisition on.
+        KOWNIP_EXPORT_SABNZBD_CATEGORIES:
+          type: [string, "null"]
+          description: |
+            The categories other apps may add Usenet downloads to, separated by
+            commas: through the SABnzbd API and as folders of `/dav/nzbs/`.
+            Default `tv,movies,music`. Live. A name one folder cannot have is
+            left out, and so is the category of a built-in Usenet client:
+            kownip's own downloads are there.
         KOWNIP_EXPORT_NFS_ENABLED:
           type: [string, "null"]
           enum: ["true", "false", null]
@@ -17095,7 +17336,9 @@ components:
         up to 4 readers (one per place being read); the entry sums them.
       required: [file_id, name, opened_at, bytes_read, rate_bytes_per_second, readers]
       properties:
-        file_id: { type: string, description: The library file it plays. }
+        file_id:
+          type: string
+          description: The library file it plays, or `<job>/<path>` for a file of a job read through `/dav/content/`.
         name: { type: string, description: The file's name in its release. }
         opened_at:
           type: string
@@ -17170,22 +17413,23 @@ components:
     UsenetJob:
       type: object
       description: One job of a built-in Usenet downloader.
-      required: [id, client_id, grab_id, name, category, state, step, step_percent, total_bytes, remaining_bytes, rate_bytes_per_second, eta_seconds, articles, message, added_at, finished_at]
+      required: [id, client_id, grab_id, outside, name, category, state, step, step_percent, total_bytes, remaining_bytes, rate_bytes_per_second, eta_seconds, articles, message, added_at, finished_at]
       properties:
         id:
           type: string
           description: The job's id, which the grab keeps as its `client_item_id`.
         client_id: { type: [string, "null"], description: The client of the grab that follows the job. }
         grab_id: { type: [string, "null"], description: The open grab that follows the job. }
+        outside: { type: boolean, description: "Another app added it (the SABnzbd API or the WebDAV share). Only such a job is removed by `deleteDownloaderJob`." }
         name: { type: string }
         category: { type: string }
         state:
           type: string
           enum: [waiting, checking, downloading, completed, failed]
-          description: "`waiting`: held by a pause, or waiting to ask the servers again."
+          description: "`waiting`: held by a pause, waiting for its turn (`active_jobs`), or waiting to ask the servers again."
         step:
           type: [string, "null"]
-          description: What the check is doing, or `Paused` while held; as `DownloadLive.step`.
+          description: "What the engine is doing, or `Paused` while held; as `DownloadLive.step`."
         step_percent:
           type: [integer, "null"]
         total_bytes: { type: [integer, "null"], format: int64 }
@@ -18632,6 +18876,19 @@ components:
             A grab with an article gone fails and its release is blocklisted.
             A stream file imported after a `full` check counts as
             health-checked at import.
+        active_jobs:
+          type: string
+          enum: ["1", "2", "3", "4", all]
+          default: "2"
+          description: |
+            `usenet` in `download` mode only. How many grabs the client works
+            on at once. A grab is active from the start of its article check
+            until it is done: downloaded, repaired and extracted. The others
+            wait, in the order they were added, so the first episodes of a
+            season finish first (their `step` says "Waiting to verify").
+            `all` sets no limit. A grab that waits to try the providers again
+            does not count. A change applies at once: active grabs go on, the
+            next ones start up to the new limit.
         repair:
           type: string
           enum: ["on", "off"]
@@ -18817,6 +19074,10 @@ components:
           type: string
           enum: [header, full]
           description: "`usenet` only."
+        active_jobs:
+          type: string
+          enum: ["1", "2", "3", "4", all]
+          description: "`usenet` in `download` mode only. How many grabs are active at once."
         repair:
           type: string
           enum: ["on", "off"]
@@ -18919,7 +19180,8 @@ components:
           description: |
             `checking`: the built-in Usenet engine checks the post (its
             headers, its files, that its articles exist) before it downloads
-            or streams it; `step` and `step_percent` say how far it got.
+            or streams it, or repairs and extracts what it downloaded; `step`
+            and `step_percent` say how far it got.
         total_bytes: { type: integer, nullable: true, description: "While `checking`, the post's encoded size (the NZB's article sizes)." }
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
@@ -18927,7 +19189,7 @@ components:
         local_path: { type: string, nullable: true, description: "As kownip sees it, through the client's `path_mappings`." }
         message: { type: string, nullable: true }
         seeding: { type: boolean, description: A completed torrent that is still seeding. }
-        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }
+        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\", \"Waiting to verify\" while other jobs are active, \"Repairing\", \"Extracting\"); \"Waiting to download\" while `queued` for its turn; null otherwise." }
         step_percent: { type: integer, minimum: 0, maximum: 100, nullable: true, description: "While `checking`, how far the check got; null otherwise." }
     PathMapping:
       type: object
@@ -19437,13 +19699,14 @@ components:
           description: |
             `checking`: the built-in Usenet engine checks the post (its
             headers, its files, that its articles exist) before it downloads
-            or streams it; `step` and `step_percent` say how far it got.
+            or streams it, or repairs and extracts what it downloaded; `step`
+            and `step_percent` say how far it got.
         total_bytes: { type: integer, nullable: true, description: "While `checking`, the post's encoded size (the NZB's article sizes)." }
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
         message: { type: string, nullable: true }
         seeding: { type: boolean }
-        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }
+        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\", \"Waiting to verify\" while other jobs are active, \"Repairing\", \"Extracting\"); \"Waiting to download\" while `queued` for its turn; null otherwise." }
         step_percent: { type: integer, minimum: 0, maximum: 100, nullable: true, description: "While `checking`, how far the check got; null otherwise." }
     QueueEntry:
       allOf:
@@ -19875,8 +20138,15 @@ components:
             when, such as "the film was deleted from the library by Alice on
             2026-12-17" or "E3–E5 were deleted from the library by Alice on
             2026-12-17". The title can be requested again. A request in
-            another state is not changed by a delete. A file that leaves
-            the disk outside kownip changes no request.
+            another state is not changed by a delete.
+
+            A file that leaves the disk outside kownip changes no request
+            while it can come back. When a scan removes it for good (after
+            the grace period), an `available` request that has nothing else
+            for it goes back to `wanted`, with a `reason` such as "E3 is gone
+            from disk". When another open request of the title asks for the
+            same season (or the film), that one takes the lost episodes and
+            this one becomes `cancelled` with the reason `duplicate`.
         reason: { type: string, nullable: true }
         grab_id: { type: string, nullable: true, description: The open or last download of the request. }
         approved_by: { type: string, nullable: true }

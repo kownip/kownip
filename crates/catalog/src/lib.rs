@@ -43,7 +43,7 @@ use thiserror::Error;
 use moss_platform::db;
 use moss_platform::timestamp::Timestamp;
 
-pub use deletion::{DeleteHook, Deleted, DeletedBy, Deletion};
+pub use deletion::{DeleteHook, Deleted, DeletedBy, Deletion, Purge};
 pub use guide_rows::{
     at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, GuideLinks, Regroup, RegroupHook,
     Regrouped,

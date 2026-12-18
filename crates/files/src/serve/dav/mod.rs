@@ -1,11 +1,14 @@
-//! The WebDAV server: a read-only folder tree over HTTP for players, file
-//! managers and `rclone` (Infuse, VLC, Kodi, Finder).
+//! The WebDAV server: a folder tree over HTTP for players, file managers and
+//! `rclone` (Infuse, VLC, Kodi, Finder). It is read-only, but for the uploads a
+//! root takes ([`Root::takes_upload`]).
 //!
 //! `/dav/` holds roots ([`Root`]); each is one tree. `/dav/library/`
 //! ([`library::Library`]) is the export tree ([`crate::tree`]): the
 //! libraries the key's user may see, then the folders of each file's path,
-//! then the files. U7's job tree adds more roots to the same server, with
-//! the same auth and the same byte server.
+//! then the files. While kownip downloads, the Usenet downloaders' jobs are
+//! two more roots for administrators' keys (`moss-usenet-api`): `/dav/content/`
+//! holds the files of completed jobs, and a `PUT` of an NZB under `/dav/nzbs/`
+//! adds a job.
 //!
 //! - Off unless `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true` ([`Switch`], live).
 //!   Off, every request is the router's own 404, as if the route did not
@@ -19,7 +22,8 @@
 //!   A PROPFIND with no `Depth` or depth infinity is 403 with the
 //!   `propfind-finite-depth` precondition. A PROPFIND body is checked
 //!   (malformed is 400) and otherwise ignored: the answer is always the
-//!   fixed property set. Every other method is 405.
+//!   fixed property set. Every other method is 405, also `PUT` on a path no
+//!   root takes uploads at.
 //! - `GET` and `HEAD` of a file go through the byte server
 //!   ([`crate::bytes`]) unchanged, `inline`. Of a folder they are 405:
 //!   there is no HTML listing.
@@ -60,6 +64,9 @@ pub const CHALLENGE: &str = "Basic realm=\"kownip\"";
 
 /// The methods the server serves.
 pub const ALLOW: &str = "OPTIONS, PROPFIND, GET, HEAD";
+
+/// The methods of a path a root takes uploads at.
+pub const ALLOW_UPLOAD: &str = "OPTIONS, PROPFIND, GET, HEAD, PUT";
 
 /// The methods a folder serves (no GET: there is no HTML listing).
 pub const ALLOW_FOLDER: &str = "OPTIONS, PROPFIND";
@@ -169,6 +176,24 @@ pub trait Root: Send + Sync {
     /// Serves GET or HEAD of the file `id` that [`Root::find`] returned to
     /// `holder`.
     async fn read(&self, holder: &Holder, id: &str, request: Request) -> Response;
+
+    /// Whether `holder` sees the root. One it does not see is not listed, and
+    /// nothing is at its paths.
+    fn visible(&self, _holder: &Holder) -> bool {
+        true
+    }
+
+    /// Whether a PUT at `path` (decoded segments under the root) is an upload
+    /// the root takes. None by default: the share is read-only.
+    fn takes_upload(&self, _path: &[String]) -> bool {
+        false
+    }
+
+    /// Takes the PUT `request` at `path`, one [`Root::takes_upload`] is true of,
+    /// from `holder`.
+    async fn upload(&self, _holder: &Holder, _path: &[String], request: Request) -> Response {
+        not_allowed(ALLOW, request.method())
+    }
 }
 
 /// The WebDAV server.
@@ -237,28 +262,41 @@ impl Dav {
             || method.as_str() == "PROPFIND"
             || method == Method::GET
             || method == Method::HEAD;
+        let path = parse(request.uri().path());
+        let taker = path.as_ref().and_then(|path| self.taker(&holder, path));
+        if method == Method::PUT {
+            if let Some((root, rest)) = taker {
+                return root.upload(&holder, rest, request).await;
+            }
+        }
         if !readable {
             return not_allowed(ALLOW, &method);
         }
-        let Some(path) = parse(request.uri().path()) else {
+        let Some(path) = &path else {
             return text_page(StatusCode::BAD_REQUEST, &method);
         };
-        if method.as_str() == "PROPFIND" {
-            return self.propfind(&holder, &path, request).await;
+        if method == Method::OPTIONS && taker.is_some() {
+            return options(ALLOW_UPLOAD);
         }
-        let resource = match self.find(&holder, &path).await {
+        if method.as_str() == "PROPFIND" {
+            return self.propfind(&holder, path, request).await;
+        }
+        let resource = match self.find(&holder, path).await {
             Ok(Some(resource)) => resource,
             Ok(None) => return text_page(StatusCode::NOT_FOUND, &method),
             Err(e) => return internal("find the path", e.as_ref(), &method),
         };
         if method == Method::OPTIONS {
-            return options(&resource);
+            return options(match resource {
+                Resource::Folder { .. } => ALLOW_FOLDER,
+                Resource::File { .. } => ALLOW,
+            });
         }
         match resource {
             Resource::Folder { .. } => not_allowed(ALLOW_FOLDER, &method),
             Resource::File { id, .. } => {
                 // `find` returned a file, so the path has a root.
-                match self.root(&path[0]) {
+                match self.root(&holder, &path[0]) {
                     Some(root) => root.read(&holder, &id, request).await,
                     None => text_page(StatusCode::NOT_FOUND, &method),
                 }
@@ -281,9 +319,22 @@ impl Dav {
         Ok(holder)
     }
 
-    /// The root named `name`.
-    fn root(&self, name: &str) -> Option<&Arc<dyn Root>> {
-        self.roots.iter().find(|root| root.name() == name)
+    /// The root named `name`, when `holder` sees it.
+    fn root(&self, holder: &Holder, name: &str) -> Option<&Arc<dyn Root>> {
+        self.roots
+            .iter()
+            .find(|root| root.name() == name && root.visible(holder))
+    }
+
+    /// The root that takes uploads from `holder` at `path`, and the path under it.
+    fn taker<'p>(
+        &self,
+        holder: &Holder,
+        path: &'p [String],
+    ) -> Option<(&Arc<dyn Root>, &'p [String])> {
+        let (first, rest) = path.split_first()?;
+        let root = self.root(holder, first)?;
+        root.takes_upload(rest).then_some((root, rest))
     }
 
     /// The resource at `path`, with full paths.
@@ -292,6 +343,7 @@ impl Dav {
             let children = self
                 .roots
                 .iter()
+                .filter(|root| root.visible(holder))
                 .map(|root| Props::folder(vec![root.name().to_string()], None))
                 .collect();
             return Ok(Some(Resource::Folder {
@@ -299,7 +351,7 @@ impl Dav {
                 children,
             }));
         };
-        let Some(root) = self.root(first) else {
+        let Some(root) = self.root(holder, first) else {
             return Ok(None);
         };
         let name = root.name();
@@ -426,12 +478,8 @@ fn escapes_are_whole(raw: &str) -> bool {
     })
 }
 
-/// The OPTIONS answer for `resource`.
-fn options(resource: &Resource) -> Response {
-    let allow = match resource {
-        Resource::Folder { .. } => ALLOW_FOLDER,
-        Resource::File { .. } => ALLOW,
-    };
+/// The OPTIONS answer of a resource that serves `allow`.
+fn options(allow: &'static str) -> Response {
     let mut response = Response::new(Body::empty());
     let headers = response.headers_mut();
     headers.insert("dav", HeaderValue::from_static("1"));

@@ -4,7 +4,9 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
-use crate::load::{Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_TASK_AGE_AFTER};
+use crate::load::{
+    Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_SABNZBD_CATEGORIES, DEFAULT_TASK_AGE_AFTER,
+};
 use moss_platform::config::{
     env_name, jellyfin, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue,
     Settings, SigninArtwork, SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE,
@@ -1297,11 +1299,30 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "admin.settings.export.webdav.enabled",
             "WebDAV share",
             "export",
-            "Whether kownip serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
+            "Whether kownip serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. With the key of an administrator, and while kownip downloads, the share also has the files of completed Usenet downloads (/dav/content/), and an NZB file put in /dav/nzbs/ is downloaded. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
             |c| c.export_webdav_enabled,
         )
         .default_value("false")
         .writable(|c, v| c.export_webdav_enabled = v),
+        flag(
+            "admin.settings.export.sabnzbd.enabled",
+            "SABnzbd API",
+            "export",
+            "Whether Sonarr, Radarr and other apps can use kownip's built-in Usenet client as if it were SABnzbd. It must be a client in download mode: one that streams on demand writes no files an app could import. In the app, add SABnzbd with kownip's address and port, the URL base /sabnzbd, and the secret of an administrator's access key as the API key. The apps see only the downloads they added. Use HTTPS when the app is on another computer: the key is part of every address it asks for. Off, /sabnzbd/ does not exist.",
+            |c| c.export_sabnzbd_enabled,
+        )
+        .default_value("false")
+        .writable(|c, v| c.export_sabnzbd_enabled = v),
+        text(
+            "admin.settings.export.sabnzbd.categories",
+            "SABnzbd categories",
+            "export",
+            SettingType::Str,
+            "Comma-separated names of the download categories other apps may use. Each is a folder in the Usenet client's folder. Use the category set in each app (Sonarr's is tv, Radarr's is movies). The category of kownip's own downloads cannot be one of them.",
+            |c| c.export_sabnzbd_categories.clone(),
+        )
+        .default_value(DEFAULT_SABNZBD_CATEGORIES)
+        .writable(|c, v| c.export_sabnzbd_categories = v),
         flag(
             "admin.settings.export.nfs.enabled",
             "NFS export",

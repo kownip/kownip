@@ -142,6 +142,10 @@ impl Stream for Counted {
     fn set_end(mut self: Pin<&mut Self>, end: u64) {
         self.inner.as_mut().set_end(end);
     }
+
+    fn stop_ahead(mut self: Pin<&mut Self>) {
+        self.inner.as_mut().stop_ahead();
+    }
 }
 
 /// A [`moss_usenet::plan::SourceReader`] adapted to [`Stream`].
@@ -173,6 +177,10 @@ impl tokio::io::AsyncSeek for ReadAhead {
 impl Stream for ReadAhead {
     fn set_end(self: Pin<&mut Self>, end: u64) {
         self.get_mut().0.set_end(end);
+    }
+
+    fn stop_ahead(self: Pin<&mut Self>) {
+        self.get_mut().0.stop_ahead();
     }
 }
 
@@ -451,8 +459,8 @@ impl UsenetRuntimes {
     }
 
     /// Decides that the downloader of `config.id` runs on `config`, and starts it
-    /// when it does not run. A running one takes `config`'s accounts; its pause and speed limit change only through
-    /// [`UsenetRuntime::apply_controls`]. The client sync calls it.
+    /// when it does not run. A running one takes `config`'s accounts and active jobs; its
+    /// pause and speed limit change only through [`UsenetRuntime::apply_controls`]. The client sync calls it.
     pub async fn ensure(&self, config: &DownloaderConfig) -> Result<Arc<UsenetRuntime>, Error> {
         let mut decided = self.decided.lock().await;
         decided.insert(config.id.clone(), Some(config.clone()));
@@ -633,7 +641,7 @@ impl UsenetRuntime {
         ));
         let signals: Arc<Signals> = Arc::default();
         let engine = UsenetEngine::start_on(
-            &config.id,
+            config,
             shared.folder.clone(),
             Arc::clone(&client),
             shared.budget.clone(),
@@ -658,7 +666,7 @@ impl UsenetRuntime {
         Ok(runtime)
     }
 
-    /// Takes `config`'s accounts.
+    /// Takes `config`'s accounts and how many of its jobs are active at once.
     fn apply(&self, config: &DownloaderConfig) -> Result<(), Error> {
         {
             let mut installed = self.installed.lock().expect("installed");
@@ -670,6 +678,7 @@ impl UsenetRuntime {
                 self.rewarm.notify_one();
             }
         }
+        self.engine.set_active_jobs(config.active_jobs);
         Ok(())
     }
 

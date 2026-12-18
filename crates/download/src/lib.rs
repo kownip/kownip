@@ -28,9 +28,15 @@ mod adapter_tests;
 #[cfg(test)]
 mod engine_torrent_tests;
 #[cfg(test)]
+mod engine_usenet_active_tests;
+#[cfg(test)]
+mod engine_usenet_password_tests;
+#[cfg(test)]
 mod engine_usenet_resume_tests;
 #[cfg(test)]
 mod engine_usenet_tests;
+#[cfg(test)]
+mod engine_usenet_unpack_tests;
 #[cfg(test)]
 mod engine_viewers_tests;
 #[cfg(test)]
@@ -200,6 +206,8 @@ pub struct Connection {
     pub servers: Vec<engine_usenet::Server>,
     /// Built-in Usenet engine: how many articles a grab checks.
     pub verify: Verify,
+    /// Built-in Usenet engine: how many grabs are active at once.
+    pub active_jobs: ActiveJobs,
     /// Built-in engines: whether the client is switched on. A switched-off
     /// built-in Usenet client's downloader does not run.
     pub enabled: bool,
@@ -240,6 +248,68 @@ impl Verify {
     /// The value with the name `key`.
     pub fn from_key(key: &str) -> Option<Verify> {
         Verify::ALL.into_iter().find(|v| v.key() == key)
+    }
+}
+
+/// How many grabs a built-in Usenet client in download mode works on at
+/// once. A grab is active from the start of its article check until it ends,
+/// through its download, repair and extraction; it holds no place while it
+/// waits to try the providers again. The others wait their turn, in the order
+/// they were added, so the first episodes of a season finish first. The health
+/// checks of library files and their PAR2 repairs are not limited by it.
+#[derive(
+    Debug, Clone, Copy, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
+pub enum ActiveJobs {
+    #[serde(rename = "1")]
+    One,
+    #[default]
+    #[serde(rename = "2")]
+    Two,
+    #[serde(rename = "3")]
+    Three,
+    #[serde(rename = "4")]
+    Four,
+    /// No limit.
+    #[serde(rename = "all")]
+    All,
+}
+
+impl ActiveJobs {
+    /// Every value, in the order the API lists them.
+    pub const ALL: [ActiveJobs; 5] = [
+        ActiveJobs::One,
+        ActiveJobs::Two,
+        ActiveJobs::Three,
+        ActiveJobs::Four,
+        ActiveJobs::All,
+    ];
+
+    /// The stored and API name.
+    pub fn key(self) -> &'static str {
+        match self {
+            ActiveJobs::One => "1",
+            ActiveJobs::Two => "2",
+            ActiveJobs::Three => "3",
+            ActiveJobs::Four => "4",
+            ActiveJobs::All => "all",
+        }
+    }
+
+    /// The value with the name `key`.
+    pub fn from_key(key: &str) -> Option<ActiveJobs> {
+        ActiveJobs::ALL.into_iter().find(|v| v.key() == key)
+    }
+
+    /// The most jobs active at once; `None` for no limit.
+    pub fn limit(self) -> Option<usize> {
+        match self {
+            ActiveJobs::One => Some(1),
+            ActiveJobs::Two => Some(2),
+            ActiveJobs::Three => Some(3),
+            ActiveJobs::Four => Some(4),
+            ActiveJobs::All => None,
+        }
     }
 }
 
@@ -407,6 +477,8 @@ impl std::fmt::Debug for GrabSource {
         match self {
             GrabSource::Url(_) => f.write_str("Url([redacted])"),
             GrabSource::File { file_name, bytes } => {
+                // `Name{{password}}.nzb` holds the post's password.
+                let file_name = crate::engine_usenet::split_name(file_name).0;
                 write!(f, "File({file_name:?}, {} bytes)", bytes.len())
             }
             GrabSource::Magnet(_) => f.write_str("Magnet([redacted])"),
@@ -480,7 +552,7 @@ pub struct DownloadItem {
     pub finished_at: Option<std::time::Instant>,
     /// A [`ItemStatus::Failed`] item that failed for a reason that may pass
     /// (the built-in Usenet engine: the providers stayed unavailable through
-    /// every retry), not for a fault of the release. The poller then fails
+    /// every retry, or the disk is full), not for a fault of the release. The poller then fails
     /// the grab without blocklisting the release. False for every other
     /// client.
     pub retryable: bool,

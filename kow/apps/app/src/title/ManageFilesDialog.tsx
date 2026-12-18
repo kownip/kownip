@@ -1,17 +1,18 @@
 // The Manage files dialog of a title (Manage Episodes for a series), as Sonarr's: the title's files with their
 // episodes, quality, languages, release group and size. Edit sets a file's quality, languages and release group;
-// the chosen files can be deleted from disk, after a confirm. With acquisition on, a
+// the chosen files can be deleted from disk, after a confirm that also stops monitoring what has no file left. With acquisition on, a
 // Usenet stream file shows its article health, and Check now runs its health check.
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, useAcquisition, type PillTone } from '@kow/shared'
+import { StopMonitoring } from './StopMonitoring'
 import { TitleDialog } from './TitleDialog'
 import { useQualityList } from './qualityNames'
 import { seriesEpisodesKeys, titleKeys } from '../queries/titles'
 import { agoText } from '../libraries/model'
 import { titleFilesChanged } from '../changed'
 import { episodeCode, formatSize, refusalText } from './titleAdmin'
-import { checkFileHealth, deleteFiles, titleFilesQuery, updateFile, type FileHealth, type FilePatch, type TitleFile, type TitleRef } from '../queries/titleAdmin'
+import { checkFileHealth, deleteFiles, monitoringQuery, titleFilesQuery, titleSettingsKey, updateFile, type FileHealth, type FilePatch, type TitleFile, type TitleRef } from '../queries/titleAdmin'
 
 const fileName = (path: string) => path.split('/').at(-1) ?? path
 const codes = (f: TitleFile) => f.episodes.map((e) => episodeCode(e.season, e.number)).join(', ')
@@ -44,6 +45,14 @@ function HealthLine({ file, health, checking, note, onCheck }: {
       {note && <p className="tdm-health-note" role="alert">{note}</p>}
     </div>
   )
+}
+
+/** Whether the delete of the `chosen` files takes the last file of the film, or of an episode. */
+export function losesLastFile(title: TitleRef, files: TitleFile[], chosen: ReadonlySet<string>): boolean {
+  const left = files.filter((f) => !chosen.has(f.id))
+  if (title.kind !== 'series') return chosen.size > 0 && left.length === 0
+  const kept = new Set(left.flatMap((f) => f.episodes.map((e) => e.id)))
+  return files.some((f) => chosen.has(f.id) && f.episodes.some((e) => !kept.has(e.id)))
 }
 
 /** The body of a file edit: only the fields that changed. Languages are a comma list; an empty group clears it. */
@@ -112,12 +121,14 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [editing, setEditing] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
+  const [unmonitor, setUnmonitor] = useState(true)
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<{ text: string; failed: string[] } | null>(null)
   const [checking, setChecking] = useState<ReadonlySet<string>>(new Set())
   const [checkNotes, setCheckNotes] = useState<ReadonlyMap<string, string>>(new Map())
   const items = files.data?.items ?? []
   const picked = items.filter((f) => chosen.has(f.id))
+  const lastGoes = acquisition && losesLastFile(title, items, chosen)
   const pathOf = new Map(items.map((f) => [f.id, f.rel_path]))
 
   const toggle = (id: string, on: boolean) => setChosen((s) => { const next = new Set(s); if (on) next.add(id); else next.delete(id); return next })
@@ -126,6 +137,10 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
     void client.invalidateQueries({ queryKey: query.queryKey })
     void client.invalidateQueries({ queryKey: titleKeys.one(title.id) })
     if (title.kind === 'series') void client.invalidateQueries({ queryKey: seriesEpisodesKeys.series(title.id) })
+  }
+  const monitoringChanged = () => {
+    void client.invalidateQueries({ queryKey: titleSettingsKey(title) })
+    if (title.kind === 'series') void client.invalidateQueries({ queryKey: monitoringQuery(title.id).queryKey })
   }
 
   const note = (fileId: string, text?: string) => setCheckNotes((m) => {
@@ -156,12 +171,13 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
   const remove = async () => {
     setPending(true)
     try {
-      const res = await deleteFiles(picked.map((f) => f.id))
+      const res = await deleteFiles(picked.map((f) => f.id), lastGoes && unmonitor)
       setChosen(new Set())
       setResult(res.failed.length > 0
         ? { text: res.failed.length === 1 ? '1 file could not be deleted.' : `${res.failed.length} files could not be deleted.`, failed: res.failed.map((f) => `${pathOf.get(f.id) ?? f.id}: ${f.reason}`) }
         : null)
       refresh()
+      if (lastGoes && unmonitor) monitoringChanged()
     } catch (err) {
       setResult({ text: refusalText(err, "Couldn't delete the files"), failed: [] })
     } finally {
@@ -213,16 +229,17 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
             {result.failed.length > 0 && <ul className="tdf-failed">{result.failed.map((f) => <li key={f}>{f}</li>)}</ul>}
           </div>
         )}
-        <button type="button" className="btn danger" disabled={picked.length === 0} onClick={() => { setResult(null); setAsking(true) }}>
+        <button type="button" className="btn danger" disabled={picked.length === 0} onClick={() => { setResult(null); setUnmonitor(true); setAsking(true) }}>
           {picked.length > 0 ? `Delete ${picked.length}` : 'Delete'}
         </button>
         <button type="button" className="btn" onClick={onClose}>Close</button>
       </>}>
       {body}
       {asking && (
-        <ConfirmDialog title={picked.length === 1 ? 'Delete 1 file?' : `Delete ${picked.length} files?`} tone="danger" confirmLabel="Delete" pending={pending} pendingLabel="Deleting…"
+        <ConfirmDialog layer="page" title={picked.length === 1 ? 'Delete 1 file?' : `Delete ${picked.length} files?`} tone="danger" confirmLabel="Delete" pending={pending} pendingLabel="Deleting…"
           onConfirm={() => void remove()} onCancel={() => setAsking(false)}>
           <p>The files are deleted from disk. This cannot be undone.</p>
+          {lastGoes && <StopMonitoring kind={title.kind} checked={unmonitor} onChange={setUnmonitor} />}
           <ul className="tdf-failed">{picked.map((f) => <li key={f.id}>{f.rel_path}</li>)}</ul>
         </ConfirmDialog>
       )}

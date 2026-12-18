@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { ApiError } from '@kow/shared'
 import { useCheckClientDependents, useDeleteClient, useSaveClient, type ClientDependents, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
-import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
+import { ClientDependentsDialog, dependentsOf, type DependentsAction } from './ClientDependentsDialog'
 import { FormNotice } from './ModalForm'
 
 /** A refusal from kownip for a client form: the text, and the field it is about when it names one. */
@@ -55,9 +55,10 @@ export function TestNotice({ result, builtin }: { result: DownloadClientTestResu
   )
 }
 
-/** The save and the delete of one client, with the question kownip asks first when library files stream from it: what
-    would lose its source comes from the dependents check before the request, or from a 409 when it changed in between.
-    `dialog` is that question, to render once; `onRefused` hears every other refusal. */
+/** The save and the delete of one client, with the question kownip asks first when the change leaves library files
+    without a source (for Usenet files: no Usenet provider is left). moss decides that. A save is sent as it is, and a
+    409 asks. A delete always confirms, so its counts come from the dependents check, or from a 409 when they changed in
+    between. `dialog` is that question, to render once; `onRefused` hears every other refusal. */
 export function useClientWrites({ client, onSaved, onRefused, what }: {
   /** The client being edited; none for a new one. */
   client?: DownloadClient
@@ -70,7 +71,6 @@ export function useClientWrites({ client, onSaved, onRefused, what }: {
   const remove = useDeleteClient()
   const check = useCheckClientDependents()
   const [asking, setAsking] = useState<{ action: DependentsAction; counts: ClientDependents; input: DownloadClientInput }>()
-  const [checking, setChecking] = useState<DependentsAction>()
 
   const again = (choice?: DependentsChoice) => (choice === 'redownload' ? ' kownip removes its files and searches for them again.' : '')
   /** A refused delete or save: a 409 `client_has_dependents` asks about the files; anything else is a refusal. */
@@ -90,15 +90,12 @@ export function useClientWrites({ client, onSaved, onRefused, what }: {
     remove.mutate({ client: client.id, dependents }, { onSuccess: () => onSaved(`Deleted ${client.name}.${again(dependents)}`), onError: refused('delete', input) })
   }
 
-  /** Asks what would lose its source, then confirms. A delete always confirms; a save confirms only when something
-      depends on the client, and else saves at once. */
-  const confirmAfterCheck = (action: DependentsAction, input: DownloadClientInput) => {
+  /** Asks what would lose its source, then confirms. */
+  const confirmDelete = (input: DownloadClientInput) => {
     if (!client) return
-    setChecking(action)
     check.mutate(client.id, {
-      onSuccess: (counts) => (action === 'save' && !hasDependents(counts) ? runSave(input) : setAsking({ action, counts, input })),
+      onSuccess: (counts) => setAsking({ action: 'delete', counts, input }),
       onError: (e) => onRefused(refusalFor(e, what)),
-      onSettled: () => setChecking(undefined),
     })
   }
 
@@ -115,11 +112,11 @@ export function useClientWrites({ client, onSaved, onRefused, what }: {
   )
 
   return {
-    /** Save `input`. `takesSource`: the change can take the client's source from library files, so ask first. */
-    save: (input: DownloadClientInput, takesSource = false) => (takesSource && client ? confirmAfterCheck('save', input) : runSave(input)),
-    remove: (input: DownloadClientInput) => confirmAfterCheck('delete', input),
+    save: (input: DownloadClientInput) => runSave(input),
+    remove: confirmDelete,
     saving: save.isPending,
-    checking,
+    /** A delete asks what depends on the client. */
+    checking: check.isPending,
     dialog,
   }
 }

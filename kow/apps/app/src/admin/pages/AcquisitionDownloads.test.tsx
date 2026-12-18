@@ -737,6 +737,9 @@ describe('download row helpers', () => {
   test('statusWord: the status of queueStatus without the check\'s step or the client\'s name', async () => {
     const { statusWord, e } = await entry()
     expect(statusWord(e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40 } }))).toBe('Verifying')
+    expect(statusWord(e({ live: { ...live, status: 'checking', step: 'Waiting to verify', step_percent: 0 } }))).toBe('Waiting to verify')
+    expect(statusWord(e({ live: { ...live, status: 'queued', step: 'Waiting to download' } }))).toBe('Waiting to download')
+    expect(statusWord(e({ live: { ...live, status: 'checking', step: 'Extracting', step_percent: 10 } }))).toBe('Extracting')
     expect(statusWord(e({ live: { ...live, status: 'queued' } }))).toBe('Sent to client')
     expect(statusWord(e({ state: 'import_failed' }))).toBe('Import failed')
     expect(statusWord(e({}))).toBe('Downloading')
@@ -747,6 +750,8 @@ describe('download row helpers', () => {
     expect(progressPercent(e({}))).toBe(63)
     expect(progressPercent(e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40.7 } }))).toBe(40)
     expect(progressPercent(e({ live: { ...live, status: 'checking', step: 'Waiting for the Usenet provider', step_percent: 0 } }))).toBeNull()
+    expect(progressPercent(e({ live: { ...live, status: 'checking', step: 'Waiting to verify', step_percent: 0 } }))).toBeNull()
+    expect(progressPercent(e({ live: { ...live, status: 'queued', step: 'Waiting to download' } }))).toBeNull()
     expect(progressPercent(e({ live: { ...live, total_bytes: null } }))).toBeNull()
     expect(progressPercent(e({ state: 'import_failed' }))).toBeNull()
     expect(progressPercent(e({ live: null }))).toBeNull()
@@ -766,6 +771,9 @@ describe('download row helpers', () => {
     expect(statusDetail(e({ live: { ...live, status: 'paused', eta_seconds: null } }))).toEqual({ text: '1.4 of 2.2 GB', error: false })
     expect(statusDetail(e({ live: { ...live, status: 'checking', step: 'Reading PAR2', step_percent: 40 } }))).toEqual({ text: 'Reading PAR2', error: false })
     expect(statusDetail(e({ live: { ...live, status: 'checking', step: 'Waiting for the Usenet provider', eta_seconds: 120 } }))).toEqual({ text: 'Waiting for the Usenet provider · retrying in 2 min', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'checking', step: 'Waiting to verify', step_percent: 0 } }))).toEqual({ text: 'Other releases are checked first', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'queued', step: 'Waiting to download' } }))).toEqual({ text: 'Other releases are downloaded first', error: false })
+    expect(statusDetail(e({ live: { ...live, status: 'checking', step: 'Repairing', step_percent: 10 } }))).toEqual({ text: 'Rebuilding the missing parts', error: false })
     expect(statusDetail(e({ live: { ...live, status: 'queued' } }))).toEqual({ text: 'SAB · 2.2 GB', error: false })
     expect(statusDetail(e({ live: { ...live, status: 'warning', message: 'No seeds' } }))).toEqual({ text: '1.4 of 2.2 GB · No seeds', error: false })
     expect(statusDetail(e({ state: 'import_failed', message: 'No episode matches' }))).toEqual({ text: 'No episode matches', error: true })
@@ -811,6 +819,22 @@ test('queueStatus: a wait for the Usenet provider says when the engine tries aga
   expect(queueStatus(e)).toBe('Verifying · Waiting for the Usenet provider · retrying in 2 min')
   expect(progress(e)).toBe('')
   expect(queueEta(e)).toBe('')
+})
+
+test('queueStatus: a release that waits for its turn says so, with no percent and no time', async () => {
+  const { progress, queueEta, queueStatus } = await import('./acquisition/queueModel')
+  type Entry = Parameters<typeof queueStatus>[0]
+  const at = (status: string, step: string) => ({
+    state: 'downloading', client_name: 'kownip', client_error: null,
+    live: { status, total_bytes: 1_000_000_000, remaining_bytes: 600_000_000, eta_seconds: null, message: null, seeding: false, step, step_percent: null },
+  } as unknown as Entry)
+  for (const [status, step] of [['checking', 'Waiting to verify'], ['queued', 'Waiting to download']] as const) {
+    const e = at(status, step)
+    expect(queueStatus(e)).toBe(step)
+    expect(progress(e)).toBe('')
+    expect(queueEta(e)).toBe('')
+  }
+  expect(queueStatus(at('checking', 'Repairing'))).toBe('Repairing')
 })
 
 test('the queue shows the title over the release name, and the episode', async () => {
@@ -904,8 +928,31 @@ describe('a client that library files stream from', () => {
     fireEvent.change(panel.getByLabelText('Host'), { target: { value: 'other.example' } })
     fireEvent.click(panel.getByRole('button', { name: 'Save' }))
     const dialog = await ask('Save News?')
-    expect(await dialog.findByText('1 episode streams from this client.')).toBeTruthy()
+    expect(await dialog.findByText('1 episode streams from Usenet.')).toBeTruthy()
+    expect(dialog.getByText('After this change, kownip has no Usenet provider left.')).toBeTruthy()
     fireEvent.click(dialog.getByRole('button', { name: 'Keep' }))
     await waitFor(() => expect(urls('PUT')).toEqual(['', '?dependents=keep']))
+  })
+
+  test('the delete of one of several Usenet clients gives no warning; the last one names the files', async () => {
+    serve({ dependents: NO_DEPENDENTS })
+    const panel = await edit()
+    fireEvent.click(panel.getByRole('button', { name: 'Delete' }))
+    const plain = await ask('Delete News?')
+    expect(plain.queryByText(/stream/)).toBeNull()
+    expect(plain.queryByRole('button', { name: 'Re-download' })).toBeNull()
+    fireEvent.click(plain.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['']))
+    cleanup()
+
+    serve({ dependents: { files: 3, episodes: 2, movies: 1, open_grabs: 0 } })
+    const again = await edit()
+    fireEvent.click(again.getByRole('button', { name: 'Delete' }))
+    const last = await ask('Delete News?')
+    expect(last.getByText('It is the last client with a Usenet provider.')).toBeTruthy()
+    expect(last.getByText('2 episodes and 1 film stream from Usenet.')).toBeTruthy()
+    expect(last.getByText(/unavailable until a Usenet provider is back/)).toBeTruthy()
+    fireEvent.click(last.getByRole('button', { name: 'Re-download' }))
+    await waitFor(() => expect(urls('DELETE')).toEqual(['?dependents=redownload']))
   })
 })

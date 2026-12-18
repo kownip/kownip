@@ -34,7 +34,7 @@ use moss_platform::config::Source;
 use moss_platform::http::client_addr::TrustedProxies;
 use moss_platform::http::{LocalAddr, OverTls};
 
-use super::https_redirect::{dav_needs_https, to_https, Redirect};
+use super::https_redirect::{needs_https, to_https, Redirect};
 use moss_platform::http::idle::{self, Activity, Cut, Tracked};
 
 /// The longest a client may take for the TLS handshake and, over HTTP/2, its
@@ -159,8 +159,8 @@ impl Listeners {
             true => router.layer(from_fn_with_state(Arc::clone(&redirect), to_https)),
             false => router,
         };
-        // Outermost: WebDAV never reaches the redirect or a handler.
-        router.layer(from_fn_with_state(redirect, dav_needs_https))
+        // Outermost: what sends a key readable never reaches the redirect or a handler.
+        router.layer(from_fn_with_state(redirect, needs_https))
     }
 
     /// Serves `router` until `stop`. Open connections then have `grace` to

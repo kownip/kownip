@@ -51,7 +51,7 @@ export function Spinner() {
     it waits, a triangle when something is wrong. */
 export function ActivityIcon({ a }: { a: EpisodeActivity }) {
   if (a.kind === 'stalled' || a.kind === 'failed' || a.kind === 'import_failed') return <WarningIcon className="acq-icon" />
-  if (a.kind === 'requested' || a.kind === 'not_found' || (a.kind === 'queued' && a.progress === undefined)) return <ClockIcon className="acq-icon" />
+  if (a.kind === 'requested' || a.kind === 'not_found' || a.turnWait || (a.kind === 'queued' && a.progress === undefined)) return <ClockIcon className="acq-icon" />
   if (a.progress !== undefined && barMode(a) !== 'indeterminate') return <Ring value={a.progress} />
   return <Spinner />
 }
@@ -480,7 +480,7 @@ export function phoneStatus(a: EpisodeActivity): string {
   const pc = a.progress !== undefined ? percent(a.progress) : ''
   switch (a.kind) {
     case 'downloading': return [a.upgrading ? 'Upgrading' : 'Downloading', pc, a.etaSeconds ? duration(a.etaSeconds) : ''].filter(Boolean).join(' · ')
-    case 'verifying': return ['Verifying', a.providerWait ? etaLine(a) : pc].filter(Boolean).join(' · ')
+    case 'verifying': return [activityLabel(a), a.providerWait ? etaLine(a) : pc].filter(Boolean).join(' · ')
     case 'not_found': return a.request?.next_search_at ? `Not found yet · Tries again ${until(a.request.next_search_at)}` : 'Not found yet'
     default: return activityLabel(a)
   }

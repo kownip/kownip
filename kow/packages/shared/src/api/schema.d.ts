@@ -1342,6 +1342,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/download-clients/{id}/jobs/{job}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The job's id (`UsenetJob.id`). */
+                job: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a job another app added
+         * @description Removes a job of a built-in Usenet client that another app added
+         *     through the SABnzbd API or the WebDAV share (`UsenetJob.outside`),
+         *     and deletes what it wrote to the downloads folder. One of kownip's
+         *     own downloads is 409 `not_outside_job`: it is removed with its grab
+         *     (`DELETE /api/v1/admin/grabs/{id}`).
+         */
+        delete: operations["deleteDownloaderJob"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/download-clients/{id}/pause": {
         parameters: {
             query?: never;
@@ -2622,7 +2650,9 @@ export interface paths {
          *     has no other) and writes `file_deleted` history. In that transaction
          *     an `available` request whose film, or one of whose episodes, is left
          *     with no live file becomes `cancelled`, its `reason` naming what was
-         *     deleted, by whom and when (see `TitleRequest.state`). `ids` holds 1 to 500 file ids; repeats are
+         *     deleted, by whom and when (see `TitleRequest.state`). With
+         *     `unmonitor`, that film or episode also stops being monitored, so the
+         *     server does not download it again. `ids` holds 1 to 500 file ids; repeats are
          *     ignored. Nothing is deleted when an id names no live file (404,
          *     `error.details.unknown_ids`) or when the server cannot write to a
          *     file's library folder (403 `files_not_writable`). A file already
@@ -7846,6 +7876,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dav/nzbs/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a Usenet download by uploading its NZB
+         * @description The only write of the WebDAV share (see `getDavLibraryFile` for the
+         *     share, its switch and its sign-in), for the key of an administrator.
+         *     The body is an NZB, gzipped or not, of at most 100 MB. It becomes a
+         *     job, named after the file, of the built-in Usenet client a grab of
+         *     kownip's own would use: the enabled one with the lowest priority
+         *     number and no tags. Its files are at `/dav/content/<category>/<name>/`
+         *     once it completed.
+         *
+         *     An upload does not replace. A name a job of the category has is 409,
+         *     so a client that sends a file again adds no second job. A job added
+         *     here is removed on its downloader's page (`deleteDownloaderJob`).
+         */
+        put: operations["putDavNzb"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sabnzbd/api": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The SABnzbd API over the built-in Usenet clients
+         * @description For Sonarr, Radarr and other apps that send NZBs to SABnzbd. Set the
+         *     app up with kownip's host and port, the URL base `/sabnzbd` and an
+         *     access key's secret as the API key
+         *     (`POST /api/v1/admin/access-keys`); the key's user must be an
+         *     administrator. This operation stands for `GET` and `POST`. It exists
+         *     only while `KOWNIP_EXPORT_SABNZBD_ENABLED` is `true` and acquisition
+         *     is on; off, it is a plain 404, as for an unknown path.
+         *
+         *     **Answers** are JSON in SABnzbd's form (its numbers with a fraction
+         *     are text), as SABnzbd 4.5.1 writes the parts these apps read. A
+         *     failure is 200 with `{"status": false, "error": "..."}`, as in
+         *     SABnzbd: Sonarr reads the reason from a 200 only. A request with no
+         *     key is `API Key Required`, with a wrong one `API Key Incorrect`. On
+         *     the plain HTTP port while HTTPS is on, the error says to use the https
+         *     address.
+         *
+         *     **Modes.** `version` (no key needed), `status`, `fullstatus`,
+         *     `get_cats`, `get_config` (`section`, `keyword`), `addfile` (a
+         *     multipart form with the NZB as its file), `addurl` (`name` is the
+         *     link), `queue` and `history`, each with `name=delete` and `value` (ids
+         *     separated by commas, or `all`; in the history also `completed` and
+         *     `failed`). Any other mode or action is `not implemented`.
+         *
+         *     - A new job goes to the enabled built-in Usenet client in download
+         *       mode with the lowest priority number and no tags. An on-demand
+         *       client writes no files an app could import: without one in download
+         *       mode, and for a `cat` that is the category of an on-demand client,
+         *       the add is refused and the error says so. `cat` must be one of
+         *       `KOWNIP_EXPORT_SABNZBD_CATEGORIES`, or `*` or nothing for none.
+         *       `priority`, `pp` and `script` are taken and do nothing.
+         *     - kownip fetches an `addurl` link by the rules of its own grabs: http
+         *       and https only, never the local network, at most 20 MB.
+         *     - Only jobs other apps added are listed and deleted, never kownip's
+         *       own downloads.
+         *     - `storage` of a completed job is its folder on the server's disk. A
+         *       job of an on-demand client (an NZB put in the WebDAV share) is not
+         *       listed.
+         *     - A job that failed because the disk is full has SABnzbd's own
+         *       `fail_message` for it. Sonarr and Radarr then warn, and do not
+         *       blocklist the release.
+         *     - `del_files=1` deletes what an unfinished or a failed job wrote. As
+         *       in SABnzbd the files of a completed job stay.
+         */
+        get: operations["sabnzbdApi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dav/library/{path}": {
         parameters: {
             query?: never;
@@ -7854,10 +7975,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The libraries as a read-only WebDAV share
+         * The libraries and the Usenet downloads as a WebDAV share
          * @description Not a JSON endpoint. Registered as the prefix `/dav/`; this operation
-         *     stands for every method on it. A read-only WebDAV (class 1) share
-         *     for players and file managers (Infuse, VLC, Kodi, Finder, `rclone`).
+         *     stands for every method on it but the upload of an NZB (`putDavNzb`).
+         *     A WebDAV (class 1) share for players and file managers (Infuse, VLC,
+         *     Kodi, Finder, `rclone`), read-only apart from that upload.
          *     It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
          *     every `/dav/` request is a plain 404, as for an unknown path. The
          *     share's address is the server's public URL
@@ -7873,7 +7995,9 @@ export interface paths {
          *     secret readable. The share holds the libraries the key's user may
          *     see, checked on every request.
          *
-         *     **Tree.** `/dav/` lists the roots (`library/`). `/dav/library/` lists
+         *     **Tree.** `/dav/` lists the roots: `library/`, and for the key of an
+         *     administrator, while acquisition is on, `content/` and `nzbs/` (for
+         *     any other key they do not exist). `/dav/library/` lists
          *     a folder per library (its name made safe as a file name; a name
          *     taken twice gets ` (2)`); under it are the folders of each file's
          *     library path, then the files, named as in the `.strm` export (an
@@ -7881,6 +8005,15 @@ export interface paths {
          *     under it; a removed file is absent. `path` is percent-encoded per
          *     segment; a segment that decodes to `.` or `..`, or holds `/` or NUL,
          *     is 400.
+         *
+         *     `/dav/content/<category>/<job>/` has the files of each completed job
+         *     of the built-in Usenet clients, also kownip's own: those of a
+         *     download from disk, those of an on-demand job as streams from Usenet
+         *     (the file in an archive, not the archive). Of two jobs with one name
+         *     in one category the newer one's folder ends in ` (<id>)`.
+         *     `/dav/nzbs/<category>/<job>.nzb` is the NZB of every job; those of
+         *     jobs with no category are in `/dav/nzbs/` itself. Every category that
+         *     takes uploads is a folder there.
          *
          *     **Methods.**
          *
@@ -7891,18 +8024,20 @@ export interface paths {
          *       400. A body may ask for `allprop`, `propname` or named properties;
          *       the answer is always the same set: `displayname`, `resourcetype`,
          *       `getlastmodified` (RFC 1123), `creationdate` (RFC 3339), and for a
-         *       file `getcontentlength` and `getcontenttype` (from the catalog)
+         *       file `getcontentlength` and `getcontenttype` (as kownip knows them)
          *       and `getetag` (the `ETag` GET sends). A body that is not
          *       well-formed XML or not a `DAV:propfind` is 400; one over 64 KiB is
          *       413. Folder hrefs end in `/`; a folder may be asked for without
-         *       it. Listing reads the catalog only, never a file.
+         *       it. Listing reads no file.
          *     - `GET` and `HEAD` of a file answer as
          *       `GET /x/{key}/{mac}/{file}/{name}`: the bytes with
          *       `Content-Disposition: inline`, one `Range`, `If-Range`,
          *       `If-None-Match`, and 503 with `X-Kownip-Unavailable` for an
-         *       on-demand file whose source is not available. Of a folder they
-         *       are 405 (there is no HTML listing).
-         *     - Every other method (`PUT`, `DELETE`, `MKCOL`, `COPY`, `MOVE`,
+         *       on-demand file whose source is not available. An NZB is always
+         *       sent whole. Of a folder they are 405 (there is no HTML listing).
+         *     - `PUT` adds a job (see `putDavNzb`) under `/dav/nzbs/` for the key
+         *       of an administrator; anywhere else it is 405.
+         *     - Every other method (`DELETE`, `MKCOL`, `COPY`, `MOVE`,
          *       `PROPPATCH`, `LOCK`, `UNLOCK`, `POST`, ...) is 405 with `Allow`.
          */
         get: operations["getDavLibraryFile"];
@@ -8737,6 +8872,7 @@ export interface components {
          *     - `not_failed` (409): The task is not failed.
          *     - `not_builtin_client` (409): The download client is an external one, not a built-in downloader.
          *     - `not_in_library` (409): No library holds the title.
+         *     - `not_outside_job` (409): The job is one of kownip's own downloads; it is removed with its grab.
          *     - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
@@ -8786,7 +8922,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_outside_job" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -9877,7 +10013,7 @@ export interface components {
              */
             KOWNIP_EXPORT_STRM_FILES?: "on_demand" | "all" | null;
             /**
-             * @description Turns the WebDAV share (`/dav/library/`, see
+             * @description Turns the WebDAV share (`/dav/`, see
              *     `getDavLibraryFile`) on (`true`) or off (`false`, the default).
              *     Live. Its address is `KOWNIP_SERVER_PUBLIC_URL` plus
              *     `/dav/library/`; a client signs in with an access key's secret,
@@ -9885,6 +10021,21 @@ export interface components {
              * @enum {string|null}
              */
             KOWNIP_EXPORT_WEBDAV_ENABLED?: "true" | "false" | null;
+            /**
+             * @description Turns the SABnzbd API over the built-in Usenet clients
+             *     (`/sabnzbd/api`, see `sabnzbdApi`) on (`true`) or off (`false`,
+             *     the default). Live. It has an effect only with acquisition on.
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_SABNZBD_ENABLED?: "true" | "false" | null;
+            /**
+             * @description The categories other apps may add Usenet downloads to, separated by
+             *     commas: through the SABnzbd API and as folders of `/dav/nzbs/`.
+             *     Default `tv,movies,music`. Live. A name one folder cannot have is
+             *     left out, and so is the category of a built-in Usenet client:
+             *     kownip's own downloads are there.
+             */
+            KOWNIP_EXPORT_SABNZBD_CATEGORIES?: string | null;
             /**
              * @description Turns the NFS export on (`true`) or off (`false`, the default).
              *     Live: on starts listening at once on `127.0.0.1` (never another
@@ -11629,7 +11780,7 @@ export interface components {
          *     up to 4 readers (one per place being read); the entry sums them.
          */
         UsenetStream: {
-            /** @description The library file it plays. */
+            /** @description The library file it plays, or `<job>/<path>` for a file of a job read through `/dav/content/`. */
             file_id: string;
             /** @description The file's name in its release. */
             name: string;
@@ -11715,14 +11866,16 @@ export interface components {
             client_id: string | null;
             /** @description The open grab that follows the job. */
             grab_id: string | null;
+            /** @description Another app added it (the SABnzbd API or the WebDAV share). Only such a job is removed by `deleteDownloaderJob`. */
+            outside: boolean;
             name: string;
             category: string;
             /**
-             * @description `waiting`: held by a pause, or waiting to ask the servers again.
+             * @description `waiting`: held by a pause, waiting for its turn (`active_jobs`), or waiting to ask the servers again.
              * @enum {string}
              */
             state: "waiting" | "checking" | "downloading" | "completed" | "failed";
-            /** @description What the check is doing, or `Paused` while held; as `DownloadLive.step`. */
+            /** @description What the engine is doing, or `Paused` while held; as `DownloadLive.step`. */
             step: string | null;
             step_percent: number | null;
             /** Format: int64 */
@@ -13067,6 +13220,19 @@ export interface components {
              */
             verify?: "header" | "full";
             /**
+             * @description `usenet` in `download` mode only. How many grabs the client works
+             *     on at once. A grab is active from the start of its article check
+             *     until it is done: downloaded, repaired and extracted. The others
+             *     wait, in the order they were added, so the first episodes of a
+             *     season finish first (their `step` says "Waiting to verify").
+             *     `all` sets no limit. A grab that waits to try the providers again
+             *     does not count. A change applies at once: active grabs go on, the
+             *     next ones start up to the new limit.
+             * @default 2
+             * @enum {string}
+             */
+            active_jobs?: "1" | "2" | "3" | "4" | "all";
+            /**
              * @description `usenet` in `on_demand` mode only. Whether a stream file that misses
              *     articles at two health checks in a row is first repaired from the
              *     release's PAR2 volumes. `on` runs the repair in the background (one
@@ -13238,6 +13404,11 @@ export interface components {
              */
             verify?: "header" | "full";
             /**
+             * @description `usenet` in `download` mode only. How many grabs are active at once.
+             * @enum {string}
+             */
+            active_jobs?: "1" | "2" | "3" | "4" | "all";
+            /**
              * @description `usenet` in `on_demand` mode only.
              * @enum {string}
              */
@@ -13321,7 +13492,8 @@ export interface components {
             /**
              * @description `checking`: the built-in Usenet engine checks the post (its
              *     headers, its files, that its articles exist) before it downloads
-             *     or streams it; `step` and `step_percent` say how far it got.
+             *     or streams it, or repairs and extracts what it downloaded; `step`
+             *     and `step_percent` say how far it got.
              * @enum {string}
              */
             status: "queued" | "paused" | "downloading" | "checking" | "completed" | "failed" | "warning";
@@ -13336,7 +13508,7 @@ export interface components {
             message: string | null;
             /** @description A completed torrent that is still seeding. */
             seeding: boolean;
-            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */
+            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles", "Waiting to verify" while other jobs are active, "Repairing", "Extracting"); "Waiting to download" while `queued` for its turn; null otherwise. */
             step: string | null;
             /** @description While `checking`, how far the check got; null otherwise. */
             step_percent: number | null;
@@ -13846,7 +14018,8 @@ export interface components {
             /**
              * @description `checking`: the built-in Usenet engine checks the post (its
              *     headers, its files, that its articles exist) before it downloads
-             *     or streams it; `step` and `step_percent` say how far it got.
+             *     or streams it, or repairs and extracts what it downloaded; `step`
+             *     and `step_percent` say how far it got.
              * @enum {string}
              */
             status: "queued" | "downloading" | "checking" | "paused" | "completed" | "failed" | "warning";
@@ -13856,7 +14029,7 @@ export interface components {
             eta_seconds: number | null;
             message: string | null;
             seeding: boolean;
-            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */
+            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles", "Waiting to verify" while other jobs are active, "Repairing", "Extracting"); "Waiting to download" while `queued` for its turn; null otherwise. */
             step: string | null;
             /** @description While `checking`, how far the check got; null otherwise. */
             step_percent: number | null;
@@ -14283,8 +14456,15 @@ export interface components {
              *     when, such as "the film was deleted from the library by Alice on
              *     2026-12-17" or "E3–E5 were deleted from the library by Alice on
              *     2026-12-17". The title can be requested again. A request in
-             *     another state is not changed by a delete. A file that leaves
-             *     the disk outside kownip changes no request.
+             *     another state is not changed by a delete.
+             *
+             *     A file that leaves the disk outside kownip changes no request
+             *     while it can come back. When a scan removes it for good (after
+             *     the grace period), an `available` request that has nothing else
+             *     for it goes back to `wanted`, with a `reason` such as "E3 is gone
+             *     from disk". When another open request of the title asks for the
+             *     same season (or the film), that one takes the lost episodes and
+             *     this one becomes `cancelled` with the reason `duplicate`.
              * @enum {string}
              */
             state: "pending" | "wanted" | "grabbed" | "available" | "declined" | "cancelled";
@@ -17352,6 +17532,40 @@ export interface operations {
             };
         };
     };
+    deleteDownloaderJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The job's id (`UsenetJob.id`). */
+                job: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job is gone. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The job is one of kownip's own downloads (`not_outside_job`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     pauseDownloader: {
         parameters: {
             query?: never;
@@ -18919,6 +19133,13 @@ export interface operations {
             content: {
                 "application/json": {
                     ids: string[];
+                    /**
+                     * @description Also stop monitoring each film or episode that is left
+                     *     with no live file. One that keeps another file does not
+                     *     change.
+                     * @default false
+                     */
+                    unmonitor?: boolean;
                 };
             };
         };
@@ -26516,6 +26737,169 @@ export interface operations {
             503: {
                 headers: {
                     "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    putDavNzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description `<name>.nzb` (no category), or `<category>/<name>.nzb` with one of
+                 *     the categories of `KOWNIP_EXPORT_SABNZBD_CATEGORIES`.
+                 */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-nzb": string;
+            };
+        };
+        responses: {
+            /** @description The job is added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The request has a `Content-Range`; a part of a file is not an NZB. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description No credential, a wrong secret, a revoked key or a key of a disabled user. */
+            401: {
+                headers: {
+                    /** @description `Basic realm="kownip"` */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The share is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /**
+             * @description Not a name that ends in `.nzb` in `/dav/nzbs/` or in a folder of
+             *     it, a key of a user who is not an administrator, or acquisition is
+             *     off.
+             */
+            405: {
+                headers: {
+                    Allow?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description A job of the category has the name, or there is no such category. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The NZB is larger than 100 MB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The body is not an NZB. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description No enabled built-in Usenet client takes it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    sabnzbdApi: {
+        parameters: {
+            query: {
+                mode: string;
+                /** @description An access key's secret. */
+                apikey?: string;
+                /** @description The action (`delete`) or the link of `addurl`. */
+                name?: string;
+                value?: string;
+                cat?: string;
+                /** @description The name of the new job; default the file's. */
+                nzbname?: string;
+                start?: string;
+                /** @description 0 (the default) lists every job. */
+                limit?: string;
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer of the mode, or the error. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description The API is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Not a `GET` or a `POST`. */
+            405: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {

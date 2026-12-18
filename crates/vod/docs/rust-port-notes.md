@@ -23,7 +23,7 @@ particular are **false as of 2026-11-15** and are kept only as history:
 
 ## Go bugs ported as they are
 
-- MP4 track-count guard checks `> MAX_TRACK_COUNT` before insertion, so it admits 65 tracks and rejects the 66th.
+- A file may have 1024 tracks (`MAX_TRACK_COUNT`), each with a bit in the track mask. The reference has 64 bits, admits 65 tracks and rejects the 66th.
 - Segment estimated durations with keyframe alignment can disagree with frame-derived segment durations; the port retains this manifest/fragment mismatch.
 - MKV `retimePresentations` sums all decode-order frames after the last presentation block when tallying its trailing duration; if that block is not last in decode order, durations can be counted twice.
 - WebM fragment cluster timecodes include the first frame's PTS delay, and the first block includes that delay again, so a nonzero delay is counted twice.

@@ -180,19 +180,6 @@ tag and notes; a release build pushes `:X.Y.Z`, `:X.Y` and `:stable` next to `:u
 - Item 5: spec decision first (new profile fields), then tests.
 - Item 6: a kow test or a manual check that the specs label matches the stream moss selects.
 
-## Transcode: an audio-only run sometimes stops one segment short
-
-Found 2026-12-17 (branch `kownip-server/mkv-last-frame-segment-count`), not caused by it: the whole-file path does
-it too. In `transcode_grid_tests`'s `c.mkv` (AAC at 44.1 kHz, last packet at 6014 ms, 2 s grid), and `b.mkv` the same
-way (E-AC-3, last packet at 6016 ms), the audio-only rendition `index-a1-qaac2r160.m3u8` lists 4 segments. A run from segment 1, requested in order, usually ends
-`reason=closed segments=4` in about 0.4 s, but about 1 in 8 under CPU load it stalls about 2 s and ends
-`reason=finished segments=3`: seg-4 then answers 404 "segment is past the end of the output". The same input gives two
-outputs, so the cause is in the run's end (ffmpeg's last packet near the boundary, or how the session decides the run
-finished; the stall hints at the input read through the loopback), not in the grid count. The video renditions of
-the same files did not do it. `a_cues_loaded_file_lists_only_the_segments_the_encoder_writes` requests audio-only
-playlists from the tail only until this is fixed. Gate: find the cause; a test that requests that rendition in order many times under
-load, every run writing the 4th segment (or the grid not listing it, if ffmpeg's output really varies).
-
 ## Phase 14 leftovers (cross-library titles, tags, hubs)
 
 Briefs written 2026-10-22; none is in the spec as of 0.35.0 (credits, 14.2, are built: `migrations/0018_credits.sql`,
@@ -253,8 +240,6 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   requests stay in state `available`. A series delete should move them to a state that says the title is gone (or
   remove them). Gate: a delete test that checks the request state; spec if a new state shows.
 
-- **vod-test's Chrome expectation table is pinned to an old Chrome.** `test_expectation_table_records_the_browser_it_was_measured_on` fails since the Mac's Chrome is 159.0.8154.110 and the table pins .59; re-measure the table on purpose, don't just bump the version.
-
 ## Download sources and subtitle fetching
 
 Parked 2026-11-19: the first work is release choice and automation (`../TODO.md`), which touches nothing outside moss.
@@ -276,18 +261,10 @@ implementation items. The first four need the release choice work first, because
 
 ## Usenet engine
 
-- **U9. Password-protected posts.** Parked 2026-12-08: the import passes no password (`engine_usenet.rs`,
-  `planner::import`), so these posts fail and are blocklisted, and moss tries another release. Build it on the
-  in-house planner (`TODO.md` U4), not on InfiniDysk; `src/usenet/archive/crypt.rs` already derives the keys. Read the
-  password from the NZB's `<meta type="password">` or the `name{{pw}}.nzb` file name, pass it to the planner, and store
-  it on `usenet_downloads` so a later re-import works without the NZB. Never log it. Gate: encrypted RAR and 7z
-  fixtures import and read byte-exact with the password from each place; a missing or wrong password still fails and
-  blocklists; the stored password survives the job's removal; `make check`.
 - **U10. Raw NZBs as a dev test corpus.** Parked 2026-12-08: the job file holds the NZB, and goes with the job after import.
   An opt-in, dev-only setting (off by default) that saves each grabbed NZB to a folder outside any repo, to compare the
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
-- **MKV with many tracks fails to parse.** A Dr. Strangelove release fails with `mkv_metadata_parse: track count exceeded` (seen on kn-dev 2026-12-17, U17 run). Find the limit and whether it is a real format limit.
 
 ## Quality profiles: follow-ups from item 2
 
@@ -446,10 +423,6 @@ category, the on-demand switch, a link to each service's token page). Add it to 
 - **Series and film rows that do not merge (left from CT1, 2026-12-10).** One row per (library, metadata id) is enforced,
   but (1) a TMDB row and a TVDB row for the same show do not merge, and (2) a scan already running can make a merged
   movie row again (it merges on the next link). Gate: a test per case; `make check`.
-
-- **Unmonitor on delete.** Deleting a film's or episode's files through moss keeps the title monitored, so the Wanted job can download it again (U19 only cancels the request). Radarr and Sonarr offer "unmonitor deleted". Decide: unmonitor on delete, a setting, or a choice in the delete dialog.
-
-- **A file gone from disk leaves its request `available`.** A scan marks the file removed and later purges the row; the request stays `available`. Not an admin decision and can be temporary, so not `cancelled`; proposed: back to `wanted` when the row is purged.
 
 ## HTTPS without bringing a certificate
 

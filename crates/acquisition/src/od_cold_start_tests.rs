@@ -83,6 +83,10 @@ impl Stream for Watched {
     fn set_end(mut self: Pin<&mut Self>, end: u64) {
         self.inner.as_mut().set_end(end);
     }
+
+    fn stop_ahead(mut self: Pin<&mut Self>) {
+        self.inner.as_mut().stop_ahead();
+    }
 }
 
 /// Opens the film's streams on the downloader, as moss's opener does
@@ -616,5 +620,44 @@ async fn a_cold_start_from_a_far_provider_fetches_each_article_once() {
         let start = cold_start(&data, POSTED_ARTICLE, FAR, master, &ffmpeg).await;
         eprintln!("{master}: {start}");
         assert_eq!(start.again, 0, "{master}: {start}");
+    }
+}
+
+/// A seek while the film is still read ahead: only what is on the connections comes in of
+/// the old place, as it cannot be taken back; nothing more is asked for there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_seek_leaves_the_old_place_to_what_is_on_the_connections() {
+    /// The downloader's connections, each with at most 4 requests on it.
+    const ON_CONNECTIONS: usize = 10 * 4;
+    const PLAYED: usize = 8;
+    const SEEK: usize = 20;
+    let Some(ffmpeg) = ffmpeg() else {
+        eprintln!("skipped: no ffmpeg on PATH to make the film");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = film_at(&ffmpeg, dir.path(), 92_000, "1280x720", 16_000);
+    for master in ["master.m3u8", "master-v1-a1-t-qaac1r96.m3u8"] {
+        let rig = Rig::new(&data, POSTED_ARTICLE, None, FAR, &ffmpeg).await;
+        let (tracks, _) = rig.playlists(master).await;
+        rig.inits(&tracks).await;
+        for i in 0..PLAYED {
+            rig.segments(&tracks, i).await;
+        }
+        // Constant bitrate; a margin for where the segment starts.
+        let seek = rig.articles.len() * SEEK / uris(&tracks[0]).len() - 5;
+        let asked = || -> usize {
+            rig.articles[..seek]
+                .iter()
+                .map(|a| rig.nntp.body_commands_for(&a.message_id))
+                .sum()
+        };
+        let before = asked();
+        rig.segments(&tracks, SEEK).await;
+        rig.settle().await;
+        let after = asked() - before;
+        eprintln!("{master}: {after} articles of the old place after the seek");
+        assert!(after <= ON_CONNECTIONS, "{master}: {after}");
+        assert!(rig.nntp.peak_connections() <= 10, "{master}");
     }
 }

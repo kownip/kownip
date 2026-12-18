@@ -26,6 +26,7 @@ moss-jobs.workspace = true
 moss-scan.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
+percent-encoding.workspace = true
 regex.workspace = true
 reqwest.workspace = true
 serde.workspace = true

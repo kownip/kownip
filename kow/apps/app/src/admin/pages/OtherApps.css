@@ -1,6 +1,6 @@
 :where(html[data-app="admin"]) {
 /* How other apps read the library: the Access keys page and the Sharing tab of the Library settings view
-   (.strm export, WebDAV and Local mount). The rows come from Settings.css (.settings-page), the table, toolbar and pills from components/ and ListPage.css, the secret dialog from Apps.css. */
+   (.strm export, WebDAV, Local mount, Jellyfin apps and SABnzbd apps). The rows come from Settings.css (.settings-page), the table, toolbar and pills from components/ and ListPage.css, the secret dialog from Apps.css. */
 
 /* Access keys: a revoked key stays listed, greyed, and has no actions. */
 .keys-table td.name .nm { font-weight: 500; }

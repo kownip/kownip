@@ -25,7 +25,8 @@ export const updateFile = (id: string, body: FilePatch) => api.patch('/api/v1/ad
 /** Runs a Usenet stream file's health check now. It can take minutes. `health` is null when the check's action removed
     the file. 409 `already_running` when a check of the file runs. */
 export const checkFileHealth = (id: string) => api.post('/api/v1/admin/files/{id}/health-check', { path: { id } })
-export const deleteFiles = (ids: string[]) => api.post('/api/v1/admin/files/delete', { body: { ids } })
+/** Deletes the files from disk. `unmonitor`: in the same step, stop monitoring each film or episode left with no file. */
+export const deleteFiles = (ids: string[], unmonitor: boolean) => api.post('/api/v1/admin/files/delete', { body: { ids, unmonitor } })
 
 /* ---- history ---- */
 

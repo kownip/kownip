@@ -116,6 +116,31 @@ fn page_url_keeps_only_http_and_https() {
 }
 
 #[test]
+fn the_password_in_a_title_is_not_shown_and_the_nzb_name_gives_it() {
+    let xml = NEWZNAB.replace(
+        "<title>The.Movie.2021.1080p.WEB-DL.DDP5.1.H.264-GRP</title>",
+        "<title>The.Movie.2021{{secret}}</title>",
+    );
+    assert_eq!(parse_results(&xml).unwrap()[0].title, "The.Movie.2021");
+
+    let named = |disposition: &str, title: &str| {
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_DISPOSITION,
+            disposition.parse().unwrap(),
+        );
+        super::nzb_password(&headers, title)
+    };
+    let quoted = "attachment; filename=\"The.Movie.2021{{se cret}}.nzb\"";
+    assert_eq!(named(quoted, "The.Movie").as_deref(), Some("se cret"));
+    let encoded = "attachment; filename*=UTF-8''The.Movie%7B%7Bs%C3%A9cret%7D%7D.nzb";
+    assert_eq!(named(encoded, "The.Movie").as_deref(), Some("s\u{e9}cret"));
+    let plain = "attachment; filename=\"The.Movie.nzb\"";
+    assert_eq!(named(plain, "The.Movie"), None);
+    assert_eq!(named(plain, "The.Movie{{t}}").as_deref(), Some("t"));
+}
+
+#[test]
 fn a_feed_item_keeps_only_a_web_page_as_its_info_url() {
     let items = parse_results(NEWZNAB).unwrap();
     assert_eq!(

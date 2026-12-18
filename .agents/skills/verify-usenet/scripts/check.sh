@@ -30,6 +30,8 @@ fi
 # Each entry: "<name>:<tla>:<cfg>"
 models=(
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmission.cfg"
+    # Read-ahead beside what a read waits for, its limit and the less urgent lanes.
+    "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionAhead.cfg"
     "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCache.cfg"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEviction.cfg"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionLeft.cfg"
@@ -71,7 +73,7 @@ for entry in "${models[@]}"; do
         grep -E "Model checking completed|states found|Finished in" "$tmpdir/$run.out" || true
         echo "PASS: $run"
     else
-        grep -E "Error:|Invariant|State [0-9]+:|states found|Finished in" "$tmpdir/$run.out" | head -n 40 || true
+        grep -E "Error:|Invariant|Action property|State [0-9]+:|states found|Finished in" "$tmpdir/$run.out" | head -n 40 || true
         echo "FAIL: $run"
         status=1
     fi
@@ -80,6 +82,10 @@ done
 # Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>". The last field is
 # `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
+    # The stream lane first in, first out: a seek waits behind all read-ahead (finding 16).
+    "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionFifo.cfg:AheadGrantsInOrder"
+    "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionRaiseQuiet.cfg:ReadWaitsOnlyForASlot"
+    "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionLeaverQuiet.cfg:NoSlotLeftLying"
     # `Cache::flight` without the memory re-check under the lock (finding 1).
     "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCacheOld.cfg:FetchedOnce"
     # The readers' cancel before U21 (finding 12): a sent fetch dropped, then asked again.
@@ -118,9 +124,9 @@ for entry in "${must_fail[@]}"; do
     if [[ "$invariant" == "Deadlock" ]]; then
         pattern="Deadlock reached"
     else
-        pattern="Invariant $invariant is violated"
+        pattern="(Invariant|Action property) $invariant is violated"
     fi
-    if grep -q "$pattern" "$tmpdir/$variant.out"; then
+    if grep -qE "$pattern" "$tmpdir/$variant.out"; then
         echo "PASS: $variant breaks $invariant"
     else
         grep -E "Error:|No error|states found" "$tmpdir/$variant.out" | head -n 5 || true
