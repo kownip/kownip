@@ -995,6 +995,7 @@ async fn remove(f: &Fixture, kind: moss_catalog::title_remove::TitleKind, id: &s
             delete_files: false,
             exclude,
         },
+        "admin",
     )
     .await
     .expect("remove title");

@@ -275,8 +275,6 @@ implementation items. The first four need the release choice work first, because
 - **U17. Cold-start over-read.** On kn-dev a cold on-demand start fetched 240–480 MB from the provider to deliver
   6–60 MB of segments, and after imports 9 of 10 connections showed busy for ~80 s with no stream. Measure again after
   OS (idle pools now close); find what reads ahead that far.
-- **U19. A request whose film was deleted stays `available`.** Deleting an imported film from the library leaves its
-  request at `available`.
 
 ## Quality profiles: follow-ups from item 2
 
@@ -435,6 +433,10 @@ category, the on-demand switch, a link to each service's token page). Add it to 
 - **Series and film rows that do not merge (left from CT1, 2026-12-10).** One row per (library, metadata id) is enforced,
   but (1) a TMDB row and a TVDB row for the same show do not merge, and (2) a scan already running can make a merged
   movie row again (it merges on the next link). Gate: a test per case; `make check`.
+
+- **Unmonitor on delete.** Deleting a film's or episode's files through moss keeps the title monitored, so the Wanted job can download it again (U19 only cancels the request). Radarr and Sonarr offer "unmonitor deleted". Decide: unmonitor on delete, a setting, or a choice in the delete dialog.
+
+- **A file gone from disk leaves its request `available`.** A scan marks the file removed and later purges the row; the request stays `available`. Not an admin decision and can be temporary, so not `cancelled`; proposed: back to `wanted` when the row is purged.
 
 ## HTTPS without bringing a certificate
 

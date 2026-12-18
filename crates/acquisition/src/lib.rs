@@ -54,6 +54,8 @@ pub mod wanted;
 #[cfg(test)]
 mod client_dependents_tests;
 #[cfg(test)]
+mod deleted_title_tests;
+#[cfg(test)]
 mod health_tests;
 #[cfg(test)]
 mod http_tests;

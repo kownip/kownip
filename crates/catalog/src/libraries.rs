@@ -264,14 +264,20 @@ impl Handler {
     /// Deletes one title. `?delete_files=true` deletes its files from disk
     /// too; with the files kept, `?exclude` (default true) keeps its folder
     /// out of later scans. The rules are in [`super::title_remove`].
-    async fn delete_title(&self, id: &str, request: Request, kind: TitleKind) -> R<Response> {
+    async fn delete_title(
+        &self,
+        user: &identity::User,
+        id: &str,
+        request: Request,
+        kind: TitleKind,
+    ) -> R<Response> {
         let query = api::Query::parse(request.uri().query().unwrap_or(""))?;
         let options = RemoveOptions {
             delete_files: bool_param(&query, "delete_files", false)?,
             exclude: bool_param(&query, "exclude", true)?,
         };
         let name = kind.name();
-        let removed = match remove_title(&self.store, kind, id, options).await {
+        let removed = match remove_title(&self.store, kind, id, options, user.shown_name()).await {
             Ok(removed) => removed,
             Err(RemoveError::NotFound) => {
                 return Err(api::not_found(name, id, format!("{name} not found")).into())
@@ -466,6 +472,7 @@ async fn patch(
 /// DELETE `/api/v1/libraries/{id}`.
 async fn delete(
     State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
     extract::Path(id): extract::Path<String>,
     request: Request,
 ) -> R<Response> {
@@ -507,7 +514,7 @@ async fn delete(
             .into());
         }
     }
-    let deleted = match h.store.delete_library(&id).await {
+    let deleted = match h.store.delete_library(&id, user.shown_name()).await {
         Ok(deleted) => deleted,
         Err(Error::NotFound) => {
             return Err(api::not_found("library", &id, "library not found").into())
@@ -535,19 +542,21 @@ async fn delete(
 /// DELETE `/api/v1/admin/series/{id}`.
 async fn delete_series(
     State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
     extract::Path(id): extract::Path<String>,
     request: Request,
 ) -> R<Response> {
-    h.delete_title(&id, request, TitleKind::Series).await
+    h.delete_title(&user, &id, request, TitleKind::Series).await
 }
 
 /// DELETE `/api/v1/admin/movies/{id}`.
 async fn delete_movie(
     State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
     extract::Path(id): extract::Path<String>,
     request: Request,
 ) -> R<Response> {
-    h.delete_title(&id, request, TitleKind::Movie).await
+    h.delete_title(&user, &id, request, TitleKind::Movie).await
 }
 
 /// The boolean query parameter `name`: `true` or `false`, `default` when it is
@@ -812,7 +821,8 @@ pub(crate) fn remove_file(root: &str, rel: &str) -> Removed {
 
 /// Deletes catalog file `id` (at `rel` below `root`), marks it removed and
 /// tells vod. When the delete fails the row is kept. The caller writes the
-/// history. Used by the admin file delete and the Usenet health check.
+/// history. Used by the Usenet health check and the removal of a download
+/// source; an administrator's delete is [`delete_catalog_files`].
 pub async fn delete_catalog_file(
     catalog: &Store,
     invalidator: Option<&Arc<dyn Invalidator>>,
@@ -835,6 +845,59 @@ pub async fn delete_catalog_file(
     }
     if let Some(invalidator) = invalidator {
         invalidator.invalidate(id).await;
+    }
+    removed
+}
+
+/// A file an administrator deletes: its row, its library's root and its
+/// path below that root.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FileToDelete {
+    /// The `video_files` row.
+    pub id: String,
+    /// The library root.
+    pub root: String,
+    /// The path relative to the root.
+    pub rel: String,
+}
+
+/// Deletes `files` from disk for administrator `by`, then marks the ones
+/// gone (deleted, or not there) removed in one transaction that also tells
+/// the delete hook (see [`super::deletion`]), and tells vod. A file that
+/// could not be deleted keeps its row. The caller writes the history. What
+/// happened to each file, in order.
+pub async fn delete_catalog_files(
+    catalog: &Store,
+    invalidator: Option<&Arc<dyn Invalidator>>,
+    files: &[FileToDelete],
+    by: &str,
+) -> Vec<Removed> {
+    let work = files.to_vec();
+    let removed = tokio::task::spawn_blocking(move || {
+        work.iter()
+            .map(|f| remove_file(&f.root, &f.rel))
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_else(|e| {
+        files
+            .iter()
+            .map(|_| Removed::Failed(e.to_string()))
+            .collect()
+    });
+    let gone: Vec<String> = files
+        .iter()
+        .zip(&removed)
+        .filter(|(_, r)| !matches!(r, Removed::Failed(_)))
+        .map(|(f, _)| f.id.clone())
+        .collect();
+    if let Err(e) = catalog.mark_files_deleted(&gone, by).await {
+        tracing::error!(files = ?gone, error = %e, "libraries: cannot mark the deleted files removed");
+    }
+    if let Some(invalidator) = invalidator {
+        for id in &gone {
+            invalidator.invalidate(id).await;
+        }
     }
     removed
 }

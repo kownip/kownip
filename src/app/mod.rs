@@ -419,6 +419,11 @@ impl App {
         catalog.set_indexer(Some(
             Arc::clone(&search_index) as Arc<dyn moss_catalog::Indexer>
         ));
+        // A request for what an administrator deletes is cancelled in the
+        // delete's transaction.
+        catalog.set_delete_hook(Some(Arc::new(
+            moss_acquisition::requests::RequestStore::new(database.clone()),
+        )));
         let store = Arc::new(catalog);
 
         // 8. the transcode settings every playback answer is decided by.
