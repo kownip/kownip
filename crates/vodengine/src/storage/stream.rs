@@ -897,8 +897,25 @@ fn now_on(runtime: &tokio::runtime::Handle) -> tokio::time::Instant {
     tokio::time::Instant::now()
 }
 
+/// The error of a read that its cancellation ended (see [`with_read_cancel`]).
+#[derive(Debug)]
+struct ReadCancelled;
+
+impl std::fmt::Display for ReadCancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the read was cancelled")
+    }
+}
+
+impl std::error::Error for ReadCancelled {}
+
 fn read_cancelled() -> std::io::Error {
-    std::io::Error::other("the read was cancelled")
+    std::io::Error::other(ReadCancelled)
+}
+
+/// Whether `error` says that the reader left, not that the source failed.
+pub(crate) fn is_read_cancelled(error: &std::io::Error) -> bool {
+    error.get_ref().is_some_and(|e| e.is::<ReadCancelled>())
 }
 
 #[cfg(test)]
