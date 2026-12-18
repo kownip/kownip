@@ -168,6 +168,8 @@ fn film(ffmpeg: &std::path::Path, dir: &std::path::Path, ms: u64) -> Vec<u8> {
 struct Start {
     /// Article bodies the provider sent.
     fetched: usize,
+    /// Of those, bodies of an article it had sent before.
+    again: usize,
     /// Articles the readers read bytes of.
     read: usize,
     /// The articles from the start of the file that the readers read without a
@@ -181,9 +183,9 @@ impl std::fmt::Display for Start {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(
             f,
-            "fetched {} articles for {} bytes delivered; read {} articles, the first {} \
-             without a gap",
-            self.fetched, self.delivered, self.read, self.read_through
+            "fetched {} articles ({} of them again) for {} bytes delivered; read {} \
+             articles, the first {} without a gap",
+            self.fetched, self.again, self.delivered, self.read, self.read_through
         )
     }
 }
@@ -379,11 +381,12 @@ impl Rig {
 
 const BASE: &str = "/hlsfmp4/f1/";
 
-/// A cold start as a player makes it: the master playlist `master`, the video
-/// (and audio) playlist, the init segments, then the first 3 segments of each
-/// track together. Then it waits until the engine stops asking the provider.
-async fn cold_start(data: &[u8], master: &str, ffmpeg: &std::path::Path) -> Start {
-    let rig = Rig::new(data, ARTICLE, None, ffmpeg).await;
+/// A cold start as a player makes it of the film posted in `article`-sized
+/// articles: the master playlist `master`, the video (and audio) playlist, the
+/// init segments, then the first 3 segments of each track together. Then it
+/// waits until the engine stops asking the provider.
+async fn cold_start(data: &[u8], article: usize, master: &str, ffmpeg: &std::path::Path) -> Start {
+    let rig = Rig::new(data, article, None, ffmpeg).await;
     let (tracks, mut delivered) = rig.playlists(master).await;
     delivered += rig.inits(&tracks).await;
     for i in 0..3 {
@@ -391,8 +394,15 @@ async fn cold_start(data: &[u8], master: &str, ffmpeg: &std::path::Path) -> Star
     }
     rig.settle().await;
     let read = rig.read.lock().unwrap();
+    let fetched = rig.nntp.body_commands();
+    let distinct = rig
+        .articles
+        .iter()
+        .filter(|a| rig.nntp.body_commands_for(&a.message_id) > 0)
+        .count();
     Start {
-        fetched: rig.nntp.body_commands(),
+        fetched,
+        again: fetched - distinct,
         read: read.len(),
         read_through: read.iter().zip(0..).take_while(|(a, i)| *a == i).count(),
         delivered,
@@ -419,7 +429,7 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
     // the opening windows of the reader at the head and of the one at the
     // Cues. Before, a reader opened the whole 64-article window after its
     // first article: 95 articles for 3 segments of 9.
-    let remux = cold_start(&data, "master.m3u8", &ffmpeg).await;
+    let remux = cold_start(&data, ARTICLE, "master.m3u8", &ffmpeg).await;
     eprintln!("remux: {remux}; 3 segments are {} articles", segments(3));
     let read = remux.read;
     assert!(
@@ -441,7 +451,7 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
     // at most one full window past that (the run's reader reads on) and the
     // opening windows at the head and the Cues. Before, the run's lead was 15
     // segments: it read through segment 18 and the start fetched 257 articles.
-    let chrome = cold_start(&data, "master-v1-a1-t-qaac1r96.m3u8", &ffmpeg).await;
+    let chrome = cold_start(&data, ARTICLE, "master-v1-a1-t-qaac1r96.m3u8", &ffmpeg).await;
     let run_end = segments(3 + LEAD + 1) + IN_TRANSIT / ARTICLE;
     eprintln!("chrome: {chrome}; the run may read {run_end} articles");
     assert!(
@@ -458,6 +468,29 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
          plus one window ({bound})",
         chrome.fetched
     );
+}
+
+/// Articles as most posts have them: about 700 KiB.
+const POSTED_ARTICLE: usize = 700 << 10;
+
+/// A cold start in articles of the usual size asks the provider for each article
+/// once, as a remux and as Chrome's remux plus audio transcode. Before, the reader
+/// that parsed the head seeked to the Cues with its opening window on the wire and
+/// dropped it, and the readers after it asked again for each of those articles: the
+/// first 7 were fetched twice (U21).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cold_start_fetches_each_article_once() {
+    let Some(ffmpeg) = ffmpeg() else {
+        eprintln!("skipped: no ffmpeg on PATH to make the film");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = film(&ffmpeg, dir.path(), FILM_MS);
+    for master in ["master.m3u8", "master-v1-a1-t-qaac1r96.m3u8"] {
+        let start = cold_start(&data, POSTED_ARTICLE, master, &ffmpeg).await;
+        eprintln!("{master}: {start}");
+        assert_eq!(start.again, 0, "{master}: {start}");
+    }
 }
 
 /// Articles of the long play: small, so the read-ahead window (64 articles) is 4 MiB
