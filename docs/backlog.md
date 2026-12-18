@@ -288,6 +288,14 @@ implementation items. The first four need the release choice work first, because
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
 - **MKV with many tracks fails to parse.** A Dr. Strangelove release fails with `mkv_metadata_parse: track count exceeded` (seen on kn-dev 2026-12-17, U17 run). Find the limit and whether it is a real format limit.
+- **U20. Two readers of one on-demand file fetch it twice.** On kn-dev 2026-12-18 (after U17, PR #99), steady playback
+  of an on-demand film with video remux + audio transcode fetched ~1.9× the film's bitrate (37.1 Mbit/s for 18.0 Mbit/s
+  delivered): the remux and the transcode each read the same file, and once the 256 MB article cache fills (~280 s)
+  about half their reads are fetched again. After a seek the readers read 133–148 MB for 28 MB delivered for the same
+  reason. Make readers of one file share fetched articles (a shared in-flight fetch, or cache sized and kept for what
+  both readers will read). Gate: on the fake server, two readers of one file fetch each article once over a long play;
+  kn-dev steady fetch rate ≤ ~1.2× bitrate. Evidence: `.agents/reports/u17-over-read-2026-12-17/kn-dev-after/`
+  (workspace).
 
 ## Quality profiles: follow-ups from item 2
 
