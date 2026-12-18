@@ -466,7 +466,7 @@ test('the problems tab shows issues and failed starts, and links the recent issu
   expect(within(reports).getByText('No picture')).toBeInTheDocument()
   expect(screen.getByRole('figure', { name: 'Issues reported and failed starts per day' })).toBeInTheDocument()
   const recent = screen.getByRole('list', { name: 'Recent issues' })
-  expect(within(recent).getByRole('link', { name: 'The video stopped' })).toHaveAttribute('href', '/admin/issues')
+  expect(within(recent).getByRole('link', { name: 'The video stopped' })).toHaveAttribute('href', '/admin/requests/issues')
   expect(within(recent).getByText('Open')).toBeInTheDocument()
   const failed = screen.getByRole('list', { name: 'Recent failed starts' })
   expect(within(failed).getByText('Severance S1E2')).toBeInTheDocument()
@@ -699,7 +699,7 @@ const liveStub = (body: S['Streams'] = streams()) =>
 
 /** The users in the Open sessions table, top to bottom. */
 const sessionUsers = (name = 'Open sessions') =>
-  within(screen.getByRole('table', { name })).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[0]!.textContent)
+  within(screen.getByRole('table', { name })).getAllByRole('row').slice(1).map((row) => row.querySelector('.ins-person-name')!.textContent)
 
 test('Live is the first tab and the default, with no filter row, and an empty tab value opens it too', async () => {
   const asked = liveStub()
@@ -742,12 +742,14 @@ test('the Live tab shows the summary and a row per open session', async () => {
   expect(rows).toHaveLength(3)
   // newest first: Bob (10 min ago), the idle session (30 min), then Ada (1 h)
   expect(rows[0]).toHaveTextContent('Bob')
-  expect(rows[0]).toHaveTextContent('Severance S01E02 · Hello, Ms. Cobel')
-  expect(rows[0]).toHaveTextContent('TranscodeBecause the player does not support the codec')
+  expect(within(rows[0]!).getByText('Severance')).toBeInTheDocument()
+  expect(within(rows[0]!).getByText('S01E02 · Hello, Ms. Cobel')).toBeInTheDocument()
+  expect(within(rows[0]!).getByText('Transcode')).toBeInTheDocument()
+  expect(within(rows[0]!).getByText('Codec not supported')).toBeInTheDocument()
   expect(rows[0]).toHaveTextContent('Safari')
   expect(rows[0]).toHaveTextContent('4 Mb/s')
   expect(rows[0]).toHaveTextContent('just now')
-  expect(rows[1]).toHaveTextContent('Idle')
+  expect(within(rows[1]!).getByText('Idle')).toBeInTheDocument()
   expect(rows[1]).toHaveTextContent('Not named')
   expect(rows[1]).toHaveTextContent('2 min ago')
   expect(rows[2]).toHaveTextContent('Ada')
@@ -817,7 +819,7 @@ test('a click on a session opens everything the stream has in a drawer', async (
   expect(text).toContain('Severance S01E02 · Hello, Ms. Cobel')
   expect(text).toContain('HEVC, 3840×2160 (2160p)')
   expect(text).toContain('EAC3, 6 channels, eng')
-  expect(text).toContain('Transcoding because the player does not support the codec')
+  expect(text).toContain('Why it transcodesCodec not supported')
   expect(text).toContain('H.264, up to 1080p, at most 6 Mb/s')
   expect(text).toContain('4 Mb/s over the last 10 seconds')
   expect(text).toContain('HLS, MPEG-TS packaging')

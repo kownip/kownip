@@ -6,32 +6,92 @@
   min-inline-size: 0;
 }
 .library-card::after { display: none; }
-/* The row: chevron (the toggle), type icon, name, count, state, menu. The toggle's ::after spreads over the whole row, so
-   the row is one click target; the name link and the menu are raised above it. */
+/* The row: chevron (the toggle), type icon, name, count, state, menu. Without zones (860px and below, or select mode) the
+   toggle's ::after spreads over the whole row, so the row is one click target; the name link and the menu are raised
+   above it. With zones (`data-zones`, a wide screen outside select mode) see "Zones" below. */
 .library-card-header {
+  --row-pad-block: 14px;
+  --row-radius: var(--radius-panel);
   position: relative;
+  /* The highlight sits behind the content (z-index -1) but above the header's own fill. */
+  isolation: isolate;
   display: grid;
   grid-template-columns: 20px 40px minmax(0, 1fr) 150px 220px auto;
   align-items: center;
   gap: 14px;
-  padding: 14px 16px 14px 20px;
-  border-radius: var(--radius-panel);
+  padding: var(--row-pad-block) 16px var(--row-pad-block) 20px;
+  border-radius: var(--row-radius);
   color: var(--text);
   cursor: pointer;
   touch-action: pan-y;
   user-select: none;
   -webkit-touch-callout: none;
 }
-.library-card-header:hover, .library-card[data-selected] .library-card-header { background: var(--active); }
+.library-card[data-selected] .library-card-header { background: var(--active); }
+/* The hover highlight: one pane for the row. It covers the whole header, or with zones only the zone under the pointer
+   (or with keyboard focus), and slides between them. It fades out when the pointer leaves; its shape resets only after the
+   fade, so it does not grow while it fades. Under reduced motion base.css drops the slide (the shape swaps at once). */
+.library-card-hl {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: var(--glass-row-hover);
+  clip-path: inset(0 round var(--row-radius));
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease-soft), clip-path var(--dur-instant) var(--ease-soft) var(--dur-fast);
+}
+.library-card-header:hover > .library-card-hl,
+.library-card-header:has(:focus-visible:where([data-input-mode="keyboard"] *)) > .library-card-hl,
+.library-card-header:has(.row-menu[aria-expanded="true"]) > .library-card-hl {
+  opacity: 1;
+  transition: opacity var(--dur-fast) var(--ease-soft), clip-path var(--dur-base) var(--ease-elastic);
+}
+/* Under reduced motion the shape cannot wait for the fade (base.css keeps only the fade), so the highlight goes at once. */
+.library-card-header:not(:hover) > .library-card-hl:where(html[data-reduced-motion] *) { transition: none; }
 .library-card-toggle { display: grid; place-items: center; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: inherit; touch-action: inherit; }
-.library-card-toggle::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
-/* The keyboard focus ring goes round the whole row, the toggle's click area. */
-.library-card-toggle:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; animation: none; }
-.library-card-toggle:focus-visible:where([data-input-mode="keyboard"] *)::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.library-card:not([data-zones]) .library-card-toggle::after { content: ''; position: absolute; inset: 0; border-radius: inherit; }
+/* Without zones the keyboard focus ring goes round the whole row, the toggle's click area. */
+.library-card:not([data-zones]) .library-card-toggle:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; animation: none; }
+.library-card:not([data-zones]) .library-card-toggle:focus-visible:where([data-input-mode="keyboard"] *)::after { outline: 2px solid var(--text); outline-offset: -2px; }
 .library-card-facts { display: contents; }
-.library-card-identity a.nm, .library-card-header .row-menu { position: relative; z-index: 1; }
+.library-card:not([data-zones]) .library-card-identity a.nm, .library-card-header .row-menu { position: relative; z-index: 1; }
 .library-card-identity a.nm { justify-self: start; max-inline-size: 100%; color: inherit; text-decoration: none; cursor: pointer; }
 .library-card-identity a.nm:hover { text-decoration: underline; text-underline-offset: 3px; }
+
+/* Zones (a wide screen outside select mode): three click targets side by side, each the full height of the header. The
+   chevron strip (the toggle, --zone-w wide) unfolds the details; the middle (the name link, its ::after stretched over
+   everything between the strips) opens the library; the menu strip (the trigger) opens the menu. The header has no
+   inline padding: the strips are its first and last columns, and the strips take back the block padding with negative
+   margins. The highlight covers the whole row over the middle and only the strip over a strip. */
+.library-card[data-zones] {
+  --zone-w: 56px;
+  .library-card-header { grid-template-columns: var(--zone-w) 40px minmax(0, 1fr) 150px 220px var(--zone-w); padding-inline: 0; }
+  .library-card-toggle, .menu-wrap { align-self: stretch; margin-block: calc(-1 * var(--row-pad-block)); border-radius: var(--row-radius); }
+  .library-card-toggle { --focus-ring-rest: -2px; --focus-ring-start: -8px; }
+  .library-card-header .row-menu {
+    inline-size: 100%;
+    block-size: 100%;
+    margin: 0;
+    border-radius: var(--row-radius);
+    --focus-ring-rest: -2px;
+    --focus-ring-start: -8px;
+  }
+  /* The highlight is the strip's hover and open state: no fill of the trigger's own. */
+  .library-card-header .row-menu:is(:hover, [aria-expanded="true"]) { background: none; box-shadow: none; }
+  .library-card-identity a.nm::after { content: ''; position: absolute; inset-block: 0; inset-inline: var(--zone-w); border-radius: var(--row-radius); }
+  .library-card-identity a.nm:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; animation: none; }
+  .library-card-identity a.nm:focus-visible:where([data-input-mode="keyboard"] *)::after { outline: 2px solid var(--text); outline-offset: -2px; }
+  /* The details start where the type icon ends, as without zones. */
+  .lib-details { padding-inline-start: calc(var(--zone-w) + 54px); }
+  /* Keyboard focus first, then the pointer, then an open menu: the later rule wins. */
+  .library-card-header:has(.library-card-toggle:focus-visible:where([data-input-mode="keyboard"] *)) > .library-card-hl { clip-path: inset(0 calc(100% - var(--zone-w)) 0 0 round var(--row-radius)); }
+  .library-card-header:has(.row-menu:focus-visible:where([data-input-mode="keyboard"] *)) > .library-card-hl { clip-path: inset(0 0 0 calc(100% - var(--zone-w)) round var(--row-radius)); }
+  .library-card-header:has(a.nm:hover) > .library-card-hl { clip-path: inset(0 round var(--row-radius)); }
+  .library-card-header:has(.library-card-toggle:hover) > .library-card-hl { clip-path: inset(0 calc(100% - var(--zone-w)) 0 0 round var(--row-radius)); }
+  .library-card-header:has(.row-menu:hover) > .library-card-hl,
+  .library-card-header:has(.row-menu[aria-expanded="true"]) > .library-card-hl { clip-path: inset(0 0 0 calc(100% - var(--zone-w)) round var(--row-radius)); }
+}
 .library-card-chevron { width: 18px; height: 18px; color: var(--muted); }
 .library-card-toggle[aria-expanded="true"] .library-card-chevron { rotate: 90deg; }
 .library-card-glyph { display: grid; place-items: center; inline-size: 40px; block-size: 40px; color: var(--muted); }
@@ -53,6 +113,7 @@
 
 @container (max-width: 860px) {
   .library-card-header { grid-template-columns: 20px 40px minmax(0, 1fr) auto auto auto; }
+  .library-card[data-zones] .library-card-header { grid-template-columns: var(--zone-w) 40px minmax(0, 1fr) auto auto var(--zone-w); }
 }
 
 @container (max-width: 600px) {
@@ -69,6 +130,15 @@
   .library-card-count { grid-column: 3; font-size: var(--fs-xs); }
   .library-card-state { grid-column: 4; }
   .library-card .lib-details { padding: 4px 16px 16px; }
+  /* With zones the header is two lines high and both strips span them. */
+  .library-card[data-zones] {
+    --zone-w: 44px;
+    .library-card-header { --row-pad-block: 12px; grid-template-columns: var(--zone-w) 36px minmax(0, 1fr) auto var(--zone-w); padding-inline: 0; }
+    .library-card-toggle, .menu-wrap { grid-row: 1 / 3; }
+    .menu-wrap { grid-column: 5; }
+    .library-card-identity { grid-column: 3 / 5; }
+    .lib-details { padding-inline-start: 16px; }
+  }
 }
 /* Phone (760px and below): a compact grouped list. One row of about 60px: a small type icon, the name, and under it
    the count and the state as a coloured dot with its word (no pill); no path and no chevron. A tap opens the details in
@@ -77,7 +147,7 @@
   .library-cards { gap: 0; overflow: hidden; border-radius: var(--radius-panel); background: var(--surface-fill); box-shadow: inset 0 0 0 1px var(--surface-line); }
   .library-card { --mat-panel-fill: transparent; --mat-panel-base: transparent; border-radius: 0; }
   .library-card + .library-card { border-top: 1px solid var(--surface-line); }
-  .library-card-header { grid-template-columns: auto 22px auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 12px; row-gap: 1px; min-height: 56px; padding: 7px 4px 7px 14px; border-radius: 0; }
+  .library-card-header { --row-radius: 0; grid-template-columns: auto 22px auto minmax(0, 1fr) auto; grid-template-rows: auto auto auto; column-gap: 12px; row-gap: 1px; min-height: 56px; padding: 7px 4px 7px 14px; }
   .library-card-chevron { display: none; }
   .library-card-toggle { grid-row: 1 / -1; }
   .library-card-toggle::before { content: ''; width: 0; }

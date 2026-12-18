@@ -18,17 +18,17 @@ import { SegmentsFile, SegmentsItem } from './pages/SegmentsFile'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { UserPage } from './pages/user/UserPage'
-import { Apps } from './pages/Apps'
-import { AccessKeys } from './pages/AccessKeys'
+import { ScheduledJobs } from './pages/ScheduledJobs'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
 import { Download } from './pages/Download'
 import { DownloaderPage } from './pages/downloader/DownloaderPage'
-import { ReleaseRules } from './pages/ReleaseSettings'
-import { Releases } from './pages/Releases'
-import { RequestSettings, Requests } from './pages/Requests'
+import { Requests } from './pages/Requests'
+import { RequestSettings } from './pages/RequestSettings'
 import { Placeholder } from './pages/Placeholder'
-import { PLAYBACK_PATH, PLAYBACK_SETTINGS, SEGMENTS_PATH } from './components/navItems'
+import {
+  ACCESS_KEYS_PATH, ISSUES_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUEST_SETTINGS_TABS, REQUESTS_SETTINGS, SECURITY_APPS, SECURITY_SIGNIN, SEGMENTS_PATH,
+} from './components/navItems'
 import { Navigate, libraryPath } from './router'
 
 function ToLibrary() {
@@ -53,15 +53,18 @@ function PlaybackPage() {
   return <History />
 }
 
+/** The first tab of the release rules, where a link to a page that is gone (the release search) lands. */
+const RELEASE_RULES = `${REQUESTS_SETTINGS}/profiles`
+
 /** Where each tab of the old Acquisition page lives now. */
 const ACQUISITION_MOVES: Record<string, string> = {
-  profiles: '/releases/profiles',
-  formats: '/releases/formats',
-  sizes: '/releases/sizes',
+  profiles: RELEASE_RULES,
+  formats: `${REQUESTS_SETTINGS}/formats`,
+  sizes: `${REQUESTS_SETTINGS}/sizes`,
   naming: '/library/settings/naming',
   indexers: '/download/indexers',
   clients: '/download/clients',
-  search: '/releases',
+  search: RELEASE_RULES,
   activity: '/download/history',
   requests: '/requests',
 }
@@ -69,10 +72,18 @@ const ACQUISITION_MOVES: Record<string, string> = {
 /** The old Acquisition page (`/acquisition?area=…`): a link to it opens the page that has the tab now. */
 function FromAcquisition() {
   const area = useSearchParams()[0].get('area') ?? 'profiles'
-  return <Navigate to={ACQUISITION_MOVES[area] ?? '/releases/profiles'} replace />
+  return <Navigate to={ACQUISITION_MOVES[area] ?? RELEASE_RULES} replace />
 }
 
-/** The old settings views of Releases and Download (`/releases/settings/<tab>`): their tabs are pages of their own now. */
+/** The old Releases page and its pages (`/releases`, `/releases/sizes`, `/releases/settings/sizes`): the release search
+    is gone, and Profiles, Formats and Sizes are tabs of the Requests settings now. */
+function FromReleases() {
+  const last = (useParams()['*'] ?? '').split('/').filter(Boolean).pop()
+  const tab = REQUEST_SETTINGS_TABS.find((t) => t.id === last && t.id !== 'general')
+  return <Navigate to={tab ? `${REQUESTS_SETTINGS}/${tab.id}` : RELEASE_RULES} replace />
+}
+
+/** The old settings view of Download (`/download/settings/<tab>`): its tabs are pages of their own now. */
 function FromOldSettings({ page, first }: { page: string; first: string }) {
   return <Navigate to={`${page}/${useParams().area ?? first}`} replace />
 }
@@ -82,6 +93,34 @@ function FromSegments() {
   const rest = useParams()['*'] ?? ''
   const { search } = useLocation()
   return <Navigate to={`${SEGMENTS_PATH}${rest && rest !== 'settings' ? `/${rest}` : ''}${search}`} replace />
+}
+
+/** The old Issues page and what is under it (`/issues?…`): Issues is a page of Requests now. The query stays. */
+function FromIssues() {
+  const rest = useParams()['*'] ?? ''
+  const { search } = useLocation()
+  return <Navigate to={`${ISSUES_PATH}${rest ? `/${rest}` : ''}${search}`} replace />
+}
+
+/** Where each page of the old Apps page (`/apps/<page>`) lives now. The apps themselves are `/apps`. */
+const APPS_MOVES: Record<string, string> = {
+  keys: ACCESS_KEYS_PATH,
+  strm: `${LIBRARY_SETTINGS}/sharing`,
+  webdav: `${LIBRARY_SETTINGS}/sharing`,
+  mount: `${LIBRARY_SETTINGS}/sharing`,
+}
+
+/** The old Apps page and its pages: the apps and the access keys are tabs of Security now, and the .strm export, WebDAV
+    and Local mount are the Sharing tab of the Library settings. The query stays. */
+function FromApps() {
+  const first = (useParams()['*'] ?? '').split('/')[0] ?? ''
+  const { search } = useLocation()
+  return <Navigate to={`${APPS_MOVES[first] ?? SECURITY_APPS}${search}`} replace />
+}
+
+/** A page that moved to one address: the query stays (`/settings/signin?setting=…`). */
+function MovedTo({ to }: { to: string }) {
+  return <Navigate to={`${to}${useLocation().search}`} replace />
 }
 
 /** The old Developer page (`/developer?area=…`): its API and Diagnostics tabs are tabs of Settings now. */
@@ -94,13 +133,9 @@ function FromDeveloper() {
 const ACQUISITION_ROUTES = (
   <>
     <Route path="requests" element={<Requests />} />
-    <Route path="requests/settings" element={<RequestSettings />} />
-    <Route path="releases" element={<Releases />} />
-    <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />
-    <Route path="releases/formats" element={<ReleaseRules area="formats" />} />
-    <Route path="releases/sizes" element={<ReleaseRules area="sizes" />} />
-    <Route path="releases/settings" element={<Navigate to="/releases/profiles" replace />} />
-    <Route path="releases/settings/:area" element={<FromOldSettings page="/releases" first="profiles" />} />
+    <Route path="requests/settings" element={<Navigate to={`${REQUESTS_SETTINGS}/general`} replace />} />
+    <Route path="requests/settings/:area" element={<RequestSettings />} />
+    <Route path="releases/*" element={<FromReleases />} />
     <Route path="download" element={<Download />} />
     <Route path="download/history" element={<Download view="history" />} />
     <Route path="download/blocklist" element={<Download view="blocklist" />} />
@@ -143,25 +178,27 @@ export function AdminPages() {
           {/* A library's page is the app's; an old portal link goes there. */}
           <Route path="libraries/:id" element={<ToLibrary />} />
           <Route path="jobs" element={<Jobs />} />
+          <Route path="jobs/scheduled" element={<ScheduledJobs />} />
           <Route path="jobs/settings" element={<JobsSettings />} />
           <Route path="jobs/:id" element={<JobPage />} />
           <Route path="queue" element={<Queue />} />
           <Route path="tasks/:id" element={<TaskPage />} />
           <Route path="settings" element={<Settings />} />
+          {/* Sign-in is a tab of Security now; `/settings?area=signin` goes there from the Settings page. */}
+          <Route path="settings/signin" element={<MovedTo to={SECURITY_SIGNIN} />} />
+          <Route path="security" element={<MovedTo to={SECURITY_SIGNIN} />} />
+          <Route path="security/:area" element={<Settings scope="security" />} />
           <Route path="playback" element={<PlaybackPage />} />
           <Route path="playback/settings" element={<Navigate to={`${PLAYBACK_SETTINGS}/playback`} replace />} />
           <Route path="playback/settings/:area" element={<PlaybackSettings />} />
           <Route path="segments/*" element={<FromSegments />} />
           <Route path="users" element={<Users />} />
           <Route path="users/:id" element={<UserPage />} />
-          <Route path="apps" element={<Apps />} />
-          <Route path="apps/keys" element={<AccessKeys />} />
-          {/* These pages are the Sharing tab of the Library settings view now. */}
-          <Route path="apps/strm" element={<Navigate to="/library/settings/sharing" replace />} />
-          <Route path="apps/webdav" element={<Navigate to="/library/settings/sharing" replace />} />
-          <Route path="apps/mount" element={<Navigate to="/library/settings/sharing" replace />} />
+          <Route path="apps/*" element={<FromApps />} />
           {acquisition && ACQUISITION_ROUTES}
-          <Route path="issues" element={<Issues />} />
+          {/* Issues is a page of Requests. It is there without acquisition too: people report problems with titles then. */}
+          <Route path="requests/issues" element={<Issues />} />
+          <Route path="issues/*" element={<FromIssues />} />
           <Route path="logs" element={<Logs />} />
           {/* The Developer page's tabs are tabs of Settings now. */}
           <Route path="developer" element={<FromDeveloper />} />

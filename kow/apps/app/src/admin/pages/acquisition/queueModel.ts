@@ -225,6 +225,19 @@ export function shortDate(iso: string, now = new Date()): string {
   return d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })
 }
 
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+
+/** The Date of a download table row, as Sonarr shows it: `11:11AM` today, `Yesterday`, else `Dec 12 2021`. The
+    cell's hover text has the whole date and time. */
+export function rowDate(iso: string, now = new Date()): string {
+  const d = new Date(iso)
+  const dayStart = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime()
+  const days = Math.round((dayStart(now) - dayStart(d)) / 86_400_000)
+  if (days === 0) return `${d.getHours() % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}${d.getHours() < 12 ? 'AM' : 'PM'}`
+  if (days === 1) return 'Yesterday'
+  return `${MONTHS[d.getMonth()]} ${d.getDate()} ${d.getFullYear()}`
+}
+
 /** The title page of the library row the grab was started from, with the hero open. Null when the target names no
     row (an old grab, or one made before the title was in the library). */
 export function titleHref(target: Grab['target']): string | null {

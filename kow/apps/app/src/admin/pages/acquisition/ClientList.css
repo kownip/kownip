@@ -1,0 +1,42 @@
+:where(html[data-app="admin"]) {
+/* The Clients page (ClientList.tsx): every download client as one row, then the Add client button centred under the
+   list. The name is the control that opens the client; its ::after covers the row, so the whole row opens it. The Queue
+   icon button sits above that cover and keeps its own click. */
+.client-page { display: grid; gap: var(--space-md); }
+.client-list { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
+.client-row {
+  position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto auto 20px;
+  grid-template-areas: "main state action go" "note note note note";
+  align-items: center; gap: 0 var(--space-md); min-height: 64px; padding: 10px var(--space-md);
+}
+/* The wash goes over the well's fill as an image, so the material keeps its own background. */
+.client-row:hover { background-image: linear-gradient(var(--glass-row-hover), var(--glass-row-hover)); }
+.client-row:has(.client-row-open:focus-visible:where([data-input-mode="keyboard"] *)) { outline: 2px solid var(--text); outline-offset: 2px; }
+.client-row[data-state="error"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-negative-ink) 45%, var(--surface-line)); }
+.client-row-main { grid-area: main; display: grid; justify-items: start; gap: 2px; min-width: 0; }
+.client-row-open {
+  min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; font-size: var(--fs-md); font-weight: 500;
+  line-height: 22px; text-align: left; text-decoration: none; overflow-wrap: anywhere; cursor: pointer;
+}
+.client-row-open::after { content: ''; position: absolute; inset: 0; }
+.client-row-open:focus-visible:where([data-input-mode="keyboard"] *) { outline: none; }
+.client-row[data-state="off"] .client-row-open { color: var(--muted); }
+.client-row-kind { color: var(--muted); font-size: var(--fs-sm); line-height: 20px; }
+.client-row-facts { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; max-width: 100%; margin-top: 4px; }
+.client-row-state { grid-area: state; display: grid; justify-items: end; gap: 4px; min-width: 0; }
+.client-row-live { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: right; }
+.client-row-action { grid-area: action; position: relative; z-index: 1; margin: 0; }
+.client-row-go { grid-area: go; width: 20px; height: 20px; color: var(--faint); }
+.client-row-note { grid-area: note; margin: 6px 0 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.client-row-note[data-tone="negative"] { color: var(--pill-negative-ink); }
+.client-row-note[data-tone="warning"] { color: var(--pill-warning-ink); }
+.client-add { justify-self: center; }
+.client-add svg { width: 18px; height: 18px; }
+@media (max-width: 760px) {
+  .client-row { grid-template-columns: minmax(0, 1fr) auto 20px; grid-template-areas: "main action go" "state state state" "note note note"; }
+  .client-row-state { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-start; gap: 4px var(--space-md); margin-top: var(--space-2xs); }
+  .client-row-state:empty { display: none; }
+  .client-row-live { text-align: left; }
+  .client-add { justify-self: stretch; }
+}
+}

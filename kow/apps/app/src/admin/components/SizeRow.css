@@ -24,14 +24,14 @@
 .size-reset svg { width: 16px; height: 16px; }
 .size-stamp { position: absolute; top: calc(100% + 4px); right: 0; color: var(--accent); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
 
-/* Narrow desktop: the slider takes its own line under the name and fields. */
-@media (max-width: 1180px) {
+/* A narrow table (the `sizes` container, Acquisition.css): the slider takes its own line under the name and fields. */
+@container sizes (max-width: 1000px) {
   .size-row { grid-template-columns: minmax(0, 1fr) auto; }
   .size-slider { grid-column: 1 / -1; grid-row: 2; }
 }
 
-/* Phone: the fields drop under the name and share the row. */
-@media (max-width: 860px) {
+/* Narrower: the fields drop under the name and share the row. */
+@container sizes (max-width: 720px) {
   .size-row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 16px; }
   .size-slider { grid-row: auto; }
   .size-fields { flex-wrap: wrap; }

@@ -414,6 +414,7 @@ pub(super) async fn delete_grab(
             grab.info_hash.as_deref(),
             grab.protocol,
             grab.indexer_id.as_deref(),
+            grab.info_url.as_deref(),
             Some(&grab.id),
             "removed by an administrator",
             now,

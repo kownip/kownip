@@ -191,6 +191,7 @@ pub async fn env(setup: Setup<'_>) -> Env {
             release_title: TITLE.into(),
             guid: TITLE.into(),
             info_hash: None,
+            info_url: None,
             size: None,
             quality: None,
             target: None,

@@ -1,9 +1,9 @@
 :where(html[data-app="admin"]) {
 /* The Insights page, laid out as a page of data (not as settings): the header with the range menu, the line tabs with
-   the filters at their end, then the open tab's row of figures and its cards, some two across. The page is at most --data-page-w wide,
-   centred. It is a size container, so the grids follow the page's width, not the window's. Only the page's own rules
+   the filters at their end, then the open tab's row of figures and its cards, some two across. The page is at most --admin-page-w wide,
+   centred, as every admin page is (SystemShell.css). It is a size container, so the grids follow the page's width, not the window's. Only the page's own rules
    live here; the charts are components/charts/Charts.css. */
-.ins-page { container: ins / inline-size; width: 100%; max-width: var(--data-page-w); margin-inline: auto; }
+.ins-page { container: ins / inline-size; }
 
 /* the header: Reset and Refresh; Refresh turns its arrow while it reads again */
 .ins-actions .btn { white-space: nowrap; }
@@ -84,13 +84,38 @@
 /* the hour-of-day and weekday charts of Viewing time: two across on a wide page (the hours take the wider share) */
 .ins-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
 
-/* the tables of People and Live: a count line over the table, the cell of a person, a session's two-line cells */
+/* the tables of People and the sessions: a count line over the table, the cell of a person */
 .ins-count { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
 .ins-person-cell { display: flex; align-items: center; gap: var(--space-2xs); min-width: 0; }
 .ins-person-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ins-live-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+/* two stacked lines in a cell outside the session tables (a user's Downloads) */
 .ins-live-playback { display: grid; gap: calc(var(--chart-gap) * 2); }
 .ins-live-playback .ins-muted { font-size: var(--fs-xs); }
+
+/* A cell of a session table (SessionCells: Live, Playback, a user's Watch history): a main line and an optional muted
+   second line, one size down. Times and durations have digits of one width (ins-num). */
+.ins-lines { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--chart-gap) * 2); min-width: 0; }
+.ins-sub { color: var(--muted); font-size: var(--fs-xs); }
+.ins-num { font-variant-numeric: tabular-nums; }
+/* a second line that is a link (the episode under its show): as quiet as the muted line, the text colour on hover */
+.ins-sub .ins-sub-link { color: inherit; }
+.ins-sub .ins-sub-link:hover { color: var(--text); }
+/* a session's client: the brand mark (--muted), centred on its two lines, then the lines */
+.ins-client { display: flex; align-items: center; gap: var(--space-2xs); min-width: 0; }
+.ins-client-mark { display: grid; place-items: center; flex: none; color: var(--muted); }
+.ins-client-mark svg { inline-size: var(--icon); block-size: var(--icon); }
+/* the person of a session: initials on a small disc, so the row keeps the height of two lines */
+.ins-sessions .ins-person-cell .avatar-disc { width: var(--control-height-sm); height: var(--control-height-sm); }
+
+/* The session tables, while they are tables (the card layout under 1321px wraps its lines instead): every row has the
+   flat table's one height, every header and cell is left-aligned and centred in the row, and the text is the size of
+   the Download tables. Each line stays on one line and ends in "…" when it is too long; its hover text has it whole. */
+@media (min-width: 1321px) {
+  .dt.dt-flat.ins-sessions thead th { text-align: start; }
+  .dt.dt-flat.ins-sessions tbody td { font-size: var(--fs-sm); line-height: 1.35; vertical-align: middle; }
+  .ins-sessions .ins-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .ins-sessions .ins-line:not(.ins-sub) { font-weight: 500; }
+}
 .ins-card-actions .kow-input[type='search'] { inline-size: min(18rem, 100%); }
 
 /* Live: the search and the grouping switch on one line while there is room. */

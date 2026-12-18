@@ -1,28 +1,25 @@
-//! Remote path mappings: a client in another container or on another machine
-//! reports paths as it sees them (`/downloads/complete/X`); moss may see the
-//! same folder elsewhere (`/mnt/dl/complete/X`).
+//! Path mappings: a client in another container or on another machine reports
+//! paths as it sees them (`/downloads/complete/X`); kownip may see the same
+//! folder elsewhere (`/mnt/dl/complete/X`). Each download client keeps its own
+//! list.
 
-/// One mapping: on `host`, `remote_path` is `local_path` for moss.
+/// One mapping of a client: `remote_path` is `local_path` for kownip.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct RemotePathMapping {
-    /// The client's host, as set on the client (case does not matter).
-    pub host: String,
+#[serde(deny_unknown_fields)]
+pub struct PathMapping {
     /// The folder as the client reports it.
     pub remote_path: String,
-    /// The same folder as moss sees it.
+    /// The same folder as kownip sees it.
     pub local_path: String,
 }
 
-/// `path` as moss sees it. The mapping for `host` with the longest remote
-/// folder that holds `path` wins; with none, `path` is returned as is. Folder
-/// names are compared whole (`/data` does not match `/database`), and both
-/// `/` and `\` separate folders, so a Windows client maps too.
-pub fn map_path(mappings: &[RemotePathMapping], host: &str, path: &str) -> String {
-    let mut best: Option<(&RemotePathMapping, usize)> = None;
+/// `path` as kownip sees it. The mapping with the longest remote folder that
+/// holds `path` wins; with none, `path` is returned as is. Folder names are
+/// compared whole (`/data` does not match `/database`), and both `/` and `\`
+/// separate folders, so a Windows client maps too.
+pub fn map_path(mappings: &[PathMapping], path: &str) -> String {
+    let mut best: Option<(&PathMapping, usize)> = None;
     for m in mappings {
-        if !m.host.trim().eq_ignore_ascii_case(host.trim()) {
-            continue;
-        }
         let remote = trim_end_sep(m.remote_path.trim());
         if strip_folder(path, remote).is_none() {
             continue;

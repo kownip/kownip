@@ -20,6 +20,17 @@ test('Escape uses the exit action unless a menu or dialog is open', () => {
   view.unmount()
 })
 
+test('on a page below another, Escape goes up to it instead of leaving', () => {
+  const exit = vi.fn()
+  const up = vi.fn()
+  const view = render(<MemoryRouter><Shell groups={[]} exit={{ href: '#/', label: 'Back', onSelect: exit }} exitOnEscape up={up}
+    brandHref="#/" brandLabel="Home" account={null} /></MemoryRouter>)
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  expect(up).toHaveBeenCalledOnce()
+  expect(exit).not.toHaveBeenCalled()
+  view.unmount()
+})
+
 test('left moves to the back link and then activates it, and right moves focus into the page', () => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
   const exit = vi.fn()

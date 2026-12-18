@@ -5,15 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **TW. Title page hero: full height on ultrawide, scaled like Home** (2026-12-16). At 21:9 the title's art runs
-  from the window's top to its bottom, then fades; the hero's text and buttons zoom by `--window-scale` as Home's do.
-  Gate: kow checks, verify-kownip `ultrawide`.
-  Branch: kow/title-page-ultrawide-scaling, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-1b8242e6-8a4331c49624446b
-
-- [ ] **DV. Developer tabs in Settings** (2026-12-15). The Developer page's API and Diagnostics tabs become tabs of the
-  admin Settings page; `/developer` goes there and leaves the side rail. Gate: kow tests, kow checks.
-  Branch: kownip/admin-shell-developer-tabs-settings, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-057e4182-7f8fa2c7ee920ceb
-
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
   (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library
@@ -28,12 +19,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   Gate: a real run on `main`; the manifest lists amd64 and arm64; a second run shows the cooked dependency layer
   `CACHED`; kn-unstable pulls it. Follow-ups: time `cargo build --release --timings` and check `lto = "thin"` with
   `codegen-units = 1`; credit Jellyfin for jellyfin-ffmpeg and check the GPL notice duty (`docs/backlog.md`, ffmpeg).
-  Branch: ci/image-build-cache, worktree: /Users/littlerandom/.worktrees/kownip/image-build-cache
-
-- [ ] **PS. Player settings that work** (2026-12-14). Remove Picture fit, Resume, Button style and Control size; make
-  Preferred quality, Play next episode, Hide controls after, Skip intro button and Remember volume work, saved in the
-  `playback` preference. Gate: moss shape tests, kow checks, a check in the app. Branch: kow/player-settings-features,
-  worktree: /Users/littlerandom/.worktrees/kownip/t3-3d397459-2e92153fb37f1545
 
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
   `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
@@ -50,11 +35,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - M-N1: a reverse proxy that rewrites `Host` needs `KOWNIP_SERVER_PUBLIC_URL` set, or every write gets 403: check the
     home and public setup.
   - M-N2: the sealing tests of indexer and client secrets on Postgres.
-
-- [ ] **MR. One repo for moss, vod and kow** (owner, 2026-12-10). Plan: `kownip-server/docs/monorepo-plan.md` (local). Full tests run
-  once, when the parts are joined. Worktrees are under `/Users/littlerandom/development/kownip-worktrees/`.
-  - [ ] MR5. Join, test and merge; rename this folder to `kownip`; point `./dev public` at it. Gate: `make check`, the kow
-    checks, and a title plays on the live server.
 
 - [ ] **DP1. Default port 23976.** (Decided 2026-12-08: 23.976 fps; unassigned at IANA, and no app in the self-hosted
   catalogs uses it. 8080 is the default of qBittorrent and SABnzbd.) One port serves the API, video and the web app
@@ -146,12 +126,9 @@ Prowlarr source for reference: `../reference/` (read only). All three are GPL-3.
 and moss has no license yet: learn the rules from them, but copy no regex, code
 or test file. Items 1 to 5 (the release name parser, the quality list, profile and upgrade rules, custom formats with per-profile scores, the decision engine with release profile terms and ranking, and the numbering of anime releases, in `src/release/`, with the admin API of items 2 and 3 in `src/admin/quality/`) are done. Request flow and indexer client come last.
 
-
 - [ ] **8. File naming: left over.** The engine, the settings API (`/admin/naming`, `/admin/naming/test`), the rename preview and apply, and the kow screens (Acquisition → Naming, a library's Rename files) are done. Still to do by hand on a copy of `.content`: `PUT /admin/naming`, `POST /admin/naming/test`, a read-only folder (403 `files_not_writable`), a busy library (409 `library_busy`), and the `too_long` and `missing_metadata` plan statuses. Gate: each shown on the copy.
 
 ## Indexers and download clients
-
-- [ ] Remove a download as Sonarr does: `DELETE /api/v1/admin/grabs/{id}` takes `search` (with `blocklist`: search at once; without it the request waits for the sweep, "Blocklist only") and `keep_in_client` (moss stops following the download and leaves it in the client, "Ignore download"). kow's Cancel download dialog offers both. Gate: `make check`, kow title tests. Branch: kow/episode-import-control-modal, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-da302b36-4303ce17a9666d08
 
 Design: `docs/downloaders.md` (read it first). Decided 2026-11-22: indexers are
 Newznab and Torznab feeds (Prowlarr feeds included, Prowlarr not embedded);
@@ -159,33 +136,6 @@ download clients are outside clients (Sonarr-style adapters) plus two built-in
 engines (Usenet on InfiniDysk crates, torrent on librqbit), each with a download
 mode and an on-demand mode served through vod's `Source`. SABnzbd, NZBGet and the
 torrent clients are GPL: learn from their docs and API, copy no code.
-
-All of D1 to D9 is built and committed, not merged: moss branch `feat/downloaders` (D1 to D6, D8,
-D9) and kow branch `feat/acquisition-screens` (D7: the Acquisition tabs Indexers, Download clients,
-Search, Activity and Requests, and Request on the Discover page; D9 screens). D9 is per-indexer
-limits, back-off, result cache, pages and download client. As built: `docs/downloaders.md`
-sections 9 to 11.
-
-D10 (moss and kow branches `feat/request-pages`, on top of the two above): the Acquisition page is split into
-Requests, Releases and Download, each with a Settings view, and Naming moves to Library settings. moss adds
-`GET /admin/download-queue`, paging and state filters on `GET /admin/grabs`, `DELETE /admin/grabs/{id}`,
-`GET /admin/library-profiles`, and title and requester names on requests. Gate: `make check`, kow typecheck, lint,
-tests and build, and a browser look at 390px and desktop width (not done by the agent). To merge: look at the kow screens in a browser at 390px and desktop width (not
-done by the agent), merge both branches, then delete this section.
-
-- [ ] **D11. Run every indexer Prowlarr runs: design first** (asked 2026-11-25, with the importer). moss
-  reads only Newznab and Torznab feeds today, so the importer reports Prowlarr's site-specific (Cardigann YAML
-  definition) indexers as not importable. Write `docs/indexer-definitions.md`: how moss would run the definitions
-  (search, login and cookies, Cloudflare, rate limits, categories), where the definitions come from and how they are
-  kept current, and the license position (the Prowlarr code is GPL; the definitions repository's license must be
-  checked before use). No code in this item. Gate: the note is written and read by the owner; it lists a test for each rule.
-  Status (2026-12-08): note written (`docs/indexer-definitions.md`, 42 rule tests). Recommendation: do not build the engine now; the
-  importer offers each indexer moss cannot run as a Prowlarr Torznab feed. The definitions repository has no licence.
-  Decided 2026-12-09: option A. moss stays on Newznab and Torznab; no definitions engine now. The importer offers each
-  Prowlarr indexer moss cannot run as a feed through Prowlarr (note step P0, done inside I7; with M-N2 the Prowlarr host
-  counts as the admin's base URL once the admin approves the import plan). The engine question is tracked, priority high, in
-  https://github.com/kownip/moss/issues/11, to be thought about soon. No implementation from this item.
-
 
 - [ ] **D15. Search like Sonarr: ids and title, both.** Prowlarr's history on starr (2026-11-26) shows that Sonarr sends two
   searches per episode to each indexer and merges them: `tvsearch` with every id the indexer takes (tvdb, tvmaze, imdb, tmdb)
@@ -257,14 +207,10 @@ time, after the current title-management and kow work. Each step keeps moss work
 
 **Owner away on 2026-12-09 until 18:00:** U4 and U5 wait until the owner is home (their gates need the live Usenet account).
 
-- [ ] **U4. Planner and switch-over.** `plan` (PAR2 names with the 95-100 % size guard, name scoring, layouts,
-  members, sample STAT) returning `ImportPlan`; new marker layout format, with no `server` key (markers name no
-  provider; reads go to the provider pool; design section 1, decided 2026-12-03); `engine_usenet.rs` and `storage/stream.rs` on
-  the new code; move what is still used of `infinidysk/` into
-  `crates/usenet`, delete `infinidysk/` and the in-memory DB. Gate: planner tests on
-  obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; a marker imported through one provider plays after
-  that client is replaced by another provider; the Night of the
-  Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04). Branch: feat/usenet-u4, worktree: /Users/littlerandom/.worktrees/kownip/t3-88bb8635-ed9691bff7da41fa
+- [ ] **U4. Usenet engine: live checks left** (the planner and the switch-over are merged; `infinidysk/` is gone). By hand,
+  on the real servers: the Night of the Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek
+  gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); a marker imported through one provider plays
+  after that client is replaced by another provider. Gate: each one seen and noted here.
 - [ ] **U4b (moss). Download clients: dependents for provider-free markers.** Merge with U4. Markers name no provider after U4, so
   deleting a Usenet client, or changing its provider, leaves files without a source only when no Usenet provider is
   left. Change the gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload`, and the
@@ -411,7 +357,6 @@ Take them in this order.
   `/api/v1/admin/exports/...` routes to match moss-files (`api/openapi.yaml`, then re-pin kow). Gate: `make check`; kow's
   build and tests.
 - [ ] **M-L2b. Move `download/` from moss-files to moss-playback** (Sonnet). Moves only. Gate: `make check`.
-- [ ] **M-L2c. Check whether the release profile has LTO** (Sonnet). Gate: binary size and release build time with and without.
 - [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
   M-X10 and M-X3; `watch_party/room.rs` waits for Watch Party step L14. Gate: `make check` after each file.
 - [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
@@ -451,6 +396,10 @@ The time is setup repeated per test, not test count. Details, file names and con
 
 Each item starts from `perf/optimization-high` on its own branch. One commit per part. Not merged until the owner says so.
 
+- [ ] **Insights day buckets in rare time zones** (found 2026-12-17 in `make check`). The proptest
+  `prop_starts_cover_the_range_in_any_zone` (`crates/admin/src/insights`) failed once: Antarctica/Vostok in 1994 gave
+  one 172-hour bucket and the bucket list stopped before the range ended. It passed on rerun (random inputs). Find the
+  cause in the bucket start code and fix it; keep the failing input as a fixed test case. Gate: that case, `make check`.
 - [ ] **Race: `POST /api/v1/admin/schedules/export.strm/run` answers 500 "tasks: job is not active"** (seen once under load by the
   contract gate, 2026-12-09, from M-N5; find the race).
 

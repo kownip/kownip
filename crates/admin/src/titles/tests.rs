@@ -408,6 +408,7 @@ async fn the_tags_route_counts_every_use() {
         on_import_failure: None,
         redownload_failed: None,
         tags: vec!["4k".into()],
+        path_mappings: Vec::new(),
     };
     acq.create_client("c1", &client, &Secret::new("k"), Timestamp::now())
         .await

@@ -293,40 +293,27 @@ pub(super) async fn download_clients() -> Report {
     g.send(put(pause).p("id", &qbit).json(json!({})), 409).await;
     g.send(delete(pause).p("id", &qbit), 409).await;
 
-    let sab = market::sabnzbd("SAB", s.market.port);
+    // An outside client keeps its own path mappings.
     let folder = g.env.scratch_dir("downloads");
-    let mapping = json!({"host": "127.0.0.1", "remote_path": "/downloads", "local_path": folder});
-    let mappings = "/api/v1/admin/remote-path-mappings";
-    let id = g
-        .send(post(mappings).json(mapping.clone()), 201)
-        .await
-        .s("id");
-    g.send(post(mappings).json(mapping.clone()), 409).await;
-    g.send(
-        post(mappings).json(json!({"host": "", "remote_path": "", "local_path": ""})),
-        400,
-    )
-    .await;
-    let mut other = mapping.clone();
-    other["remote_path"] = json!("/other");
-    let spare = g
-        .send(post(mappings).json(other.clone()), 201)
-        .await
-        .s("id");
-    g.send(get(mappings), 200).await;
-    let change = put("/api/v1/admin/remote-path-mappings/{id}").p("id", &spare);
-    g.send(change.clone().json(other), 200).await;
-    g.send(change.clone().json(mapping), 409).await;
-    g.send(
-        change.json(json!({"host": "", "remote_path": "", "local_path": ""})),
-        400,
-    )
-    .await;
-    g.send(
-        delete("/api/v1/admin/remote-path-mappings/{id}").p("id", &spare),
-        204,
-    )
-    .await;
+    let mut sab = market::sabnzbd("SAB with a mapping", s.market.port);
+    sab["path_mappings"] = json!([{"remote_path": "/downloads", "local_path": folder}]);
+    let mapped = g
+        .send(
+            post("/api/v1/admin/download-clients").json(sab.clone()),
+            201,
+        )
+        .await;
+    assert_eq!(
+        mapped.json["path_mappings"], sab["path_mappings"],
+        "{}",
+        mapped.json
+    );
+    let mapped = mapped.s("id");
+    let mut bad = sab.clone();
+    bad["name"] = json!("Bad mapping");
+    bad["path_mappings"] = json!([{"remote_path": "", "local_path": ""}]);
+    g.send(post("/api/v1/admin/download-clients").json(bad), 400)
+        .await;
 
     let test = post("/api/v1/admin/download-client-tests");
     let ok = g.send(test.clone().json(sab.clone()), 200).await;
@@ -337,11 +324,7 @@ pub(super) async fn download_clients() -> Report {
     let mut gone = without(sab, "secret");
     gone["id"] = json!("nope");
     g.send(test.json(gone), 404).await;
-    g.send(
-        delete("/api/v1/admin/remote-path-mappings/{id}").p("id", &id),
-        204,
-    )
-    .await;
+    g.send(delete(template).p("id", &mapped), 204).await;
 
     g.send(
         post("/api/v1/admin/grabs").json(s.release("batman", "Batman.1989.1080p.WEB-DL")),
@@ -468,5 +451,24 @@ pub(super) async fn grabs() -> Report {
         .to_string();
     g.send(delete("/api/v1/admin/blocklist/{id}").p("id", &entry), 204)
         .await;
+    let added = moss_acquisition::blocklist::Blocklist::new(g.env.app.db.clone())
+        .add(
+            "Batman.1989.1080p.WEB-DL-GRP",
+            None,
+            moss_release::Protocol::Usenet,
+            None,
+            Some("https://indexer.example/details/batman"),
+            None,
+            "added by hand",
+            Timestamp::now(),
+        )
+        .await
+        .expect("a blocklist entry");
+    let bulk = "/api/v1/admin/blocklist/delete";
+    let gone = g
+        .send(post(bulk).json(json!({"ids": [added.id, entry]})), 200)
+        .await;
+    assert_eq!(gone.json["deleted"], json!([added.id]), "{}", gone.json);
+    g.send(post(bulk).json(json!({"ids": []})), 400).await;
     s.w.g.report()
 }

@@ -3,7 +3,8 @@ import { ChevronIcon, Collapse, SlidersIcon, type IconProps } from '@kow/shared'
 import { Link, NavLink, useLocation } from '../router'
 import './LibrarySettingsNav.css'
 
-interface SubTab { id: string; label: string; icon?: ComponentType<IconProps> }
+/** A count after the label (Issues' open issues); nothing shows at 0. `badgeLabel` names it for screen readers. */
+interface SubTab { id: string; label: string; icon?: ComponentType<IconProps>; badge?: number; badgeLabel?: string }
 
 interface SettingsNavProps {
   /** The page (`/download`). */
@@ -26,7 +27,7 @@ function picked(event: MouseEvent<HTMLAnchorElement>) {
 
 /** What a page lists under its side rail item while you are on it: its other pages, then Settings. Settings opens the settings view, and its tabs unfold under it while the view is open. Settings pressed in the settings view
     goes back to the page, as the settings button in the title row does. Library,
-    Requests, Releases, Download and Jobs use it; Releases and Download have no settings yet. */
+    Requests, Playback, Downloads, Security and Jobs use it. Downloads has no settings yet; Security's tabs are its pages. */
 export function SettingsNav({ page, views = [], settings, tabs = [] }: SettingsNavProps) {
   const { pathname } = useLocation()
   const inSettings = settings !== undefined && (pathname === settings || pathname.startsWith(`${settings}/`))
@@ -34,9 +35,10 @@ export function SettingsNav({ page, views = [], settings, tabs = [] }: SettingsN
     <ul className="lib-sub">
       {views.map((view) => (
         <li key={view.id}>
-          <NavLink className="lib-sub-link" to={`${page}/${view.id}`} onClick={picked}>
+          <NavLink className="lib-sub-link" to={`${page}/${view.id}`} onClick={picked} aria-label={view.badge ? `${view.label}, ${view.badgeLabel ?? view.badge}` : undefined}>
             {view.icon && <view.icon className="lib-sub-icon" />}
             {view.label}
+            {view.badge ? <span className="lib-sub-badge" aria-hidden="true">{view.badge > 99 ? '99+' : view.badge}</span> : null}
           </NavLink>
         </li>
       ))}

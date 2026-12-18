@@ -1,13 +1,11 @@
 import { useMemo, useState } from 'react'
 import {
-  ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState, PageHeader
+  ConfirmDialog, ErrorPanel, Menu, Panel, SettingsSection, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState
 } from '@kow/shared'
 import { isProviderOff, useDeleteClient, useOidcClients, useProviderOn, useRotateKey, type OIDCClient } from '../api/queries/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
-import { APPS_PATH } from '../components/navItems'
-import { pageLead } from '../components/PageLead'
-import { SectionNav } from '../components/SectionNav'
+import { SECURITY_SIGNIN } from '../components/navItems'
 import { Link } from '../router'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { AppDrawer } from './AppDrawer'
@@ -31,13 +29,14 @@ function ProviderOff() {
     <Panel title="Signing in to other apps is off" className="apps-off">
       <p>kownip can sign people in to other apps only when the public URL of this server uses https, or is localhost.</p>
       <p>
-        Set the public URL in <Link to="/settings?area=signin">Settings → Sign-in</Link>. The change applies at once, and
-        this page then lists your apps.
+        Set the public URL on the <Link to={SECURITY_SIGNIN}>Sign-in</Link> tab. The change applies at once, and this tab
+        then lists your apps.
       </p>
     </Panel>
   )
 }
 
+/** The Apps tab of the Security page: the apps that sign in through kownip, in one section with its toolbar and table. */
 export function Apps() {
   const toast = useToast()
   const provider = useProviderOn()
@@ -94,59 +93,58 @@ export function Apps() {
   }
 
   return (
-    <div className="list-page page-head apps-page">
-      <PageHeader title="Apps" {...pageLead('apps')} />
-      <SectionNav page={APPS_PATH} />
+    <>
+      <SettingsSection title="Sign-in apps" about="Each app here sends people to kownip to sign in, and gets an ID and a secret. kownip signs the tokens it gives the app.">
+        <Toolbar label="App actions" lead={<span className="count">{lead}</span>}>
+          <ToolGroup>
+            <button type="button" className="icon-btn add-btn" aria-label="Add app" disabled={off} onClick={() => setOpen({})}>
+              <AddIcon />
+              <Tip>Add app</Tip>
+            </button>
+          </ToolGroup>
+          <ToolDivider />
+          <ToolGroup>
+            <button type="button" className="icon-btn" aria-label="Refresh apps" disabled={off} onClick={retry}>
+              <RefreshIcon />
+              <Tip>Refresh apps</Tip>
+            </button>
+            <button type="button" className="icon-btn" aria-label="Rotate signing key" disabled={off} onClick={() => { setRotateError(undefined); setRotating(true) }}>
+              <KeyIcon />
+              <Tip>Rotate signing key</Tip>
+            </button>
+            <Menu
+              label="Table settings"
+              triggerClassName={`icon-btn table-settings-btn${customised ? ' on' : ''}`}
+              triggerLabel={settingsLabel}
+              triggerTip={settingsLabel}
+              triggerTipEnd
+              selection="multiple"
+              items={columnItems}
+              closeOnSelect={false}
+            >
+              <GearIcon />
+            </Menu>
+          </ToolGroup>
+        </Toolbar>
 
-      <Toolbar label="App actions" lead={<span className="count">{lead}</span>}>
-        <ToolGroup>
-          <button type="button" className="icon-btn add-btn" aria-label="Add app" disabled={off} onClick={() => setOpen({})}>
-            <AddIcon />
-            <Tip>Add app</Tip>
-          </button>
-        </ToolGroup>
-        <ToolDivider />
-        <ToolGroup>
-          <button type="button" className="icon-btn" aria-label="Refresh apps" disabled={off} onClick={retry}>
-            <RefreshIcon />
-            <Tip>Refresh apps</Tip>
-          </button>
-          <button type="button" className="icon-btn" aria-label="Rotate signing key" disabled={off} onClick={() => { setRotateError(undefined); setRotating(true) }}>
-            <KeyIcon />
-            <Tip>Rotate signing key</Tip>
-          </button>
-          <Menu
-            label="Table settings"
-            triggerClassName={`icon-btn table-settings-btn${customised ? ' on' : ''}`}
-            triggerLabel={settingsLabel}
-            triggerTip={settingsLabel}
-            triggerTipEnd
-            selection="multiple"
-            items={columnItems}
-            closeOnSelect={false}
-          >
-            <GearIcon />
-          </Menu>
-        </ToolGroup>
-      </Toolbar>
-
-      {off ? (
-        <ProviderOff />
-      ) : loading ? (
-        <AppsTable rows={[]} prefs={tablePrefs} loading onEdit={() => {}} onDelete={() => {}} />
-      ) : failed ? (
-        <section aria-label="Apps">
-          <ErrorPanel error={clientsQ.error} title="Couldn't load the apps" onRetry={retry} />
-        </section>
-      ) : clients.length === 0 ? (
-        <section aria-label="Apps">
-          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setOpen({})}>Add an app</button>}>No apps yet. Add one so people can sign in to it with their kownip account.</EmptyState>
-        </section>
-      ) : rows.length === 0 ? (
-        <EmptyState className="live-none" role="status">No app matches this search.</EmptyState>
-      ) : (
-        <AppsTable rows={rows} prefs={tablePrefs} onEdit={(id) => setOpen({ id })} onDelete={setDeleting} />
-      )}
+        {off ? (
+          <ProviderOff />
+        ) : loading ? (
+          <AppsTable rows={[]} prefs={tablePrefs} loading onEdit={() => {}} onDelete={() => {}} />
+        ) : failed ? (
+          <section aria-label="Apps">
+            <ErrorPanel error={clientsQ.error} title="Couldn't load the apps" onRetry={retry} />
+          </section>
+        ) : clients.length === 0 ? (
+          <section aria-label="Apps">
+            <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setOpen({})}>Add an app</button>}>No apps yet. Add one so people can sign in to it with their kownip account.</EmptyState>
+          </section>
+        ) : rows.length === 0 ? (
+          <EmptyState className="live-none" role="status">No app matches this search.</EmptyState>
+        ) : (
+          <AppsTable rows={rows} prefs={tablePrefs} onEdit={(id) => setOpen({ id })} onDelete={setDeleting} />
+        )}
+      </SettingsSection>
 
       {open && (open.id === undefined || editing) && (
         <AppDrawer
@@ -193,6 +191,6 @@ export function Apps() {
           <p>This signs everyone out of {target.name} and removes its secrets. The app can no longer sign people in.</p>
         </ConfirmDialog>
       )}
-    </div>
+    </>
   )
 }

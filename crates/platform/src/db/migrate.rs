@@ -120,6 +120,20 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
             "/../../migrations/0010_remove_fast_start.sql"
         )),
     ),
+    (
+        "0011_release_info_url",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0011_release_info_url.sql"
+        )),
+    ),
+    (
+        "0012_client_path_mappings",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0012_client_path_mappings.sql"
+        )),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";

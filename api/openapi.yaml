@@ -2371,7 +2371,8 @@ paths:
       summary: Test a download client
       description: |
         Signs in, reads the version and the folders finished downloads land
-        in, maps each through the remote path mappings and checks that moss
+        in, maps each through the client's `path_mappings` (as sent, saved or
+        not) and checks that moss
         can read it. A qBittorrent client gets moss's category if it lacks
         it. With `id`, a left-out `secret` uses the saved one. A built-in
         `usenet` client tests one account: send exactly one in `accounts`.
@@ -2395,110 +2396,6 @@ paths:
               schema: { $ref: "#/components/schemas/DownloadClientTestResult" }
         "400":
           $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /api/v1/admin/remote-path-mappings:
-    get:
-      operationId: listRemotePathMappings
-      summary: Remote path mappings
-      description: Every mapping, ordered by host and remote folder.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        "200":
-          description: The mappings.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/RemotePathMapping" }
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-    post:
-      operationId: createRemotePathMapping
-      summary: Add a remote path mapping
-      description: |
-        A field that breaks a rule is `invalid_path_mapping`
-        (`error.details.field` names it). A mapping for the same host (ignoring
-        case) and remote folder (ignoring a trailing separator) is
-        `path_mapping_taken`.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RemotePathMappingInput" }
-      responses:
-        "201":
-          description: The new mapping.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RemotePathMapping" }
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "409":
-          $ref: "#/components/responses/PathMappingTaken"
-  /api/v1/admin/remote-path-mappings/{id}:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-    put:
-      operationId: replaceRemotePathMapping
-      summary: Replace a remote path mapping
-      description: Same checks as `createRemotePathMapping`.
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: "#/components/schemas/RemotePathMappingInput" }
-      responses:
-        "200":
-          description: The changed mapping.
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/RemotePathMapping" }
-        "400":
-          $ref: "#/components/responses/BadRequest"
-        "401":
-          $ref: "#/components/responses/Unauthenticated"
-        "403":
-          $ref: "#/components/responses/Forbidden"
-        "404":
-          $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/PathMappingTaken"
-    delete:
-      operationId: deleteRemotePathMapping
-      summary: Delete a remote path mapping
-      tags: [admin]
-      security:
-        - bearerAuth: []
-        - cookieAuth: []
-      responses:
-        "204":
-          description: Deleted.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -2967,6 +2864,54 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/blocklist/delete:
+    post:
+      operationId: deleteBlocklistEntries
+      summary: Remove several blocklist entries
+      description: |
+        Removes every listed entry in one statement; their releases may be
+        grabbed again. `ids` holds 1 to 500 entry ids; repeats are ignored.
+        An id that names no entry (already removed, for example) is
+        skipped, not an error: `deleted` lists the entries that were
+        removed. An empty list, or one of more than 500 ids, is 400
+        `invalid_request` (`details.field` is `ids`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [ids]
+              additionalProperties: false
+              properties:
+                ids:
+                  type: array
+                  minItems: 1
+                  maxItems: 500
+                  items: { type: string }
+      responses:
+        "200":
+          description: The entries that were removed.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [deleted]
+                properties:
+                  deleted:
+                    type: array
+                    description: The ids of the removed entries. Ids that named no entry are not in it.
+                    items: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/requests:
     post:
       operationId: createRequest
@@ -3345,9 +3290,8 @@ paths:
                 allOf:
                   - $ref: "#/components/schemas/TitleRequest"
                   - type: object
-                    required: [title_id, searching]
+                    required: [searching]
                     properties:
-                      title_id: { type: [string, "null"], description: The library's film or series id; null when the title could not be added. }
                       searching: { type: boolean, description: The later step runs. }
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -12559,11 +12503,6 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    PathMappingTaken:
-      description: Another mapping has that host and remote folder (`path_mapping_taken`).
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
     RequestState:
       description: The request is not in a state that allows this (`request_state`); `error.details.state` is its state.
       content:
@@ -13582,7 +13521,7 @@ components:
         - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
-        - `invalid_path_mapping` (400): The remote path mapping is invalid.
+        - `invalid_path_mapping` (400): A path mapping of the download client is invalid; `details.field` names it.
         - `invalid_player_report` (400): The player report is invalid.
         - `invalid_position` (400): The position is out of range.
         - `invalid_preference` (400): The preference value is invalid.
@@ -13688,7 +13627,6 @@ components:
         - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
         - `passkey_exists` (409): The passkey is already registered.
         - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
-        - `path_mapping_taken` (409): Another mapping has that host and remote folder.
         - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
         - `profile_in_use` (409): Titles, requests, libraries or the server default use the profile; delete it with `replacement` set to another profile. `details` has the counts.
         - `profile_name_taken` (409): Another profile has that name.
@@ -13871,7 +13809,6 @@ components:
         - oidc_unavailable
         - passkey_exists
         - passkeys_unavailable
-        - path_mapping_taken
         - pause_unsupported
         - profile_in_use
         - profile_name_taken
@@ -18740,6 +18677,19 @@ components:
           description: |
             The titles whose grabs may use this client (see `listTags`). Left
             out: none. A bad tag is `invalid_download_client`, field `tags`.
+        path_mappings:
+          type: array
+          maxItems: 50
+          items: { $ref: "#/components/schemas/PathMapping" }
+          description: |
+            Outside clients only (not `usenet`, `torrent` or a blackhole): the
+            folders the client reports, as kownip sees them. Use it when the
+            client runs in another container or on another computer. Left
+            out: none. A remote folder is listed once (a trailing `/` or `\`
+            does not count). A bad mapping is `invalid_path_mapping`, with
+            `details.field` such as `path_mappings.0.local_path`. A non-empty
+            list on another kind is `invalid_download_client`, field
+            `path_mappings`.
     DownloadClientAccountInput:
       type: object
       description: |
@@ -18896,6 +18846,10 @@ components:
           type: boolean
           description: "Whether a failed download is searched for again. A client saved before the setting shows `true`."
         tags: { $ref: "#/components/schemas/TagList" }
+        path_mappings:
+          type: array
+          description: "Outside clients only (not `usenet`, `torrent` or a blackhole). Empty: none."
+          items: { $ref: "#/components/schemas/PathMapping" }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
     DownloaderPauseInput:
@@ -18948,7 +18902,7 @@ components:
             required: [remote, local, readable]
             properties:
               remote: { type: string, description: The folder as the client reports it. }
-              local: { type: string, description: "The folder as moss sees it, through the mappings." }
+              local: { type: string, description: "The folder as kownip sees it, through the client's `path_mappings`." }
               readable: { type: boolean, description: Whether moss can list the local folder. }
         error: { $ref: "#/components/schemas/TestProblem" }
     DownloadItem:
@@ -18970,29 +18924,25 @@ components:
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
         output_path: { type: string, nullable: true, description: As the client sees it. }
-        local_path: { type: string, nullable: true, description: "As moss sees it, through the mappings." }
+        local_path: { type: string, nullable: true, description: "As kownip sees it, through the client's `path_mappings`." }
         message: { type: string, nullable: true }
         seeding: { type: boolean, description: A completed torrent that is still seeding. }
         step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }
         step_percent: { type: integer, minimum: 0, maximum: 100, nullable: true, description: "While `checking`, how far the check got; null otherwise." }
-    RemotePathMappingInput:
+    PathMapping:
       type: object
-      required: [host, remote_path, local_path]
+      description: |
+        One folder of an outside download client: the folder as the client
+        reports it, and the same folder as kownip sees it. kownip reads a path
+        that the client reports in `remote_path` from the same place in
+        `local_path`. When more than one mapping holds the path, the one with
+        the longest `remote_path` is used. Folder names are compared whole,
+        and `/` and `\` both separate folders. Unknown fields are refused.
+      required: [remote_path, local_path]
       additionalProperties: false
       properties:
-        host: { type: string, maxLength: 253, description: The client's host as set on the client. }
-        remote_path: { type: string, maxLength: 1000, description: The folder as the client reports it. }
-        local_path: { type: string, maxLength: 1000, description: The same folder as moss sees it; absolute. }
-    RemotePathMapping:
-      type: object
-      required: [id, host, remote_path, local_path, created_at, updated_at]
-      properties:
-        id: { type: string }
-        host: { type: string }
-        remote_path: { type: string }
-        local_path: { type: string }
-        created_at: { type: string, format: date-time }
-        updated_at: { type: string, format: date-time }
+        remote_path: { type: string, minLength: 1, maxLength: 1000, description: The folder as the client reports it. }
+        local_path: { type: string, minLength: 1, maxLength: 1000, description: The same folder as kownip sees it; absolute. }
     EpisodeSearchResult:
       type: object
       required: [outcome, reasons, releases_found, indexers_asked]
@@ -19336,7 +19286,7 @@ components:
         guid: { type: string }
         download_url: { type: string, nullable: true }
         magnet_url: { type: string, nullable: true }
-        info_url: { type: string, nullable: true }
+        info_url: { type: string, nullable: true, description: "The release's page on its indexer (the feed item's `comments`). Only an http or https URL; null otherwise." }
         published: { type: string, format: date-time, nullable: true }
         age_minutes: { type: integer, nullable: true, description: Usenet only. }
         size: { type: integer, nullable: true }
@@ -19391,6 +19341,12 @@ components:
         download_url: { type: string, description: "http, https or magnet. Needed unless `magnet_url` is set." }
         magnet_url: { type: string, description: Torrents only. }
         info_hash: { type: string }
+        info_url:
+          type: string
+          description: |
+            The release's page on its indexer (`FoundRelease.info_url`),
+            kept on the grab. A value that is not an http or https URL is
+            dropped (the grab is still made, with a null `info_url`).
         size: { type: integer }
         quality: { type: string }
         target: { $ref: "#/components/schemas/GrabTarget" }
@@ -19416,7 +19372,7 @@ components:
     Grab:
       type: object
       required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
-                 guid, info_hash, size, quality, quality_name, custom_formats, languages, target, state, message,
+                 guid, info_hash, info_url, size, quality, quality_name, custom_formats, languages, target, state, message,
                  created_at, updated_at, request_id]
       properties:
         id: { type: string }
@@ -19428,6 +19384,7 @@ components:
         release_title: { type: string }
         guid: { type: string }
         info_hash: { type: string, nullable: true }
+        info_url: { type: string, nullable: true, description: "The release's page on its indexer. Null when the indexer gave none, or for a grab made before kownip kept it." }
         size: { type: integer, nullable: true }
         quality: { type: string, nullable: true, description: A quality key. }
         quality_name: { type: string, nullable: true, description: "The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows." }
@@ -19611,11 +19568,12 @@ components:
             know.
     BlocklistEntry:
       type: object
-      required: [id, release_title, info_hash, protocol, indexer_id, grab_id, reason, created_at]
+      required: [id, release_title, info_hash, info_url, protocol, indexer_id, grab_id, reason, created_at]
       properties:
         id: { type: string }
         release_title: { type: string }
         info_hash: { type: string, nullable: true }
+        info_url: { type: string, nullable: true, description: "The release's page on its indexer (the failed grab's `info_url`). Null when the indexer gave none, or for an entry made before kownip kept it." }
         protocol: { type: string, enum: [usenet, torrent] }
         indexer_id: { type: string, nullable: true }
         grab_id: { type: string, nullable: true, description: The grab that failed. }
@@ -19756,13 +19714,10 @@ components:
               type: array
               description: The records for the other seasons when the request named several; absent for one.
               items: { $ref: "#/components/schemas/TitleRequest" }
-            title_id:
-              type: [string, "null"]
-              description: The library's film or series id (the title page) when the title is in the library; a request approved at once adds it. Null for a `pending` request of a title the library does not have.
             searching:
               type: boolean
               description: The later step (details, split, series type, monitor, search) runs after this answer.
-          required: [title_id, searching]
+          required: [searching]
     RequestOptions:
       type: object
       required: [metadata_id, kind, advanced, libraries, profiles, clients, tags, seasons, defaults]
@@ -19870,7 +19825,7 @@ components:
         Administrators have every permission.
     TitleRequest:
       type: object
-      required: [id, user_id, requested_by, metadata_id, title, year, kind, library_id, profile_id, season,
+      required: [id, user_id, requested_by, metadata_id, title, year, kind, library_id, title_id, profile_id, season,
                  episodes, state, reason, grab_id, approved_by, searched_at, created_at, updated_at, options,
                  searching, job_id, episodes_total, episodes_covered, next_search_at]
       properties:
@@ -19882,6 +19837,14 @@ components:
         year: { type: integer, nullable: true }
         kind: { type: string, enum: [movie, episode] }
         library_id: { type: string }
+        title_id:
+          type: [string, "null"]
+          description: |
+            The id of the film or series in the request's library that holds
+            the title (the title page's id, as `/api/v1/titles/{id}/acquisition`
+            takes it). Null while that library does not have the title: a
+            `pending` request of a title new to the library (approving it adds
+            the title), or a title removed from the library since.
         profile_id: { type: string }
         season:
           type: integer

@@ -166,6 +166,7 @@ export function grabBody(release: FoundRelease, target: GrabTarget): GrabInput {
     ...(release.download_url ? { download_url: release.download_url } : {}),
     ...(release.magnet_url ? { magnet_url: release.magnet_url } : {}),
     ...(release.info_hash ? { info_hash: release.info_hash } : {}),
+    ...(release.info_url ? { info_url: release.info_url } : {}),
     ...(release.size != null ? { size: release.size } : {}),
     quality: release.quality,
     ...(release.custom_formats.length ? { custom_formats: release.custom_formats } : {}),

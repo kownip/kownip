@@ -17,7 +17,7 @@ const DENY = [
 /** The routes of acquisition and online search (the list in src/server/app_tests_acquisition.rs). The app must not
     even ask for them while it is off. The path alone says it: PATCH of a season or an episode and the qualities
     routes are left out, because their paths are not acquisition's only. */
-const ASK = /^\/api\/v1\/(requests|search\/online|admin\/(indexers|indexer-tests|download-clients|downloaders|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|remote-path-mappings|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/
+const ASK = /^\/api\/v1\/(requests|search\/online|admin\/(indexers|indexer-tests|download-clients|downloaders|download-queue|grabs|blocklist|quality-profiles|custom-formats|custom-format-tests|library-profiles|release-searches|requests\/|tags|libraries\/[^/]+\/quality-profile|series\/[^/]+\/(monitoring|search)|movies\/[^/]+\/(search|release-search)|episodes\/([^/]+\/search|monitored)|history\/[^/]+\/failed|files\/[^/]+\/health-check))(\/|$)|^\/api\/v1\/titles\/[^/]+\/acquisition/
 /** An error panel or a missing page. */
 const BROKEN = /^(Not found|Couldn't load.*|Could not load.*|Something went wrong.*)$/m
 

@@ -3,13 +3,16 @@ import { formatSize, parseSize } from './sizeModel'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name.
-    `diagnostics` and `api` hold no keys: they are tabs that draw their own body (`OWN_PANELS` in Settings.tsx). */
-export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance' | 'diagnostics' | 'api'
+    `diagnostics`, `api`, `apps` and `keys` hold no keys: they are tabs that draw their own body (`OWN_PANELS` in
+    Settings.tsx). */
+export type SettingArea = 'general' | 'signin' | 'apps' | 'keys' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance' | 'diagnostics' | 'api'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
 export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'segments', 'naming', 'sharing']
 export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
+/** The tabs of the Security page: how people sign in, the apps that sign in with kownip, and the access keys. */
+export const SECURITY_AREAS: readonly SettingArea[] = ['signin', 'apps', 'keys']
 
 /** Areas shown on another page, not under Settings: the request settings are on Requests. */
 export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
@@ -17,6 +20,8 @@ export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'general', title: 'General', about: 'How these pages behave in this browser, then the server\'s own name and where it keeps things.' },
   { id: 'signin', title: 'Sign-in', about: 'How people sign in. Passkeys and signing in to other apps need a public URL with a host name: https, or localhost. A change applies at once.' },
+  { id: 'apps', title: 'Apps', about: 'The apps that people sign in to with their kownip account.' },
+  { id: 'keys', title: 'Access keys', about: 'Keys that let another app read the library as one user.' },
   { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },

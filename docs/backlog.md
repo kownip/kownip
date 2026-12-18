@@ -510,3 +510,12 @@ same selection, and returns moss's own signed `/video/<token>/…` HLS URL (no J
 routes); `DELETE /Videos/ActiveEncodings` answers 204 (idle reaping and VS3 end runs). Needs VS2 (device limits) first.
 Check per client whether it edits parameters in the URL before relying on it as opaque. Design:
 `docs/jellyfin-api.md` (local).
+
+## Admin: a Networking settings page (owner, 2026-12-17)
+
+The HTTPS settings (now in Settings → General) and the public (external) URL (now in Security → Sign-in) go
+together on one Networking settings page. Where the page sits in the admin rail is still open.
+
+## kownip-site
+
+- **Credit Simple Icons on the credits page.** kow vendors brand marks from Simple Icons (CC0-1.0; the Vivaldi mark is CC-BY-4.0 and the Android robot CC-BY-3.0, see `kow/packages/shared/THIRD-PARTY.md`). Gate: kownip-site's credits page names Simple Icons, its licence and the two CC-BY marks.

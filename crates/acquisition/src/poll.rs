@@ -34,7 +34,7 @@ use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Error as StoreError, Store as ClientStore};
-use moss_download::{map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping};
+use moss_download::{map_path, DownloadItem, ItemStatus, OnImportFailure};
 use moss_jobs::schedules::{OneTaskJob, Registry};
 use moss_jobs::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
 use moss_jobs::timer::{First, Timer, When};
@@ -349,21 +349,6 @@ impl Poller {
                 .or_default()
                 .push(grab);
         }
-        let mappings: Vec<RemotePathMapping> = match self.clients.list_mappings().await {
-            Ok(list) => list
-                .into_iter()
-                .map(|m| RemotePathMapping {
-                    host: m.mapping.host,
-                    remote_path: m.mapping.remote_path,
-                    local_path: m.mapping.local_path,
-                })
-                .collect(),
-            Err(e) => {
-                report.client_errors.push(e.to_string());
-                return report;
-            }
-        };
-
         for (client_id, grabs) in by_client {
             let stored = match client_id {
                 None => Err(StoreError::NotFound),
@@ -470,7 +455,7 @@ impl Poller {
                         }
                         ItemStatus::Completed => {
                             let done = self
-                                .complete(grab, item, adapter.as_ref(), &mappings, &stored.settings)
+                                .complete(grab, item, adapter.as_ref(), &stored.settings)
                                 .await;
                             if done {
                                 report.imported += 1;
@@ -492,6 +477,7 @@ impl Poller {
                 grab.info_hash.as_deref(),
                 grab.protocol,
                 grab.indexer_id.as_deref(),
+                grab.info_url.as_deref(),
                 Some(&grab.id),
                 reason,
                 Timestamp::now(),
@@ -591,10 +577,8 @@ impl Poller {
         grab: &GrabRecord,
         item: &DownloadItem,
         adapter: &dyn moss_download::DownloadClient,
-        mappings: &[RemotePathMapping],
         settings: &ClientSettings,
     ) -> bool {
-        let host = settings.host.as_str();
         let remove = settings.remove_completed;
         let remove_failed = settings.remove_failed;
         let on_import_failure = settings.on_import_failure.unwrap_or_default();
@@ -608,7 +592,7 @@ impl Poller {
             .await;
             return false;
         };
-        let local = map_path(mappings, host, remote);
+        let local = map_path(&settings.path_mappings, remote);
         let target: Option<Target> = grab
             .target
             .clone()

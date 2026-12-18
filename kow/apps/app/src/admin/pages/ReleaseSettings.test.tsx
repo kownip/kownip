@@ -129,7 +129,7 @@ function renderPage(area?: string) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[adminPath(`/releases/${area ?? 'profiles'}`)]}>
+        <MemoryRouter initialEntries={[adminPath(`/requests/settings/${area ?? 'profiles'}`)]}>
           <PagesMount />
         </MemoryRouter>
       </AuthProvider>

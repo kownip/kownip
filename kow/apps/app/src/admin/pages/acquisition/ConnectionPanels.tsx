@@ -1,17 +1,17 @@
 import '../AcquisitionDownloads.css'
-import { useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, useErrorToast, useToast, EmptyState } from '@kow/shared'
+import { useState } from 'react'
+import { AddIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { canResume, indexerPause, useIndexers, useResumeIndexer, type Indexer } from '../../api/queries/indexers'
-import { kindInfo, useClientItems, useClients, useDeleteMapping, useMappings, useSaveMapping, type DownloadClient } from '../../api/queries/downloadClients'
-import { isDownloader, type Downloader, type DownloaderMode } from '../../api/queries/downloader'
+import { useClientItems, useClients, type DownloadClient } from '../../api/queries/downloadClients'
+import type { Downloader, DownloaderMode } from '../../api/queries/downloader'
 import { ClientModal } from '../../components/ClientModal'
 import { CreateDownloaderModal } from '../downloader/CreateDownloaderModal'
-import { DownloaderList } from '../downloader/DownloaderList'
+import { ClientList } from './ClientList'
 import { IndexerModal } from '../../components/IndexerModal'
 import { AddCard, SettingsCard } from '../../components/SettingsCard'
 import { byName } from '../acquisitionModel'
 import { bytes } from './queueModel'
-import { CLIENT_SECRET_UNREADABLE_TEXT, SECRET_UNREADABLE_TEXT } from '../../../queries/releases'
+import { SECRET_UNREADABLE_TEXT } from '../../../queries/releases'
 
 function Loading() {
   return (
@@ -93,57 +93,25 @@ export function IndexersPanel() {
 
 // --- download clients --------------------------------------------------------------
 
-/** The Clients page: kownip's own downloaders first, a row each that opens its page; then the other programs as cards
-    that open their dialog, with the card that adds a client; then the remote path mappings. */
+/** The Clients page: every client in one list (kownip's own downloaders first, then the other programs), then the Add
+    client button. A built-in row opens the downloader's page; another program's row opens its dialog, where its path
+    mappings are. */
 export function ClientsPanel() {
   const toast = useToast()
   const clientsQ = useClients()
   const [open, setOpen] = useState<{ client?: DownloadClient } | null>(null)
   const [making, setMaking] = useState<{ kind: Downloader['kind']; mode: DownloaderMode }>()
   const [queue, setQueue] = useState<DownloadClient>()
-  if (clientsQ.isPending) return <Loading />
+  if (clientsQ.isPending) return <ClientsLoading />
   if (clientsQ.isError && !clientsQ.data) return <ErrorPanel error={clientsQ.error} title="Couldn't load the download clients" onRetry={() => void clientsQ.refetch()} />
   const all = clientsQ.data?.items ?? []
-  const downloaders = byName(all.filter(isDownloader))
-  const external = byName(all.filter((c) => !isDownloader(c)))
-  const torrent = downloaders.find((c) => c.kind === 'torrent')
+  const torrent = all.find((c) => c.kind === 'torrent')
   return (
-    <div className="dlr-clients">
-      {downloaders.length > 0 && (
-        <section className="dlr-group" aria-labelledby="clients-builtin">
-          <h2 className="dlr-group-title" id="clients-builtin">Built-in downloaders</h2>
-          <DownloaderList clients={downloaders} />
-        </section>
-      )}
-      <section className="dlr-group" aria-labelledby="clients-external">
-        <h2 className="dlr-group-title" id="clients-external">{external.length > 0 ? 'External clients' : 'Add a client'}</h2>
-        <ul className="acq-cards" aria-label="External clients">
-          {external.map((client) => {
-            const info = kindInfo(client.kind)
-            const unreadable = client.secret_problem === 'secret_unreadable'
-            return (
-              <SettingsCard
-                key={client.id}
-                name={client.name}
-                openLabel={`Edit ${client.name}`}
-                onOpen={() => setOpen({ client })}
-                actions={[{ label: `Queue of ${client.name}`, icon: <DownloadIcon />, onPress: () => setQueue(client) }]}
-                status={{
-                  dot: !client.enabled ? 'muted' : unreadable ? 'warning' : 'active',
-                  segments: [info.label, `Priority ${client.priority}`, client.enabled ? unreadable ? CLIENT_SECRET_UNREADABLE_TEXT : null : 'Off'],
-                }}
-              >
-                <span className="card-chips">
-                  <span className="card-chip"><span className="card-chip-text">{info.protocol === 'usenet' ? 'Usenet' : 'Torrents'}</span></span>
-                  {client.host && <span className="card-chip"><span className="card-chip-text">{client.host}{client.port ? `:${client.port}` : ''}</span></span>}
-                </span>
-              </SettingsCard>
-            )
-          })}
-          <AddCard label="Add download client" icon={<AddIcon />} onPress={() => setOpen({})} />
-        </ul>
-      </section>
-      <MappingsSection />
+    <div className="client-page">
+      {all.length > 0
+        ? <ClientList clients={all} onEdit={(client) => setOpen({ client })} onQueue={setQueue} />
+        : <EmptyState className="acq-empty" fill={false}>No download clients yet. Add one to download releases.</EmptyState>}
+      <button type="button" className="btn client-add" onClick={() => setOpen({})}><AddIcon /> Add client</button>
       {open && (
         <ClientModal
           key={open.client?.id ?? 'new'}
@@ -157,6 +125,22 @@ export function ClientsPanel() {
       {making && <CreateDownloaderModal kind={making.kind} mode={making.mode} clients={all} onClose={() => setMaking(undefined)} />}
       {queue && <QueueModal client={queue} onClose={() => setQueue(undefined)} />}
     </div>
+  )
+}
+
+/** Two grey rows while the clients load. */
+function ClientsLoading() {
+  return (
+    <ul className="client-list" aria-label="Loading">
+      {[0, 1].map((row) => (
+        <li key={row} className="client-row" data-material="well">
+          <span className="client-row-main">
+            <SkeletonBar width={120} />
+            <SkeletonBar width={200} />
+          </span>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -189,62 +173,5 @@ function QueueModal({ client, onClose }: { client: DownloadClient; onClose: () =
         </ul>
       )}
     </Drawer>
-  )
-}
-
-/** Remote path mappings: a list with a remove button per row, and a line to add one. */
-function MappingsSection() {
-  const toast = useToast()
-  const showError = useErrorToast()
-  const mappingsQ = useMappings()
-  const save = useSaveMapping()
-  const remove = useDeleteMapping()
-  const [host, setHost] = useState('')
-  const [remote, setRemote] = useState('')
-  const [local, setLocal] = useState('')
-  const [error, setError] = useState<string>()
-  const mappings = mappingsQ.data?.items ?? []
-
-  const add = (event: FormEvent) => {
-    event.preventDefault()
-    setError(undefined)
-    save.mutate(
-      { mapping: { host: host.trim(), remote_path: remote.trim(), local_path: local.trim() } },
-      {
-        onSuccess: () => { setHost(''); setRemote(''); setLocal(''); toast('Added the mapping.') },
-        onError: (e) => setError(e instanceof ApiError ? e.message : 'Could not add the mapping.'),
-      },
-    )
-  }
-
-  return (
-    <Surface variant="panel" className="acq-mappings">
-      <h2>Remote path mappings</h2>
-      <p className="acq-help">When a client runs in another container or on another computer, it reports paths as it sees them. A mapping tells kownip where the same folder is for it.</p>
-      {mappings.length > 0 && (
-        <ul className="acq-mapping-list" aria-label="Remote path mappings">
-          {mappings.map((m) => (
-            <li key={m.id}>
-              <span><strong>{m.host}</strong> {m.remote_path} → {m.local_path}</span>
-              <button
-                type="button"
-                className="btn text"
-                aria-label={`Remove the mapping of ${m.remote_path}`}
-                onClick={() => remove.mutate(m.id, { onSuccess: () => toast('Removed the mapping.'), onError: (e) => showError(e, "Couldn't remove the mapping") })}
-              >
-                Remove
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      <form className="acq-mapping-form" onSubmit={add} aria-label="Add a mapping">
-        <input aria-label="Host" placeholder="Host" value={host} onChange={(e) => setHost(e.target.value)} />
-        <input aria-label="Remote path" placeholder="Remote path" value={remote} onChange={(e) => setRemote(e.target.value)} />
-        <input aria-label="Local path" placeholder="Local path" value={local} onChange={(e) => setLocal(e.target.value)} />
-        <button className="btn" type="submit" disabled={save.isPending || !host || !remote || !local}>Add</button>
-      </form>
-      {error && <p className="form-error" role="alert">{error}</p>}
-    </Surface>
   )
 }

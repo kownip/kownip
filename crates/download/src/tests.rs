@@ -243,46 +243,33 @@ fn kinds_round_trip() {
     );
 }
 
-fn mapping(host: &str, remote: &str, local: &str) -> RemotePathMapping {
-    RemotePathMapping {
-        host: host.into(),
+fn mapping(remote: &str, local: &str) -> PathMapping {
+    PathMapping {
         remote_path: remote.into(),
         local_path: local.into(),
     }
 }
 
 #[test]
-fn path_mapping_picks_the_longest_folder_for_the_host() {
+fn path_mapping_picks_the_longest_folder() {
     let maps = [
-        mapping("sab.lan", "/downloads", "/mnt/dl"),
-        mapping("sab.lan", "/downloads/complete/", "/mnt/done/"),
-        mapping("other", "/downloads/complete", "/elsewhere"),
+        mapping("/downloads", "/mnt/dl"),
+        mapping("/downloads/complete/", "/mnt/done/"),
     ];
     assert_eq!(
-        map_path(&maps, "SAB.lan", "/downloads/complete/Movie/a.mkv"),
+        map_path(&maps, "/downloads/complete/Movie/a.mkv"),
         "/mnt/done/Movie/a.mkv"
     );
     assert_eq!(
-        map_path(&maps, "sab.lan", "/downloads/incomplete/x"),
+        map_path(&maps, "/downloads/incomplete/x"),
         "/mnt/dl/incomplete/x"
     );
+    assert_eq!(map_path(&maps, "/downloads/complete"), "/mnt/done");
+    assert_eq!(map_path(&maps, "/downloads/complete/"), "/mnt/done");
     assert_eq!(
-        map_path(&maps, "sab.lan", "/downloads/complete"),
-        "/mnt/done"
-    );
-    assert_eq!(
-        map_path(&maps, "sab.lan", "/downloads/complete/"),
-        "/mnt/done"
-    );
-    assert_eq!(
-        map_path(&maps, "sab.lan", "/downloadsX/a"),
+        map_path(&maps, "/downloadsX/a"),
         "/downloadsX/a",
         "whole folder names only"
     );
-    assert_eq!(
-        map_path(&maps, "nas", "/downloads/a"),
-        "/downloads/a",
-        "no host match"
-    );
-    assert_eq!(map_path(&[], "sab.lan", "/a"), "/a");
+    assert_eq!(map_path(&[], "/a"), "/a");
 }

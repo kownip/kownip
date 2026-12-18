@@ -1,7 +1,8 @@
-import { type ReactNode } from 'react'
+import { useRef, type ReactNode } from 'react'
 import { DriveIcon, PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
 import { AppLink, Link } from '../../router'
 import { downloaderPath } from '../../components/navItems'
+import { useFitCount } from '../../hooks/useFitCount'
 import { usePauseGrab, useResumeGrab, useRetryGrabImport, type Grab, type QueueEntry } from '../../api/queries/downloads'
 import { DETAIL_SEP, type StatusTone, episodeHref, episodeLabel, progressPercent, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
 
@@ -14,6 +15,18 @@ export function TitleCell({ g }: { g: Pick<Grab, 'target' | 'release_title'> }) 
       {href ? <AppLink className="dl-t1 dl-link" to={href}>{targetTitle(g)}</AppLink> : <span className="dl-t1">{targetTitle(g)}</span>}
       {g.target && <span className="dl-t2">{g.release_title}</span>}
     </>
+  )
+}
+
+/** The release as the indexer named it. With the indexer's page for it (`info_url`), the name is a link to that page, in
+    a new tab. Only the text is the link, not the cell. A click on it does not select the row. */
+export function ReleaseCell({ title, url, indexer }: { title: string; url: string | null; indexer: string | null }) {
+  if (!url) return <span className="dl-t1">{title}</span>
+  return (
+    <a className="dl-t1 dl-link" href={url} target="_blank" rel="noopener noreferrer"
+      aria-label={`Open ${title} on ${indexer ?? "the indexer's page"}`} onClick={(e) => e.stopPropagation()}>
+      {title}
+    </a>
   )
 }
 
@@ -49,15 +62,27 @@ export function QualityCell({ g }: { g: Pick<Grab, 'quality' | 'quality_name'> }
 /** `+1200`, `-50`, `0`. */
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
 
-/** The Formats cell: each custom format the release matched with its score, then its languages. */
+/** The Formats cell: each custom format the release matched with its score, then its languages. They stay on one line,
+    so every row of the table is the same height: the chips that do not fit are replaced by a `+N` chip. The cell's
+    hover text (`formatsTitle`) names them all. */
 export function FormatsCell({ g }: { g: Pick<Grab, 'custom_formats' | 'languages'> }) {
-  if (g.custom_formats.length === 0 && g.languages.length === 0) return null
+  const row = useRef<HTMLSpanElement>(null)
+  const chips = [
+    ...g.custom_formats.map((f) => ({ key: `cf:${f.name}`, text: `${f.name} ${signed(f.score)}`, node: <span className="dl-cf">{f.name} <span className="dl-cf-score">{signed(f.score)}</span></span> })),
+    ...g.languages.map((l) => ({ key: `lang:${l}`, text: l, node: <span className="dl-lang">{l}</span> })),
+  ]
+  const shown = useFitCount(row, chips.length, chips.map((c) => c.text).join('|'))
+  if (chips.length === 0) return null
+  const hidden = chips.slice(shown)
   return (
-    <span className="dl-chips">
-      {g.custom_formats.map((f) => (
-        <span key={f.name} className="dl-cf">{f.name} <span className="dl-cf-score">{signed(f.score)}</span></span>
+    <span ref={row} className="dl-chips">
+      {chips.map((c, i) => (
+        <span key={c.key} className="dl-chip" data-fit-item="" data-fit-hidden={i >= shown || undefined}>{c.node}</span>
       ))}
-      {g.languages.map((l) => <span key={l} className="dl-lang">{l}</span>)}
+      {/* Always in the row, so its width is known before it is needed; out of the flow while every chip fits. */}
+      <span className="dl-lang dl-more" data-fit-more="" data-fit-hidden={hidden.length === 0 || undefined} aria-label={hidden.length > 0 ? `Also ${hidden.map((c) => c.text).join(', ')}` : undefined}>
+        +{hidden.length || chips.length}
+      </span>
     </span>
   )
 }
@@ -208,9 +233,9 @@ export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, min
 
 export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 112, minWidth: 100, cellClassName: 'dl-episode', label: false } as const
 
-export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 136, minWidth: 104, cellClassName: 'dl-quality', label: false } as const
+export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 168, minWidth: 120, cellClassName: 'dl-quality', label: false } as const
 
-export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 144, minWidth: 96, cellClassName: 'dl-formats', label: false } as const
+export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 200, minWidth: 120, cellClassName: 'dl-formats', label: false } as const
 
 /** The Status column, from widths measured in Chrome with Inter, plus the cell's padding (28 px). The minimum (226)
     holds the widest first line (`Adding to library  100%`, 166 px) and the widest part of a detail with its separator

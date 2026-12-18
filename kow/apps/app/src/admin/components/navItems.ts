@@ -1,13 +1,18 @@
 import type { ComponentType } from 'react'
 import {
-  AppsIcon, JobsIcon, KeyIcon,
-  BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
+  AppsIcon, CalendarIcon, IssuesIcon, JobsIcon, KeyIcon, LockIcon,
+  BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
-export { JOBS_PATH, navGroups, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
-import { JOBS_PATH } from '../../systemNav'
+export { ISSUES_PATH, JOBS_PATH, navGroups, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
+import { ISSUES_PATH, JOBS_PATH } from '../../systemNav'
 
 export const JOBS_SETTINGS = '/jobs/settings'
+/** The Jobs page's other page (`/jobs/scheduled`): the timers kownip runs by itself. The page itself is the jobs list. */
+export const JOB_VIEWS: SettingsTab[] = [
+  { id: 'scheduled', label: 'Scheduled', icon: CalendarIcon },
+]
+export const SCHEDULED_PATH = `${JOBS_PATH}/scheduled`
 /** The Playback page (the play history), and the settings view its Settings button opens. */
 export const PLAYBACK_PATH = '/playback'
 export const PLAYBACK_SETTINGS = '/playback/settings'
@@ -31,29 +36,35 @@ export const LIBRARY_SETTINGS = '/library/settings'
     file are routes under it. */
 export const SEGMENTS_PATH = `${LIBRARY_SETTINGS}/segments`
 
-/** The pages that keep their settings behind a Settings button, as Library does. Releases and Download have pages of
-    their own instead; they get a settings view when they have settings. */
+/** The Requests page, and the settings view its Settings button opens. Downloads has pages of its own instead; it gets
+    a settings view when it has settings. */
 export const REQUESTS_PATH = '/requests'
 export const REQUESTS_SETTINGS = '/requests/settings'
-export const RELEASES_PATH = '/releases'
 export const DOWNLOAD_PATH = '/download'
-/** The Download page with one grab highlighted, among the other downloads of its request when a request made it. */
+/** The Downloads page with one grab highlighted, among the other downloads of its request when a request made it. */
 export const grabDownloadsPath = (grabId: string) => `${DOWNLOAD_PATH}?grab=${encodeURIComponent(grabId)}`
-/** The Download page with every download of one request. */
+/** The Downloads page with every download of one request. */
 export const requestDownloadsPath = (requestId: string) => `${DOWNLOAD_PATH}?request=${encodeURIComponent(requestId)}`
 
 /** A tab of a page's settings view, or one of a page's other pages: a route under the page, with its icon in the side
     rail. */
 export interface SettingsTab { id: string; label: string; icon?: ComponentType<IconProps> }
 
-/** The Releases page's other pages (`/releases/<id>`): the rules that pick a release. The page itself is the search. */
-export const RELEASE_VIEWS: SettingsTab[] = [
+/** The Requests page's other page (`/requests/issues`): the problems people reported. The page itself is the requests. */
+export const REQUEST_VIEWS: SettingsTab[] = [
+  { id: 'issues', label: 'Issues', icon: IssuesIcon },
+]
+
+/** The tabs of the Requests settings view (`/requests/settings/<id>`): how requests are approved and what they use
+    (General), then the rules that pick a release. */
+export const REQUEST_SETTINGS_TABS: SettingsTab[] = [
+  { id: 'general', label: 'General', icon: SettingsIcon },
   { id: 'profiles', label: 'Profiles', icon: LayersIcon },
   { id: 'formats', label: 'Formats', icon: RosetteIcon },
   { id: 'sizes', label: 'Sizes', icon: RulerIcon },
 ]
 
-/** The Download page's other pages (`/download/<id>`), in side rail order, under one tab strip. The page itself is
+/** The Downloads page's other pages (`/download/<id>`), in side rail order, under one tab strip. The page itself is
     the queue. */
 export const DOWNLOAD_VIEWS: SettingsTab[] = [
   { id: 'history', label: 'History', icon: HistoryIcon },
@@ -65,13 +76,18 @@ export const CLIENTS_PATH = `${DOWNLOAD_PATH}/clients`
 /** The page of one of kownip's own downloaders (a built-in client). */
 export const downloaderPath = (clientId: string) => `${CLIENTS_PATH}/${encodeURIComponent(clientId)}`
 
-/** The Apps page: the apps that sign in with kownip. Its other page (`/apps/keys`) holds the access keys that let other
-    apps read the library. */
-export const APPS_PATH = '/apps'
-export const APPS_VIEWS: SettingsTab[] = [
+/** The Security page: a settings page with a tab for each part, one route each (`/security/<id>`), listed under Security
+    in the side rail. Sign-in is how people sign in; Apps are the apps that sign in with kownip; Access keys let other apps
+    read the library. */
+export const SECURITY_PATH = '/security'
+export const SECURITY_TABS: SettingsTab[] = [
+  { id: 'signin', label: 'Sign-in', icon: LockIcon },
+  { id: 'apps', label: 'Apps', icon: AppsIcon },
   { id: 'keys', label: 'Access keys', icon: KeyIcon },
 ]
-export const ACCESS_KEYS_PATH = `${APPS_PATH}/keys`
+export const SECURITY_SIGNIN = `${SECURITY_PATH}/signin`
+export const SECURITY_APPS = `${SECURITY_PATH}/apps`
+export const ACCESS_KEYS_PATH = `${SECURITY_PATH}/keys`
 
 /** A page of a section, for the phone: its name, icon and route. `settings` marks the section's settings view, which a
     phone opens from a gear on the title row instead of listing it with the others. */
@@ -80,23 +96,23 @@ export interface SubPage { label: string; icon: ComponentType<IconProps>; to: st
 /** The sections that have pages of their own, by section path. A phone lists the pages without `settings` in a selector
     under the title, and puts the `settings` one behind the gear (SectionNav.tsx). */
 export const SECTION_PAGES: Record<string, SubPage[]> = {
-  [JOBS_PATH]: [{ label: 'Jobs', icon: JobsIcon, to: JOBS_PATH }, { label: 'Jobs settings', icon: SettingsIcon, to: JOBS_SETTINGS, settings: true }],
+  [JOBS_PATH]: [
+    { label: 'Jobs', icon: JobsIcon, to: JOBS_PATH },
+    ...JOB_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? JobsIcon, to: `${JOBS_PATH}/${v.id}` })),
+    { label: 'Jobs settings', icon: SettingsIcon, to: JOBS_SETTINGS, settings: true },
+  ],
   [PLAYBACK_PATH]: [{ label: 'Play history', icon: HistoryIcon, to: PLAYBACK_PATH }, { label: 'Playback settings', icon: SettingsIcon, to: PLAYBACK_SETTINGS, settings: true }],
   [LIBRARY_PATH]: [{ label: 'Libraries', icon: LibrariesIcon, to: LIBRARY_PATH }, { label: 'Library settings', icon: SettingsIcon, to: LIBRARY_SETTINGS, settings: true }],
   [REQUESTS_PATH]: [
     { label: 'Requests', icon: RequestsIcon, to: REQUESTS_PATH },
+    { label: 'Issues', icon: IssuesIcon, to: ISSUES_PATH },
     { label: 'Requests settings', icon: SettingsIcon, to: REQUESTS_SETTINGS, settings: true },
-  ],
-  [RELEASES_PATH]: [
-    { label: 'Search', icon: SearchIcon, to: RELEASES_PATH },
-    ...RELEASE_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? LayersIcon, to: `${RELEASES_PATH}/${v.id}` })),
   ],
   [DOWNLOAD_PATH]: [
     { label: 'Queue', icon: DownloadIcon, to: DOWNLOAD_PATH },
     ...DOWNLOAD_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? HistoryIcon, to: `${DOWNLOAD_PATH}/${v.id}` })),
   ],
-  [APPS_PATH]: [
-    { label: 'Sign-in apps', icon: AppsIcon, to: APPS_PATH },
-    ...APPS_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? KeyIcon, to: `${APPS_PATH}/${v.id}` })),
-  ],
+  // The tabs of Security are routes of one settings page. The page shows them as its own tab strip (chips on a phone),
+  // so no selector lists them; they are here so the shell knows each one is the page itself, not a page below it.
+  [SECURITY_PATH]: SECURITY_TABS.map((t) => ({ label: t.label, icon: t.icon ?? LockIcon, to: `${SECURITY_PATH}/${t.id}` })),
 }

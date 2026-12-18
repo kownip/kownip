@@ -236,81 +236,136 @@ async fn indexer_refusals() {
     assert_eq!(code(&answer), "invalid_json");
 }
 
+/// An outside client keeps its own path mappings: they are saved and shown
+/// with the client, a client on the same host has its own (none here), a bad
+/// mapping is refused with its field, and a replace sets the whole list.
 #[tokio::test]
-async fn remote_path_mappings_are_kept() {
+async fn a_client_keeps_its_own_path_mappings() {
     let (app, _db) = app().await;
-    let uri = "/api/v1/admin/remote-path-mappings";
-    let (status, created) = call(
+    let uri = "/api/v1/admin/download-clients";
+    let mut body = sab("Mapped", 8080);
+    body["path_mappings"] = json!([
+        {"remote_path": " /downloads/ ", "local_path": "/mnt/dl"},
+        {"remote_path": "/downloads/tv", "local_path": "/mnt/tv"},
+    ]);
+    let (status, made) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let want = json!([
+        {"remote_path": "/downloads/", "local_path": "/mnt/dl"},
+        {"remote_path": "/downloads/tv", "local_path": "/mnt/tv"},
+    ]);
+    assert_eq!(made["path_mappings"], want, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    let item = format!("{uri}/{id}");
+    let (_, read) = call(&app, Method::GET, &item, None, ADMIN).await;
+    assert_eq!(read["path_mappings"], want, "{read}");
+
+    let (status, plain) = call(&app, Method::POST, uri, Some(sab("Plain", 8080)), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{plain}");
+    assert_eq!(plain["path_mappings"], json!([]), "same host, its own list");
+
+    let hole = tempfile::tempdir().unwrap();
+    let folder = hole.path().to_str().unwrap();
+    let (status, blackhole) = call(
         &app,
         Method::POST,
         uri,
-        Some(json!({"host": " SAB.lan ", "remote_path": "/downloads/", "local_path": "/mnt/dl"})),
+        Some(json!({"name": "Hole", "kind": "usenet_blackhole",
+                    "watch_folder": folder, "completed_folder": folder})),
         ADMIN,
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["host"], "SAB.lan");
-    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(status, StatusCode::CREATED, "{blackhole}");
+    assert!(
+        blackhole.get("path_mappings").is_none(),
+        "a blackhole has none: {blackhole}"
+    );
 
-    // The same host (any case) and folder (with or without a slash) is taken.
-    let (status, body) = call(
-        &app,
-        Method::POST,
-        uri,
-        Some(json!({"host": "sab.LAN", "remote_path": "/downloads", "local_path": "/elsewhere"})),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(code(&body), "path_mapping_taken");
-
-    for (body, field) in [
+    for (mappings, field) in [
         (
-            json!({"host": "", "remote_path": "/a", "local_path": "/b"}),
-            "host",
+            json!([{"remote_path": "", "local_path": "/b"}]),
+            "path_mappings.0.remote_path",
         ),
         (
-            json!({"host": "h", "remote_path": "", "local_path": "/b"}),
-            "remote_path",
+            json!([{"remote_path": "/a", "local_path": "relative/b"}]),
+            "path_mappings.0.local_path",
         ),
         (
-            json!({"host": "h", "remote_path": "/a", "local_path": "relative/b"}),
-            "local_path",
+            json!([
+                {"remote_path": "/a", "local_path": "/b"},
+                {"remote_path": "/a/", "local_path": "/c"},
+            ]),
+            "path_mappings.1.remote_path",
         ),
     ] {
-        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(code(&answer), "invalid_path_mapping");
-        assert_eq!(answer["error"]["details"]["field"], field);
+        let mut bad = sab("Bad", 8080);
+        bad["path_mappings"] = mappings.clone();
+        let (status, answer) = call(&app, Method::POST, uri, Some(bad), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{mappings}");
+        assert_eq!(code(&answer), "invalid_path_mapping", "{answer}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{answer}");
     }
 
-    let item = format!("{uri}/{id}");
-    let (status, changed) = call(
-        &app,
-        Method::PUT,
-        &item,
-        Some(json!({"host": "sab.lan", "remote_path": "/data", "local_path": "/mnt/data"})),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(changed["remote_path"], "/data");
-    let (_, list) = call(&app, Method::GET, uri, None, ADMIN).await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    body["path_mappings"] = json!([]);
+    let (status, changed) = call(&app, Method::PUT, &item, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(
+        changed["path_mappings"],
+        json!([]),
+        "a replace sets the list"
+    );
+}
 
-    let (status, _) = call(&app, Method::DELETE, &item, None, ADMIN).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = call(&app, Method::DELETE, &item, None, ADMIN).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(
+/// The test of an outside client maps the folders it reports through the
+/// mappings in the body, saved or not.
+#[tokio::test]
+async fn a_client_test_maps_the_output_folders_through_the_sent_mappings() {
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("mode") {
+        "version" => ok(r#"{"version": "4.3.0"}"#),
+        _ => ok(
+            r#"{"config": {"misc": {"complete_dir": "/downloads/complete"},
+                     "categories": [{"name": "kownip", "dir": "movies"}]}}"#,
+        ),
+    })
+    .await;
+    let (app, _db) = app().await;
+    let local = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(local.path().join("complete/movies")).unwrap();
+    let mut body = sab("SAB", fake.port);
+    body["path_mappings"] =
+        json!([{"remote_path": "/downloads", "local_path": local.path().to_str().unwrap()}]);
+    let (status, result) = call(
         &app,
-        Method::PUT,
-        &item,
-        Some(json!({"host": "h", "remote_path": "/a", "local_path": "/b"})),
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(body),
         ADMIN,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    let dirs = result["output_dirs"].as_array().unwrap();
+    assert_eq!(dirs.len(), 1, "{result}");
+    assert_eq!(dirs[0]["remote"], "/downloads/complete/movies", "{result}");
+    assert_eq!(
+        dirs[0]["local"],
+        format!("{}/complete/movies", local.path().to_str().unwrap()),
+        "{result}"
+    );
+    assert_eq!(dirs[0]["readable"], true, "{result}");
+
+    let (_, unmapped) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(
+        unmapped["output_dirs"][0]["local"], "/downloads/complete/movies",
+        "{unmapped}"
+    );
 }
 
 #[tokio::test]
@@ -496,10 +551,40 @@ async fn grabs_are_sent_listed_and_refused() {
         grab["quality_name"], "WEBDL-1080p",
         "the name beside the key"
     );
+    assert_eq!(grab["info_url"], Value::Null, "the release gave no page");
 
     let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["items"][0]["id"], grab["id"]);
+    assert_eq!(list["items"][0]["info_url"], Value::Null);
+
+    // The release's page on its indexer is kept with the grab; a link that
+    // is not http or https is dropped, and the grab is still made.
+    for (guid, info_url, kept) in [
+        (
+            "g-page",
+            "https://indexer.example/details/1#comments",
+            json!("https://indexer.example/details/1#comments"),
+        ),
+        ("g-script", "javascript:alert(document.cookie)", Value::Null),
+    ] {
+        let mut with_page = release("/get/1");
+        with_page["guid"] = json!(guid);
+        with_page["info_url"] = json!(info_url);
+        let (status, grab) = call(&app, Method::POST, uri, Some(with_page), ADMIN).await;
+        assert_eq!(status, StatusCode::CREATED, "{grab}");
+        assert_eq!(grab["info_url"], kept, "{info_url}");
+        let (status, got) = call(
+            &app,
+            Method::GET,
+            &format!("{uri}/{}", grab["id"].as_str().unwrap()),
+            None,
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{got}");
+        assert_eq!(got["info_url"], kept, "{info_url}");
+    }
     assert_eq!(grab["custom_formats"], json!([]));
     assert_eq!(grab["languages"], json!([]));
 
@@ -631,7 +716,8 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     .await;
     let indexer_id = fake_indexer(&app, &fake).await;
     let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
-                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url()),
+                         "info_url": "https://indexer.example/details/g1"});
     let (status, grab) = call(
         &app,
         Method::POST,
@@ -656,6 +742,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["id"], grab["id"]);
     assert_eq!(entry["client_error"], Value::Null);
     assert_eq!(entry["live"]["status"], "downloading");
+    assert_eq!(entry["info_url"], "https://indexer.example/details/g1");
     assert_eq!(entry["live"]["total_bytes"], 2048u64 * 1024 * 1024);
     assert_eq!(entry["live"]["remaining_bytes"], 1024u64 * 1024 * 1024);
     assert_eq!(entry["live"]["eta_seconds"], 60);
@@ -715,6 +802,10 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     let (_, blocked) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
     assert_eq!(blocked["items"][0]["release_title"], "Release");
     assert_eq!(blocked["items"][0]["reason"], "removed by an administrator");
+    assert_eq!(
+        blocked["items"][0]["info_url"], "https://indexer.example/details/g1",
+        "the entry keeps the grab's page"
+    );
     let (_, history) = call(
         &app,
         Method::GET,
@@ -970,6 +1061,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
                 release_title: format!("Release.{id}"),
                 guid: format!("guid-{id}"),
                 info_hash: None,
+                info_url: None,
                 size: None,
                 quality: None,
                 target: None,
@@ -1087,6 +1179,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
                 release_title: format!("Release.{id}"),
                 guid: format!("guid-{id}"),
                 info_hash: None,
+                info_url: None,
                 size: None,
                 quality: None,
                 target: None,
@@ -1238,6 +1331,7 @@ async fn the_grab_history_pages_and_filters() {
                 release_title: format!("Release.{n}"),
                 guid: format!("guid-{n}"),
                 info_hash: None,
+                info_url: None,
                 size: None,
                 quality: None,
                 target: None,
@@ -2076,4 +2170,92 @@ async fn the_acquisition_defaults_are_stored_by_id() {
     let (_, got) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(got["movies_library_id"], "m1");
     assert_eq!(got["profile_id"], "p2");
+}
+
+#[tokio::test]
+async fn several_blocklist_entries_are_removed_in_one_call() {
+    let (app, db) = app().await;
+    let blocklist = moss_acquisition::blocklist::Blocklist::new(db.db().clone());
+    let mut ids = Vec::new();
+    for title in ["One", "Two", "Three"] {
+        let entry = blocklist
+            .add(
+                title,
+                None,
+                moss_release::Protocol::Usenet,
+                None,
+                None,
+                None,
+                "added by hand",
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        ids.push(entry.id);
+    }
+    let uri = "/api/v1/admin/blocklist/delete";
+
+    // The listed entries go, an unknown id and a repeat are skipped.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"ids": [ids[0], "nope", ids[2], ids[0]]})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut deleted: Vec<String> = serde_json::from_value(body["deleted"].clone()).unwrap();
+    deleted.sort();
+    let mut want = vec![ids[0].clone(), ids[2].clone()];
+    want.sort();
+    assert_eq!(deleted, want);
+    let (_, left) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
+    let left: Vec<&str> = left["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(left, [ids[1].as_str()]);
+
+    // Only unknown ids: nothing goes, and that is not an error.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"ids": ["nope"]})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["deleted"], json!([]));
+
+    // An empty list, a list of blanks, a missing list and one over 500 ids
+    // are refused, and nothing goes.
+    let too_many: Vec<String> = (0..501).map(|n| format!("id{n}")).collect();
+    for body in [
+        json!({"ids": []}),
+        json!({"ids": ["", "  "]}),
+        json!({}),
+        json!({"ids": too_many}),
+    ] {
+        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(code(&answer), "invalid_request", "{body}");
+        assert_eq!(answer["error"]["details"]["field"], "ids", "{body}");
+    }
+    assert_eq!(blocklist.list().await.unwrap().len(), 1);
+
+    // Administrators only.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"ids": [ids[1]]})),
+        Some(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(blocklist.list().await.unwrap().len(), 1);
 }

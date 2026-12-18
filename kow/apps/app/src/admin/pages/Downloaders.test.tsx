@@ -102,7 +102,6 @@ function fakeServer(opts: { clients?: Row[]; summaries?: Row[]; live?: Record<st
       clients = clients.map((c) => (c.id === one[1] ? { ...c, ...body } : c))
       return json(200, clients.find((c) => c.id === one[1]))
     }
-    if (path === '/api/v1/admin/remote-path-mappings') return json(200, { items: [] })
     if (path === '/api/v1/admin/download-queue') return json(200, { items: [] })
     return json(404, { error: { code: 'not_found', message: `no route ${method} ${path}` } })
   })
@@ -128,22 +127,25 @@ function renderPage(path: string) {
 
 const LIVE = { d1: usenetLive(), d2: onDemandLive(), t1: torrentLive() }
 
+/** The rows of the Clients list, in order. */
+const clientRows = async () => within(await screen.findByRole('list', { name: 'Download clients' })).getAllByRole('listitem')
+const chips = (row: HTMLElement) => [...row.querySelectorAll('.card-chip')].map((chip) => chip.textContent)
+
 describe('the Clients list', () => {
-  test('lists the built-in downloaders first with their live state; a row opens its page, an external card its dialog', async () => {
+  test('lists every client in one list, the built-in downloaders first; a row opens its page, an external row its dialog', async () => {
     use(fakeServer({ clients: [external(), onDemand({ name: 'Usenet streams' }), downloader()], summaries: [summary(), summary({ client_id: 'd2', mode: 'on_demand', state: 'streaming', streams: 2, rate_bytes_per_second: 0 })], live: LIVE }))
     renderPage('/download/clients')
-    const builtin = await screen.findByRole('list', { name: 'Built-in downloaders' })
-    const rows = within(builtin).getAllByRole('listitem')
-    expect(rows.map((r) => within(r).getByRole('link').getAttribute('aria-label'))).toEqual(['Open Usenet download', 'Open Usenet streams'])
+    const rows = await clientRows()
+    expect(rows.map((r) => within(r).getByRole(r.querySelector('a') ? 'link' : 'button', { name: /^(Open|Edit) / }).getAttribute('aria-label')))
+      .toEqual(['Open Usenet download', 'Open Usenet streams', 'Edit SAB'])
     expect(await within(rows[0]!).findByText('12.4 MB/s · 3 jobs in the queue · 12 of 50 connections in use')).toBeTruthy()
-    // The kind shows only when the name does not already say it.
-    expect(rows[0]!.querySelector('.dlr-row-kind')).toBeNull()
-    expect(within(rows[1]!).getByText('Usenet on demand', { selector: '.dlr-row-kind' })).toBeTruthy()
+    // Every row names its engine; a built-in one also says its mode.
+    expect(rows.map((r) => r.querySelector('.client-row-kind')!.textContent)).toEqual(['kownip downloader · Usenet download', 'kownip downloader · Usenet on demand', 'SABnzbd'])
     expect(within(rows[1]!).getByText('Streaming')).toBeTruthy()
     expect(within(rows[1]!).getByText('2 streams · 12 of 50 connections in use')).toBeTruthy()
-    expect(within(screen.getByRole('list', { name: 'External clients' })).queryByText('Usenet download')).toBeNull()
+    expect(screen.queryByRole('heading', { name: /Built-in|External|Add a client/ })).toBeNull()
 
-    fireEvent.click(within(screen.getByRole('list', { name: 'External clients' })).getByRole('button', { name: 'Edit SAB' }))
+    fireEvent.click(within(rows[2]!).getByRole('button', { name: 'Edit SAB' }))
     expect(await screen.findByRole('dialog', { name: 'Edit SAB' })).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
@@ -152,22 +154,75 @@ describe('the Clients list', () => {
     expect(within(title.parentElement!).getByRole('link', { name: 'Clients' })).toBeTruthy()
   })
 
-  test('a paused downloader, one that cannot work, and one that is off say so', async () => {
+  test('a row shows its state as a pill and its facts as chips', async () => {
+    const warning = { at: T, level: 'warning', account: 'a1', job: null, text: 'Slow', repeats: 1 }
     use(fakeServer({
-      clients: [downloader(), downloader({ id: 'd3', name: 'Broken' }), downloader({ id: 'd4', name: 'Spare', enabled: false })],
+      clients: [
+        downloader({ accounts: [account(), account({ id: 'a2', name: 'Backup', priority: 1 })] }),
+        external({ path_mappings: [{ remote_path: '/data', local_path: '/mnt/data' }, { remote_path: '/dl', local_path: '/mnt/dl' }] }),
+        external({ id: 'x2', name: 'Qbit', kind: 'qbittorrent', protocol: 'torrent', host: 'qbit.lan', port: 8081, priority: 3, secret_problem: 'secret_unreadable' }),
+      ],
+      live: { d1: usenetLive({ warnings: [warning, { ...warning, text: 'Slower' }], accounts: [accountState(), accountState({ id: 'a2', state: 'error', error: 'Login refused' })] }) },
+    }))
+    renderPage('/download/clients')
+    const [usenet, qbit, sab] = await clientRows()
+    // The live state of a built-in Usenet downloader adds its warnings and the accounts that cannot connect.
+    expect(within(usenet!).getByText('Downloading')).toBeTruthy()
+    await waitFor(() => expect(chips(usenet!)).toEqual(['Usenet', 'Priority 1', 'Category kownip', '2 accounts', '2 warnings', "1 account can't connect"]))
+    expect(usenet!.querySelector('[data-kind="warning"]')!.textContent).toBe('2 warnings')
+
+    expect(within(sab!).getByText('Enabled')).toBeTruthy()
+    expect(chips(sab!)).toEqual(['Usenet', 'Priority 1', 'Category kownip', 'sab.lan:8080', '2 path mappings'])
+    expect(within(sab!).getByRole('button', { name: 'Queue of SAB' })).toBeTruthy()
+
+    // A saved password that does not open is a warning pill, with what to do under the row.
+    expect(within(qbit!).getByText("Can't read password")).toBeTruthy()
+    expect(within(qbit!).getByText("The saved password or key can't be read. Enter it again.")).toBeTruthy()
+    expect(chips(qbit!)).toEqual(['Torrents', 'Priority 3', 'Category kownip', 'qbit.lan:8081'])
+  })
+
+  test('a paused downloader, one that cannot work, and a disabled client say so', async () => {
+    use(fakeServer({
+      clients: [downloader(), downloader({ id: 'd3', name: 'Broken' }), downloader({ id: 'd4', name: 'Spare', enabled: false }), external({ enabled: false })],
       summaries: [summary({ state: 'paused', rate_bytes_per_second: 0 }), summary({ client_id: 'd3', state: 'error', error: 'No enabled account answers.' }), summary({ client_id: 'd4', state: 'idle' })],
     }))
     renderPage('/download/clients')
-    const builtin = await screen.findByRole('list', { name: 'Built-in downloaders' })
-    expect(await within(builtin).findByText('Paused')).toBeTruthy()
-    expect(within(builtin).getByText('No enabled account answers.')).toBeTruthy()
-    const spare = within(builtin).getByRole('link', { name: 'Open Spare' })
-    expect(within(spare).getByText('Off')).toBeTruthy()
+    const [broken, spare, paused, sab] = await clientRows()
+    expect(await within(paused!).findByText('Paused')).toBeTruthy()
+    expect(within(broken!).getByText("Can't work")).toBeTruthy()
+    expect(within(broken!).getByText('No enabled account answers.')).toBeTruthy()
+    expect(broken).toHaveAttribute('data-state', 'error')
+    for (const row of [spare!, sab!]) {
+      expect(within(row).getByText('Disabled')).toBeTruthy()
+      expect(row).toHaveAttribute('data-state', 'off')
+    }
+    // A disabled downloader shows no live facts.
+    expect(spare!.querySelector('.client-row-live')).toBeNull()
+  })
+
+  test('Add client sits under the list and opens the engine picker', async () => {
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download clients' })
+    const add = screen.getByRole('button', { name: 'Add client' })
+    expect(within(list).queryByRole('button', { name: 'Add client' })).toBeNull()
+    expect(list.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    fireEvent.click(add)
+    const dialog = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
+    const engines = within(dialog.getByRole('radiogroup', { name: 'Engine' }))
+    expect(engines.getByRole('radio', { name: 'qBittorrent' })).toBeTruthy()
+    expect(engines.getByRole('radio', { name: 'Torrent download' })).toBeTruthy()
+  })
+
+  test('with no client, the page says so and offers Add client', async () => {
+    use(fakeServer({ clients: [] }))
+    renderPage('/download/clients')
+    expect(await screen.findByText('No download clients yet. Add one to download releases.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Add client' })).toBeTruthy()
   })
 
   test('the old Downloader page goes to Clients, and the menus list no Downloader', async () => {
     renderPage('/download/downloader?settings=servers&server=new')
-    expect(await screen.findByRole('list', { name: 'Built-in downloaders' })).toBeTruthy()
+    expect(await screen.findByRole('list', { name: 'Download clients' })).toBeTruthy()
     expect(screen.queryByRole('tab', { name: 'Downloader' })).toBeNull()
     expect(screen.queryByRole('dialog')).toBeNull()
   })
@@ -176,7 +231,7 @@ describe('the Clients list', () => {
 describe('adding a client', () => {
   const pick = async (protocol: 'Torrent' | 'Usenet', engine: string) => {
     renderPage('/download/clients')
-    fireEvent.click(await screen.findByRole('button', { name: /Add download client/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add client' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
     fireEvent.click(dialog.getByRole('radio', { name: protocol }))
     fireEvent.click(within(dialog.getByRole('radiogroup', { name: 'Engine' })).getByRole('radio', { name: engine }))
@@ -227,7 +282,7 @@ describe('adding a client', () => {
   test('a second built-in torrent downloader is not offered, and the dialog says why', async () => {
     use(fakeServer({ clients: [torrent({ name: 'Seedbox' })] }))
     renderPage('/download/clients')
-    fireEvent.click(await screen.findByRole('button', { name: /Add download client/ }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Add client' }))
     const dialog = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
     const engines = within(dialog.getByRole('radiogroup', { name: 'Engine' }))
     expect(engines.getByRole('radio', { name: 'Torrent download' })).toHaveProperty('disabled', true)
@@ -323,7 +378,7 @@ describe('a downloader page', () => {
 
   test('an external client has no page: its address goes to Clients', async () => {
     renderPage('/download/clients/x1')
-    expect(await screen.findByRole('list', { name: 'External clients' })).toBeTruthy()
+    expect(await screen.findByRole('list', { name: 'Download clients' })).toBeTruthy()
   })
 })
 

@@ -59,6 +59,7 @@ pub fn usenet_client(name: &str, mode: Mode, accounts: Vec<Account>) -> ClientSe
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 

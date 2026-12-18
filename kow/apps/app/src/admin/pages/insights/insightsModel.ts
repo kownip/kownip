@@ -292,6 +292,18 @@ export const dateText = (iso: string, tz?: string) => zoned(tz ?? browserZone(),
 export const momentText = (iso: string, tz?: string) =>
   zoned(tz ?? browserZone(), { month: 'short', day: 'numeric', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
 
+/** A moment as the two lines of a table cell, in a zone: the day ("Today", "Yesterday", "Dec 3, 2026") and the time
+    ("14:05"). */
+export function dayAndTime(iso: string, tz: string | undefined, now: Date = new Date()): { day: string; time: string } {
+  const zone = tz ?? browserZone()
+  const at = new Date(iso)
+  const d = dayIn(at, zone)
+  const today = dayIn(now, zone)
+  const days = Math.round((Date.UTC(today.y, today.m, today.d) - Date.UTC(d.y, d.m, d.d)) / 86_400_000)
+  const day = days === 0 ? 'Today' : days === 1 ? 'Yesterday' : dateText(iso, zone)
+  return { day, time: zoned(zone, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(at) }
+}
+
 /** The days of the hour-of-week grid, Monday first, as moss sends them. */
 export const WEEKDAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'] as const
 export const WEEKDAYS_SHORT = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'] as const

@@ -16,7 +16,6 @@ export const ADMIN_TABLES = {
   users: 'kow.users.table',
   logs: 'kow.logs.table',
   accessKeys: 'kow.access-keys.table',
-  acquisitionSearch: 'kow.admin.acquisition.search.table',
   downloadQueue: 'kow.admin.download.queue.table',
   downloadHistory: 'kow.admin.download.history.table',
   downloaderQueue: 'kow.admin.downloader.queue.table',

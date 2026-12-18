@@ -472,6 +472,7 @@ pub(crate) async fn grab_best<'a>(
             download_url: found.item.download_url.clone(),
             magnet_url: found.item.magnet_url.clone(),
             info_hash: found.item.info_hash.clone(),
+            info_url: found.item.info_url.clone(),
             size: found.item.size,
             quality: Some(found.decision.quality.key().to_string()),
             custom_formats: found.custom_formats.clone(),

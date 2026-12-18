@@ -115,6 +115,7 @@ pub fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSet
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 

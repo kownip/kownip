@@ -5,7 +5,7 @@ import { MemoryRouter } from 'react-router'
 import type { components } from '@kow/shared'
 import { PagesMount } from '../../testMount'
 import { adminPath } from '../../router'
-import { episodeCode, historyHref, playedText, reachedText, sessionMs } from './historyModel'
+import { episodeCode, episodeHref, historyHref, playedText, reachedText, sessionMs } from './historyModel'
 import { parseTitleParam } from './InsightsDetail'
 
 type S = components['schemas']
@@ -74,11 +74,11 @@ const historyBody = (items: S['InsightsHistory']['items'], next: string | null =
 
 const table = () => screen.findByRole('table', { name: 'Playback sessions, newest first' })
 
-test('the history page lists one row per session with who, what, when, duration, watch time, method, client and completion', async () => {
+test('the history page lists one row per session with who, what, when, watched, method, client and completion', async () => {
   const asked = stub({
     '/api/v1/admin/insights/history': () => json(historyBody([
       play('a'),
-      play('b', { user_id: 'u2', user_name: 'Bob', title: show, episode: { id: 'e1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, client_name: '', client_version: '', mode: 'transcode', play_method: 'transcode', transcode_reason: 'the player does not support the codec', end_reason: 'idle', completed: false, ended_at: '2026-12-13T20:30:00Z', last_seen_at: '2026-12-13T20:30:00Z', watch_ms: 600_000 }),
+      play('b', { user_id: 'u2', user_name: 'Bob', title: show, episode: { id: 'e1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, client_name: '', client_version: '', mode: 'transcode', play_method: 'transcode', transcode_reason: 'codec_unsupported', end_reason: 'idle', completed: false, ended_at: '2026-12-13T20:30:00Z', last_seen_at: '2026-12-13T20:30:00Z', watch_ms: 600_000 }),
       play('c', { ended_at: null, end_reason: '', completed: false }),
       play('e', { mode: 'remux', play_method: 'direct_stream' }),
       play('d', { title: null }),
@@ -87,11 +87,14 @@ test('the history page lists one row per session with who, what, when, duration,
   renderAt('/playback')
   const rows = within(await table()).getAllByRole('row').slice(1)
   expect(rows).toHaveLength(5)
+  expect(within(await table()).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(
+    ['Person', 'Title', 'Started', 'Watched', 'Method', 'Client', 'Completion'],
+  )
   const first = rows[0]!
   expect(first).toHaveTextContent('Ada')
   expect(within(first).getByRole('link', { name: 'Heat (1995)' })).toBeInTheDocument()
-  expect(first).toHaveTextContent('2 h')
-  expect(first).toHaveTextContent('1 h 30 min')
+  expect(within(first).getByText('1 h 30 min')).toBeInTheDocument()
+  expect(within(first).getByText('in a 2 h session')).toBeInTheDocument()
   expect(first).toHaveTextContent('Direct play')
   expect(first).toHaveTextContent('Apple TV')
   expect(first).toHaveTextContent('Version 1.4')
@@ -99,7 +102,8 @@ test('the history page lists one row per session with who, what, when, duration,
   expect(first).toHaveTextContent('Finished')
   expect(rows[1]).toHaveTextContent('S01E02 · Hello, Ms. Cobel')
   expect(rows[1]).toHaveTextContent('Transcode')
-  expect(rows[1]).toHaveTextContent('Because the player does not support the codec')
+  expect(within(rows[1]!).getByText('Codec not supported')).toBeInTheDocument()
+  expect(rows[1]).not.toHaveTextContent('codec_unsupported')
   expect(rows[1]).toHaveTextContent('Unknown client')
   expect(rows[1]).toHaveTextContent('No request for 5 minutes')
   expect(rows[1]).toHaveTextContent('Not finished')
@@ -109,6 +113,28 @@ test('the history page lists one row per session with who, what, when, duration,
   expect(rows[4]).toHaveTextContent('Removed title')
   expect(asked.find((u) => u.pathname.endsWith('/history'))!.searchParams.get('limit')).toBe('50')
   expect(screen.getByRole('heading', { name: 'Playback' })).toBeInTheDocument()
+})
+
+test('an episode links to its show page in the app, and the client shows its brand mark or a generic screen', async () => {
+  stub({
+    '/api/v1/admin/insights/history': () => json(historyBody([
+      play('a', { title: show, episode: { id: 'e 1', season: 1, number: 2, title: 'Hello, Ms. Cobel' }, client_name: 'kownip Web (Safari)', client_version: '0.0.0' }),
+      play('b', { client_name: 'VLC' }),
+      play('c', { title: null, episode: { id: 'e2', season: 1, number: 3, title: 'In Perpetuity' } }),
+    ])),
+  })
+  renderAt('/playback')
+  const rows = within(await table()).getAllByRole('row').slice(1)
+  const episode = within(rows[0]!).getByRole('link', { name: 'S01E02 · Hello, Ms. Cobel' })
+  expect(episode.getAttribute('href')).toBe('/title/s1?episode=e%201')
+  expect(rows[0]!.querySelector('[data-brand="safari"]')).not.toBeNull()
+  expect(within(rows[0]!).getByText('Safari')).toBeInTheDocument()
+  expect(within(rows[0]!).getByText('kownip Web · 0.0.0')).toBeInTheDocument()
+  expect(rows[1]!.querySelector('[data-brand="generic"]')).not.toBeNull()
+  expect(rows[1]!.querySelector('[data-brand="safari"]')).toBeNull()
+  // a removed show: the episode is plain text
+  expect(rows[2]).toHaveTextContent('S01E03 · In Perpetuity')
+  expect(within(rows[2]!).queryByRole('link', { name: /S01E03/ })).toBeNull()
 })
 
 test('a filter goes into the request and the cursor pages forward and back', async () => {
@@ -173,11 +199,10 @@ const personBody = (): S['InsightsPerson'] => ({
   clients: [{ name: 'Apple TV', sessions: 6, direct_pct: 100 }, { name: '', sessions: 3, direct_pct: 0 }],
 })
 
-test('a title on the history page opens its sheet, and a viewer in it opens the person sheet', async () => {
+test('a title on the history page opens its sheet, and a viewer in it links to their user page', async () => {
   const asked = stub({
     '/api/v1/admin/insights/history': () => json(historyBody([play('a')])),
     '/api/v1/admin/insights/titles/movie/m1': () => json(titleBody('movie')),
-    '/api/v1/admin/insights/people/u2': () => json({ ...personBody(), user: { id: 'u2', name: 'Bob', live: false } }),
   })
   renderAt('/playback?user=u1&range=7d')
   fireEvent.click(within(await table()).getByRole('link', { name: 'Heat (1995)' }))
@@ -196,10 +221,8 @@ test('a title on the history page opens its sheet, and a viewer in it opens the 
   const call = asked.find((u) => u.pathname === '/api/v1/admin/insights/titles/movie/m1')!
   expect(call.searchParams.get('user_id')).toBe('u1')
   expect(call.searchParams.get('tz')).not.toBeNull()
-  // a viewer opens the person sheet in place of the title sheet
-  fireEvent.click(within(sheet).getByRole('link', { name: 'Bob' }))
-  expect(await screen.findByRole('dialog', { name: 'Bob' })).toBeInTheDocument()
-  expect(screen.queryByRole('dialog', { name: 'Heat (1995)' })).not.toBeInTheDocument()
+  // a viewer's name goes to their user page, not to a sheet
+  expect(within(sheet).getByRole('link', { name: 'Bob' }).getAttribute('href')).toContain('/users/u2')
 })
 
 test('a show sheet lists its episodes and the last episode each person watched', async () => {
@@ -259,6 +282,9 @@ test('a sheet that cannot load says so and offers Retry', async () => {
 })
 
 test('the model words an episode, a session length, how far a person got, and the History address of a sheet', () => {
+  expect(episodeHref({ title: show, episode: { id: 'e1', season: 1, number: 2, title: '' } })).toBe('/title/s1?episode=e1')
+  expect(episodeHref({ title: heat, episode: null })).toBeNull()
+  expect(episodeHref({ title: null, episode: { id: 'e1', season: 1, number: 2, title: '' } })).toBeNull()
   expect(episodeCode({ season: 1, number: 12 })).toBe('S01E12')
   expect(playedText({ title: heat, episode: null })).toEqual({ name: 'Heat', episode: null })
   expect(sessionMs({ started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T20:30:00Z', ended_at: null })).toBe(1_800_000)

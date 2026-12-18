@@ -1,8 +1,9 @@
-import { useLayoutEffect, useRef, type KeyboardEvent } from 'react'
+import { useLayoutEffect, useRef, type KeyboardEvent, type ReactNode } from 'react'
 import { placeOn, scrollBehavior, useMagnifier } from '@kow/shared'
 import './LineTabs.css'
 
-export interface LineTab { id: string; label: string }
+/** `count`: a number after the label while it is above zero (the open warnings of a downloader), as the shared Tabs show it. */
+export interface LineTab { id: string; label: string; count?: number }
 
 /** Dragging across the bar with a mouse scrubs the magnifier (see useMagnifier). */
 const SLOP = 4
@@ -22,13 +23,16 @@ export const lineTabIds = (prefix: string, id: string) => ({ tab: `${prefix}-tab
       chooses the tab under it.
     - When the tabs do not fit, the bar scrolls sideways, the edges that hide tabs fade out, and the open tab is kept
       in view. */
-export function LineTabs({ label, prefix, tabs, value, onChange }: {
+export function LineTabs({ label, prefix, tabs, value, onChange, end }: {
   label: string
   /** Prefix of the tab and panel ids (lineTabIds). */
   prefix: string
   tabs: LineTab[]
   value: string
   onChange: (id: string) => void
+  /** A page's own control at the far right of the bar, on the same hairline (Releases' Reset all). Null while there is
+      none; leave it out on a page that never has one. */
+  end?: ReactNode
 }) {
   const bar = useRef<HTMLDivElement>(null)
   const place = useRef<() => void>(() => undefined)
@@ -89,7 +93,7 @@ export function LineTabs({ label, prefix, tabs, value, onChange }: {
     bar.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(next.id)}"]`)?.focus()
   }
 
-  return (
+  const strip = (
     <div className="line-tabs" role="tablist" aria-label={label} ref={bar} {...magnifier}>
       {tabs.map((tab) => {
         const ids = lineTabIds(prefix, tab.id)
@@ -107,10 +111,14 @@ export function LineTabs({ label, prefix, tabs, value, onChange }: {
             onKeyDown={onKeyDown}
           >
             {tab.label}
+            {!!tab.count && <span className="kow-tab-count">{tab.count}</span>}
           </button>
         )
       })}
       <span className="line-tabs-mark" aria-hidden="true" />
     </div>
   )
+  // A page that passes `end` always gets the row, even while its control is not there yet, so the bar is not drawn
+  // again (and its line does not jump) when the control appears.
+  return end !== undefined ? <div className="line-tabs-row">{strip}<div className="line-tabs-end">{end}</div></div> : strip
 }

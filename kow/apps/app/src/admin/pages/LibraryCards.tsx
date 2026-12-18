@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import {
-  ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
+  ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhone, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
 import type { Job, LibraryCounts } from '../api/queries/jobs'
 import { ProgressBar } from '../components/ProgressBar'
@@ -49,6 +49,10 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
   const factsId = useId()
   // A phone: a compact row; a tap opens the details in a bottom sheet instead of unfolding them.
   const phone = usePhoneLayout()
+  // A wide screen outside select mode splits the header into three zones: the chevron strip unfolds, the middle opens
+  // the library, the menu strip opens the menu. Otherwise (860px and below, or select mode) the whole row is one target.
+  const narrow = usePhone()
+  const zones = !narrow && !selecting
   const [visited, setVisited] = useState(open)
   if (open && !visited) setVisited(true)
 
@@ -86,10 +90,12 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
   const percent = progress?.counts ? progressPercent(progress.counts) : undefined
 
   return (
-    <li className="library-card" data-material="panel" data-selected={selected || undefined} data-open={open && !phone ? '' : undefined}>
-      {/* The toggle covers the whole header (its ::after), so a click anywhere on the row unfolds the details; the name
-          (a link to the library, on a wide screen outside select mode) and the menu sit above it. */}
+    <li className="library-card" data-material="panel" data-selected={selected || undefined} data-open={open && !phone ? '' : undefined} data-zones={zones || undefined}>
+      {/* With zones: the toggle is the chevron strip, the name link stretches over the middle, the menu trigger is the
+          right strip. Without zones: the toggle covers the whole header (its ::after), and the name link (between 761
+          and 860px) and the menu sit above it. One highlight moves between the zones (CSS only, LibraryCards.css). */}
       <div className="library-card-header">
+        <span className="library-card-hl" aria-hidden="true" />
         <button
           type="button"
           className="library-card-toggle"
@@ -139,9 +145,8 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
               onToggle()
             }
           }}
-          onDoubleClick={() => {
-            if (!selecting || !window.matchMedia?.('(max-width: 860px)').matches) actions.onEdit(lib.id)
-          }}
+          // A double-click edits only where a click does not open the library (Edit library is in the menu).
+          onDoubleClick={zones || (selecting && narrow) ? undefined : () => actions.onEdit(lib.id)}
         >
           <ChevronIcon className="library-card-chevron" />
         </button>
@@ -151,7 +156,7 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
         <span className="library-card-identity">
           {phone || selecting
             ? <span className="nm" id={nameId}>{lib.name}</span>
-            : <AppLink className="nm" id={nameId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
+            : <AppLink className="nm" id={nameId} aria-describedby={factsId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
           {progress && <ProgressNote progress={progress} percent={phone} />}
         </span>
         <span id={factsId} className="library-card-facts">

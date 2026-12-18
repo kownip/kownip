@@ -536,6 +536,7 @@ export function DataTable<Row, Id extends string = string>({
                   {column.resizable !== false && (
                     <span
                       className="resize"
+                      data-active={drag?.id === column.id || undefined}
                       role="separator"
                       aria-orientation="vertical"
                       aria-label={`Resize ${column.header} column`}

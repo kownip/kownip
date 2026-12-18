@@ -1,0 +1,5 @@
+:where(html[data-app="admin"]) {
+/* Every admin page's body is at most --admin-page-w wide and centred. On an ultrawide window a table or a row of figures
+   that runs across the whole width is hard to read. A settings page (.kow-set-page) caps narrower, at --set-page-w. */
+.canvas > .page { width: 100%; max-width: var(--admin-page-w); margin-inline: auto; }
+}

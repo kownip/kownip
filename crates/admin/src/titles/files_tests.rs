@@ -264,6 +264,7 @@ impl Env {
             release_title: "The.Movie.2021.1080p.WEB-DL-GRP".into(),
             guid: format!("guid-{id}"),
             info_hash: None,
+            info_url: None,
             size: Some(4000),
             quality: Some("webdl-1080p".into()),
             target,
@@ -607,6 +608,7 @@ fn removing_client(port: u16) -> moss_acquisition::clients::model::ClientSetting
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 

@@ -1,7 +1,6 @@
 :where(html[data-app="admin"]) {
-/* The timers on the Jobs page. A row: what it is and how often, when it ran and runs next, then "Run now". */
-.scheduled-jobs { display: grid; gap: 12px; margin-top: 32px; min-width: 0; }
-.scheduled-jobs h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+/* The timers on the Scheduled page. A row: what it is and how often, when it ran and runs next, then "Run now". */
+.scheduled-jobs { display: grid; gap: 12px; min-width: 0; }
 .scheduled-jobs .sj-none { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
 .scheduled-jobs .sj-panel { padding: 4px 18px; }
 .scheduled-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; }

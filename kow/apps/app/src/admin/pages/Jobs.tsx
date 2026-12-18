@@ -21,7 +21,6 @@ import { ADMIN_TABLES } from '../storageKeys'
 import { useRowSelection } from '../hooks/useRowSelection'
 import { QueueCard } from './QueueCard'
 import { RunningJobs } from './RunningJobs'
-import { ScheduledJobs } from './ScheduledJobs'
 import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
@@ -34,7 +33,7 @@ import { hms } from './librariesModel'
 import './pages.css'
 import './Libraries.css'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { SectionGear } from '../components/SectionNav'
+import { SectionGear, SectionNav } from '../components/SectionNav'
 import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
 import './Jobs.css'
 
@@ -220,6 +219,7 @@ export function Jobs() {
         <SettingsToggle open={false} page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />
         <SectionGear page={JOBS_PATH} />
       </div>
+      <SectionNav page={JOBS_PATH} />
 
       <div className="jobs-top">
         <RunningJobs rows={rows.filter((row) => row.job.state === 'running')} now={now} />
@@ -337,8 +337,6 @@ export function Jobs() {
       ) : (
         table(shown)
       )}
-
-      <ScheduledJobs now={now} />
     </div>
   )
 }

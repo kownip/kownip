@@ -512,6 +512,7 @@ fn grab(category: Option<String>) -> GrabRecord {
         release_title: "Film".into(),
         guid: "Film".into(),
         info_hash: None,
+        info_url: None,
         size: None,
         quality: None,
         target: None,

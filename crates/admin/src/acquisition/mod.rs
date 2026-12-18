@@ -1,5 +1,6 @@
-//! The acquisition settings API: indexers, download clients and remote path
-//! mappings, each with a test action. Design: `docs/downloaders.md`.
+//! The acquisition settings API: indexers and download clients, each with a
+//! test action. An outside client keeps its own path mappings in its
+//! settings. Design: `docs/downloaders.md`.
 //!
 //! Routes (all administrator only):
 //! - `GET`, `POST /api/v1/admin/indexers`; `GET`, `PUT`, `DELETE
@@ -26,11 +27,10 @@
 //!   a client (see [`grabs`]).
 //! - `GET`, `DELETE /api/v1/admin/grabs/{id}`, `POST .../pause`, `POST .../resume`,
 //!   `GET /api/v1/admin/download-queue` (see `queue.rs`).
-//! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`.
+//! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`,
+//!   `POST /api/v1/admin/blocklist/delete`.
 //! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
 //!   judge the releases with a quality profile (see [`searches`]).
-//! - `GET`, `POST /api/v1/admin/remote-path-mappings`; `PUT`, `DELETE
-//!   /api/v1/admin/remote-path-mappings/{id}`.
 //!
 //! Secrets are write-only: a response says only whether one is set. A test
 //! that reaches the outside answers 200 with `ok: false` and the reason when
@@ -54,12 +54,12 @@ use serde::Serialize;
 use serde_json::json;
 
 use moss_acquisition::clients::model::{
-    ClientInput, ClientSettings, IndexerInput, IndexerSettings, MappingSettings,
+    ClientInput, ClientSettings, IndexerInput, IndexerSettings,
 };
-use moss_acquisition::clients::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
+use moss_acquisition::clients::store::{Error, Store, Stored, StoredIndexer};
 use moss_acquisition::stream_sources;
 use moss_download::indexer::{self, Caps, FetchError};
-use moss_download::{map_path, DownloadItem, ItemStatus, RemotePathMapping};
+use moss_download::{map_path, DownloadItem, ItemStatus, PathMapping};
 use moss_platform::api::{self, ErrorCode, Failure, Level};
 use moss_platform::identity::CurrentUser;
 use moss_platform::secrets::Secret;
@@ -140,6 +140,9 @@ struct ClientBody<'a> {
     secret_problem: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     accounts: Option<Vec<AccountBody<'a>>>,
+    /// Outside clients only (not built-in, not a blackhole).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path_mappings: Option<&'a [PathMapping]>,
     /// Download mode only (`null` is no limit).
     #[serde(skip_serializing_if = "Option::is_none")]
     speed_limit_bytes_per_second: Option<Option<u64>>,
@@ -179,6 +182,7 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     let usenet = kind == ClientKind::BuiltinUsenet;
     // Shown below, with their own rules for what is absent.
     settings.accounts = Vec::new();
+    settings.path_mappings = Vec::new();
     settings.speed_limit_bytes_per_second = None;
     settings.paused = false;
     settings.resume_at = None;
@@ -213,28 +217,11 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
         secret_set: !kind.is_builtin() && s.secret.is_set(),
         secret_problem: secret_problem(s.secret_unreadable),
         accounts,
+        path_mappings: (!kind.is_builtin() && !kind.is_blackhole())
+            .then_some(s.settings.path_mappings.as_slice()),
         speed_limit_bytes_per_second: download.then_some(s.settings.speed_limit_bytes_per_second),
         paused: download.then_some(pause.paused()),
         resume_at: download.then_some(pause.resume_at()),
-        created_at: s.created_at,
-        updated_at: s.updated_at,
-    }
-}
-
-/// A mapping as the routes show it.
-#[derive(Serialize)]
-struct MappingBody<'a> {
-    id: &'a str,
-    #[serde(flatten)]
-    mapping: &'a MappingSettings,
-    created_at: Timestamp,
-    updated_at: Timestamp,
-}
-
-fn mapping_body(s: &StoredMapping) -> MappingBody<'_> {
-    MappingBody {
-        id: &s.id,
-        mapping: &s.mapping,
         created_at: s.created_at,
         updated_at: s.updated_at,
     }
@@ -251,7 +238,7 @@ struct ItemBody<'a> {
     remaining_bytes: Option<u64>,
     eta_seconds: Option<u64>,
     output_path: Option<&'a str>,
-    /// The output path as moss sees it, through the mappings.
+    /// The output path as kownip sees it, through the client's path mappings.
     local_path: Option<String>,
     message: Option<&'a str>,
     seeding: bool,
@@ -303,13 +290,11 @@ pub(super) fn indexer_problem(e: &FetchError) -> Problem {
 }
 
 fn map_error(taken: (ErrorCode, &'static str)) -> impl Fn(Error) -> Failure {
-    move |error| {
-        match error {
+    move |error| match error {
         Error::Taken => api::conflict(taken.0, taken.1)
-            .with_details(json!({ "field": if taken.0 == crate::codes::PATH_MAPPING_TAKEN { "remote_path" } else { "name" } }))
+            .with_details(json!({ "field": "name" }))
             .into(),
         other => Failure::internal(other),
-    }
     }
 }
 
@@ -321,11 +306,6 @@ const CLIENT_TAKEN: (ErrorCode, &str) = (
     crate::codes::DOWNLOAD_CLIENT_NAME_TAKEN,
     "another download client already has that name",
 );
-const MAPPING_TAKEN: (ErrorCode, &str) = (
-    crate::codes::PATH_MAPPING_TAKEN,
-    "another mapping already has that host and remote folder",
-);
-
 /// [`map_error`] for a lookup of `resource` `id`: a miss is a 404.
 fn lookup_error<'a>(
     resource: &'static str,
@@ -335,6 +315,15 @@ fn lookup_error<'a>(
     move |error| match error {
         Error::NotFound => api::not_found(resource, id, format!("{resource} not found")).into(),
         other => map_error(taken)(other),
+    }
+}
+
+/// The error of a lookup of `resource` `id` that writes no name: a miss is a
+/// 404, the rest is internal.
+fn missing<'a>(resource: &'static str, id: &'a str) -> impl Fn(Error) -> Failure + 'a {
+    move |error| match error {
+        Error::NotFound => api::not_found(resource, id, format!("{resource} not found")).into(),
+        other => Failure::internal(other),
     }
 }
 
@@ -534,26 +523,6 @@ impl Handler {
                 test_client,
             )
             .add(
-                "GET /api/v1/admin/remote-path-mappings",
-                Level::Admin,
-                list_mappings,
-            )
-            .add(
-                "POST /api/v1/admin/remote-path-mappings",
-                Level::Admin,
-                create_mapping,
-            )
-            .add(
-                "PUT /api/v1/admin/remote-path-mappings/{id}",
-                Level::Admin,
-                put_mapping,
-            )
-            .add(
-                "DELETE /api/v1/admin/remote-path-mappings/{id}",
-                Level::Admin,
-                delete_mapping,
-            )
-            .add(
                 "POST /api/v1/admin/release-searches",
                 Level::Admin,
                 searches::release_search,
@@ -629,6 +598,11 @@ impl Handler {
                 "DELETE /api/v1/admin/blocklist/{id}",
                 Level::Admin,
                 blocked::delete_blocked,
+            )
+            .add(
+                "POST /api/v1/admin/blocklist/delete",
+                Level::Admin,
+                blocked::delete_blocked_many,
             );
     }
 
@@ -905,24 +879,7 @@ impl Handler {
         }
     }
 
-    async fn mappings(&self) -> Result<Vec<RemotePathMapping>, Failure> {
-        Ok(self
-            .store
-            .list_mappings()
-            .await
-            .map_err(map_error(MAPPING_TAKEN))?
-            .into_iter()
-            .map(|m| RemotePathMapping {
-                host: m.mapping.host,
-                remote_path: m.mapping.remote_path,
-                local_path: m.mapping.local_path,
-            })
-            .collect())
-    }
-
     // --- library default profiles -------------------------------------
-
-    // --- remote path mappings -----------------------------------------
 }
 
 async fn list_indexers(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
@@ -1288,8 +1245,7 @@ async fn client_items(
                 .with_details(json!({ "reason": problem.code })),
         )
     })?;
-    let mappings = h.mappings().await?;
-    let host = stored.settings.host.as_str();
+    let mappings = &stored.settings.path_mappings;
     let body: Vec<ItemBody> = items
         .iter()
         .map(|i| ItemBody {
@@ -1301,10 +1257,7 @@ async fn client_items(
             remaining_bytes: i.remaining_bytes,
             eta_seconds: i.eta.map(|d| d.as_secs()),
             output_path: i.output_path.as_deref(),
-            local_path: i
-                .output_path
-                .as_deref()
-                .map(|p| map_path(&mappings, host, p)),
+            local_path: i.output_path.as_deref().map(|p| map_path(mappings, p)),
             message: i.message.as_deref(),
             seeding: i.seeding,
             step: i.step.as_deref(),
@@ -1344,10 +1297,10 @@ async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<
             ))
         }
     };
-    let mappings = h.mappings().await?;
+    // The mappings sent, saved or not.
     let mut dirs = Vec::new();
     for remote in &status.output_dirs {
-        let local = map_path(&mappings, &settings.host, remote);
+        let local = map_path(&settings.path_mappings, remote);
         let readable = readable_dir(&local).await;
         dirs.push(json!({ "remote": remote, "local": local, "readable": readable }));
     }
@@ -1355,57 +1308,6 @@ async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<
         StatusCode::OK,
         &json!({ "ok": true, "version": status.version, "output_dirs": dirs }),
     ))
-}
-
-async fn list_mappings(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
-    let stored = h
-        .store
-        .list_mappings()
-        .await
-        .map_err(map_error(MAPPING_TAKEN))?;
-    let items: Vec<MappingBody> = stored.iter().map(mapping_body).collect();
-    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
-}
-
-async fn create_mapping(
-    State(h): State<Arc<Handler>>,
-    request: Request,
-) -> Result<Response, Failure> {
-    let input: MappingSettings = api::decode_json(request).await?;
-    let mapping = input.check()?;
-    let stored = h
-        .store
-        .create_mapping(&moss_catalog::new_id(), &mapping, Timestamp::now())
-        .await
-        .map_err(map_error(MAPPING_TAKEN))?;
-    Ok(api::write_json(StatusCode::CREATED, &mapping_body(&stored)))
-}
-
-async fn put_mapping(
-    State(h): State<Arc<Handler>>,
-    Path(id): Path<String>,
-    request: Request,
-) -> Result<Response, Failure> {
-    let input: MappingSettings = api::decode_json(request).await?;
-    let mapping = input.check()?;
-    let stored = h
-        .store
-        .update_mapping(&id, &mapping, Timestamp::now())
-        .await
-        .map_err(lookup_error("remote path mapping", &id, MAPPING_TAKEN))?;
-    Ok(api::write_json(StatusCode::OK, &mapping_body(&stored)))
-}
-
-async fn delete_mapping(
-    State(h): State<Arc<Handler>>,
-    Path(id): Path<String>,
-) -> Result<Response, Failure> {
-    h.store.delete_mapping(&id).await.map_err(lookup_error(
-        "remote path mapping",
-        &id,
-        MAPPING_TAKEN,
-    ))?;
-    Ok(no_content())
 }
 
 /// The stored defaults, as `GET /admin/acquisition-defaults` answers them.
@@ -1416,12 +1318,12 @@ async fn defaults_body(h: &Handler) -> Result<serde_json::Value, Failure> {
         .store
         .default_library("movies")
         .await
-        .map_err(map_error(MAPPING_TAKEN))?;
+        .map_err(Failure::internal)?;
     let shows = h
         .store
         .default_library("shows")
         .await
-        .map_err(map_error(MAPPING_TAKEN))?;
+        .map_err(Failure::internal)?;
     Ok(json!({
         "profile_id": profile,
         "movies_library_id": movies,
@@ -1498,7 +1400,7 @@ async fn list_library_profiles(State(h): State<Arc<Handler>>) -> Result<Response
         .store
         .library_profiles()
         .await
-        .map_err(map_error(MAPPING_TAKEN))?
+        .map_err(Failure::internal)?
         .into_iter()
         .map(|(library_id, profile_id)| json!({ "library_id": library_id, "profile_id": profile_id }))
         .collect();
@@ -1512,12 +1414,12 @@ async fn get_library_profile(
     h.store
         .known_library(&id)
         .await
-        .map_err(lookup_error("library", &id, MAPPING_TAKEN))?;
+        .map_err(missing("library", &id))?;
     let profile = h
         .store
         .library_profile(&id)
         .await
-        .map_err(map_error(MAPPING_TAKEN))?;
+        .map_err(Failure::internal)?;
     Ok(api::write_json(
         StatusCode::OK,
         &json!({ "profile_id": profile }),
@@ -1571,11 +1473,11 @@ async fn delete_library_profile(
     h.store
         .known_library(&id)
         .await
-        .map_err(lookup_error("library", &id, MAPPING_TAKEN))?;
+        .map_err(missing("library", &id))?;
     h.store
         .clear_library_profile(&id)
         .await
-        .map_err(map_error(MAPPING_TAKEN))?;
+        .map_err(Failure::internal)?;
     Ok(no_content())
 }
 

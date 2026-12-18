@@ -175,6 +175,17 @@ impl IndexerRelease {
     }
 }
 
+/// `raw` as a link to a release's page on its indexer (`info_url`), or
+/// `None` when it is not an `http` or `https` URL. An indexer writes the
+/// value, and the admin UI puts it in a link, so any other scheme
+/// (`javascript:`, `data:`, ...) is dropped here and never stored or sent.
+/// The URL comes back as parsed (`url::Url`), so what is kept is what was
+/// checked.
+pub fn page_url(raw: &str) -> Option<String> {
+    let url = url::Url::parse(raw.trim()).ok()?;
+    matches!(url.scheme(), "http" | "https").then(|| url.into())
+}
+
 /// An optional timestamp as Unix milliseconds, for the result cache
 /// (`Timestamp` writes itself as RFC 3339 text but reads milliseconds).
 mod millis {

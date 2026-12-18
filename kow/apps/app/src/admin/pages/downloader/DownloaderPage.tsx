@@ -2,7 +2,8 @@ import './Downloader.css'
 import '../AcquisitionDownloads.css'
 import type { ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
-import { BackIcon, EmptyState, ErrorPanel, SettingsArea, SettingsIcon, SettingsTabs, SkeletonBar, Surface, useQueryTabs, type SettingsTabItem } from '@kow/shared'
+import { BackIcon, EmptyState, ErrorPanel, SettingsArea, SettingsIcon, SkeletonBar, Surface, useQueryTabs } from '@kow/shared'
+import { LineTabs, lineTabIds, type LineTab } from '../../components/LineTabs'
 import { useClients } from '../../api/queries/downloadClients'
 import { isDownloader, useDownloaderLive, type Downloader, type DownloaderLive } from '../../api/queries/downloader'
 import { CLIENTS_PATH } from '../../components/navItems'
@@ -101,7 +102,7 @@ function Body({ client, live, stale, retry, retrying }: { client: Downloader; li
   const parts = flavourOf(client).parts
   const part: Part = parts.find((p) => p === tab) ?? parts[0]!
   const warnings = live.kind === 'usenet' ? live.warnings.length : 0
-  const tabs: SettingsTabItem[] = parts.map((id) => ({ id, label: PART_LABELS[id], ...(id === 'warnings' ? { count: warnings } : {}) }))
+  const tabs: LineTab[] = parts.map((id) => ({ id, label: PART_LABELS[id], ...(id === 'warnings' ? { count: warnings } : {}) }))
   const accounts = live.kind === 'usenet' ? live.accounts : []
 
   const body = (panel: string) => {
@@ -122,9 +123,10 @@ function Body({ client, live, stale, retry, retrying }: { client: Downloader; li
     <>
       {stale && <p className="dlr-note" role="status">Can&apos;t reach the server. These are the last numbers it gave.</p>}
       <StatusStrip client={client} live={live} end={<button type="button" className="btn" onClick={() => link.open()}><SettingsIcon />Settings</button>} />
-      <SettingsTabs label="Downloader pages" tabs={tabs} tab={part} onChange={(next) => onChange(next)}>
-        {(panel) => <SettingsArea area={panel} tab={panel}>{(area) => <div className="dlr-part">{body(area)}</div>}</SettingsArea>}
-      </SettingsTabs>
+      <LineTabs label="Downloader pages" prefix="dlr" tabs={tabs} value={part} onChange={(next) => onChange(next)} />
+      <div role="tabpanel" id={lineTabIds('dlr', part).panel} aria-labelledby={lineTabIds('dlr', part).tab}>
+        <SettingsArea area={part} tab={part}>{(area) => <div className="dlr-part">{body(area)}</div>}</SettingsArea>
+      </div>
       {link.section && (
         <DownloaderSettingsModal client={client} live={accounts} section={link.section} account={link.account}
           onSection={link.open} onAccount={link.editAccount} onClose={link.close} />

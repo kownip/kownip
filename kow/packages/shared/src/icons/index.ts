@@ -29,6 +29,8 @@ export { JobsIcon } from './JobsIcon'
 export { KownipLogo, KownipWordmark } from './KownipLogo'
 export { KownipMark } from './KownipMark'
 export { KownipName } from './KownipName'
+// Brand marks (Simple Icons): filled, in a 24px box, the one exception to the stroke frame.
+export { BrandMark, BRAND_IDS, type BrandId } from './brands'
 export { KeyboardIcon } from './KeyboardIcon'
 export { BrowseIcon } from './BrowseIcon'
 export { LibrariesIcon } from './LibrariesIcon'

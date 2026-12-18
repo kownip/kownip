@@ -74,6 +74,7 @@ fn client(name: &str, port: u16) -> ClientSettings {
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 
@@ -244,6 +245,7 @@ pub(super) fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRec
         release_title: format!("Release.{id}"),
         guid: format!("guid-{id}"),
         info_hash: None,
+        info_url: None,
         size: Some(1000),
         quality: Some("webdl-1080p".into()),
         target: Some(target),
@@ -654,6 +656,103 @@ async fn an_administrator_filters_the_request_list_to_one_user() {
     )
     .await;
     assert_eq!(ids(&body), vec!["w-1", "p-new", "p-mid"]);
+}
+
+/// A film request into `library` of the title `metadata_id`.
+fn film_request(id: &str, metadata_id: &str, library: &str, state: &str) -> RequestRecord {
+    let mut r = request(id, "u-bob", metadata_id, None);
+    r.library_id = library.into();
+    r.state = state.into();
+    r
+}
+
+/// `POST uri` as the administrator, with no body.
+async fn post_as_admin(app: &axum::Router, uri: &str) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(Method::POST)
+        .uri(uri)
+        .body(Body::empty())
+        .unwrap();
+    with_user(
+        request.extensions_mut(),
+        User {
+            id: "u-admin".into(),
+            username: "admin".into(),
+            display_name: "Admin".into(),
+            is_admin: true,
+        },
+    );
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn a_request_names_the_library_title_that_holds_it() {
+    let s = setup().await;
+    let d = s.db.db().clone();
+    for sql in [
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lm2', 'More films', 'movies', '/films2', 0)",
+        "INSERT INTO titles_metadata (id, kind, provider, provider_id, title, fetched_at) VALUES ('tm-new', 'movie', 'tmdb', '604', 'New Film', 0)",
+    ] {
+        exec(&d, sql).await;
+    }
+    let store = RequestStore::new(d.clone());
+    // The film and the show are in the requests' libraries; the film is not
+    // in `lm2`, and no library has `tm-new`.
+    let mut show = request("rs", "u-bob", "tm-show", Some(1));
+    show.updated_at = Timestamp(1_700_000_000_004);
+    for (r, at) in [
+        (film_request("rf", "tm-film", "lm", "wanted"), 3),
+        (film_request("r-other", "tm-film", "lm2", "pending"), 2),
+        (film_request("r-new", "tm-new", "lm", "pending"), 1),
+    ] {
+        let mut r = r;
+        r.updated_at = Timestamp(1_700_000_000_000 + at);
+        store.insert(&r).await.unwrap();
+    }
+    store.insert(&show).await.unwrap();
+
+    let (status, body) = get(&s.app, "/api/v1/requests", "u-bob", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let titles: Vec<(&str, &Value)> = body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| (i["id"].as_str().unwrap(), &i["title_id"]))
+        .collect();
+    assert_eq!(
+        titles,
+        vec![
+            ("rs", &json!("sr1")),
+            ("rf", &json!("mv1")),
+            ("r-other", &Value::Null),
+            ("r-new", &Value::Null),
+        ]
+    );
+
+    // One request answers the same.
+    let (_, body) = get(&s.app, "/api/v1/requests/rf", "u-bob", false).await;
+    assert_eq!(body["title_id"], "mv1", "{body}");
+    let (_, body) = get(&s.app, "/api/v1/requests/r-new", "u-bob", false).await;
+    assert_eq!(body["title_id"], Value::Null, "{body}");
+
+    // Approving adds the film to `lm2`: the answer and the list name the new
+    // row, not the film of `lm`.
+    let (status, body) = post_as_admin(&s.app, "/api/v1/admin/requests/r-other/approve").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let added: String = d
+        .query("SELECT id FROM movies WHERE metadata_id = 'tm-film' AND library_id = 'lm2'")
+        .fetch_one(&d)
+        .await
+        .unwrap()
+        .get("id")
+        .unwrap();
+    assert_ne!(added, "mv1");
+    assert_eq!(body["title_id"], added.as_str(), "{body}");
+    let (_, body) = get(&s.app, "/api/v1/requests/r-other", "u-bob", false).await;
+    assert_eq!(body["title_id"], added.as_str(), "{body}");
 }
 
 struct AllowFilmsOnly;

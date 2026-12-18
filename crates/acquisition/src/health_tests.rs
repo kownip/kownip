@@ -165,6 +165,7 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 
@@ -259,6 +260,7 @@ fn grab_request(s: &Setup) -> GrabRequest {
         download_url: Some(format!("{}/get/nzb", s.indexer.fake.url())),
         magnet_url: None,
         info_hash: None,
+        info_url: None,
         size: Some(4 * GIB),
         quality: Some("webdl-1080p".into()),
         target: None,

@@ -18,6 +18,7 @@ import { ReleasesIcon } from './ReleasesIcon'
 import { RequestsIcon } from './RequestsIcon'
 import { SettingsIcon } from './SettingsIcon'
 import { UsersIcon } from './UsersIcon'
+import { VerifyIcon } from './VerifyIcon'
 
 const NAV_ICONS = {
   dashboard: DashboardIcon,
@@ -39,6 +40,7 @@ const NAV_ICONS = {
   settings: SettingsIcon,
   users: UsersIcon,
   apps: AppsIcon,
+  security: VerifyIcon,
 } satisfies Record<string, ComponentType<IconProps>>
 
 export type NavIconName = keyof typeof NAV_ICONS

@@ -1,51 +1,27 @@
 :where(html[data-app="admin"]) {
-  /* The Requests, Releases and Download pages and their settings views. */
+  /* The Requests and Downloads pages and their settings views. */
   .acquisition-page {
     .acq-help, .acq-empty { margin: 0; color: var(--faint); font-size: var(--fs-md); }
-    .acq-mappings { display: grid; gap: var(--gap); margin-top: var(--gap); padding: var(--gap); }
-    .acq-mappings h2 { margin: 0; font-size: var(--fs-lg); }
-    .acq-mapping-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
-    .acq-mapping-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); overflow-wrap: anywhere; }
-    .acq-mapping-form { display: flex; flex-wrap: wrap; gap: 8px; }
-    .acq-mapping-form input {
-      flex: 1 1 140px; min-width: 0; height: var(--control-height); padding: 0 12px;
-      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
-    }
-    /* Release search: one panel. The kind and the profile on top, then one tall row: the title field leads, the
-       short detail fields and the Search button follow. */
-    .acq-search-panel { display: grid; gap: var(--space-md); padding: var(--pad); }
-    .acq-search-form { display: grid; gap: var(--space-md); }
-    .acq-search-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
-    .acq-search-row { display: flex; flex-wrap: wrap; gap: 10px; }
-    .acq-search-row .kow-input { height: var(--field-h); }
-    .acq-search-query { position: relative; display: flex; flex: 1 1 280px; min-width: 0; }
-    .acq-search-query svg { position: absolute; top: 50%; left: 16px; width: var(--icon); height: var(--icon); translate: 0 -50%; color: var(--faint); pointer-events: none; transition: color var(--dur-fast) var(--ease-soft); }
-    .acq-search-query:focus-within svg { color: var(--text); }
-    .acq-search-query .kow-input { flex: 1; padding-left: 46px; font-size: var(--fs-base); }
-    .acq-search-short { flex: 0 1 108px; }
-    .acq-search-id { flex: 0 1 160px; }
-    .acq-search-go { height: var(--field-h); padding-inline: 26px; }
-    .acq-search-note {
-      display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0; padding-top: var(--space-md);
-      border-top: 1px solid var(--surface-faint); color: var(--muted); font-size: var(--fs-sm);
-    }
-    .acq-search-note svg { flex: none; width: var(--icon); height: var(--icon); color: var(--warning); }
-    .acq-search-note span { flex: 1 1 240px; }
-    .acq-search-note a { color: var(--accent); font-weight: 600; text-decoration: none; }
-    .acq-search-note a:hover { text-decoration: underline; }
-    @media (max-width: 760px) {
-      .acq-search-panel { padding: var(--gap); }
-      .acq-search-query { flex-basis: 100%; }
-      .acq-search-short, .acq-search-id { flex: 1 1 0; }
-      .acq-search-go { flex: 1 1 100%; }
-    }
-    .acq-search, .acq-requests { display: grid; gap: var(--gap); }
-    .acq-refused { color: var(--faint); }
+    /* Each Download tab starts the same way: the tab line, a group's space (LineTabs.css), then the summary line (when
+       there is one), then the table or the cards. The tab line is the only rule up there: the table's header is short,
+       so its own rule reads as the table's top, not as a second line under the tabs. */
+    .acq-view .dt.dt-flat thead th { height: 32px; padding-bottom: var(--space-2xs); }
+    .acq-requests { display: grid; gap: var(--gap); }
+    /* A request's title links to its title page when a library holds it. */
+    .acq-requests a.acq-title-link { color: var(--text); text-decoration: none; }
+    .acq-requests a.acq-title-link:hover { text-decoration: underline; text-underline-offset: 3px; }
     .acq-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
     .acq-card-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); overflow-wrap: anywhere; }
-    .acq-cached { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
     .acq-view { display: grid; gap: var(--gap); }
     .acq-more { justify-self: center; }
+    /* A tab's own toolbar (the Blocklist's select mode) is in the tab panel, not under the page title. On a phone it
+       keeps its own row: the phone header (Toolbar.css) would put its icons in the title's row. The floating selection
+       group still floats above the bottom nav. */
+    @media (max-width: 860px) {
+      .acq-view > .toolbar { display: flex; }
+      .acq-view > .toolbar .toolbar-lead { margin: 0; }
+      .acq-view > .toolbar .toolbar-tools { margin-left: auto; }
+    }
     /* Some downloads a link names: a chip with the subject, and × back to the whole queue. A long title wraps. */
     .acq-focus { display: flex; margin: 0; min-width: 0; }
     .acq-focus-chip {
@@ -88,6 +64,8 @@
       tbody td { height: var(--row-h-dense); padding: var(--space-2xs) var(--gap); font-size: var(--fs-sm); vertical-align: middle; }
       .dl-t1, .dl-t2, .dl-t3 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dl-t1 { color: var(--text); font-weight: 500; }
+      /* A link is only as wide as its text, so the empty space beside a title does not open it. */
+      a.dl-t1 { width: fit-content; max-width: 100%; }
       .dl-t2 { color: var(--faint); font-size: var(--fs-xs); }
       :is(td.dl-title, td.dl-when) .dl-t2 { display: none; }
       /* `3x12 (60) · Episode title` on one line. */
@@ -101,8 +79,16 @@
       a.dl-link { text-decoration: none; }
       a.dl-link:hover { text-decoration: underline; text-underline-offset: 3px; }
       a.dl-link:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
-      /* Chips wrap to a new line rather than being cut: a narrow Formats column showed `Repack` as `Repacl`. */
-      .dl-chips { display: flex; flex-wrap: wrap; gap: 4px; min-width: 0; }
+      /* The chips stay on one line, so each row has the same height. A chip that does not fit whole is left out
+         (FormatsCell counts them into a `+N` chip), not cut: a cut chip showed `Repack` as `Repacl`. A left-out chip
+         stays in the row, out of the flow and unseen, so it can still be measured. Only the first chip may be cut, when
+         even it does not fit beside the `+N`. */
+      .dl-chips { position: relative; display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+      .dl-chip { display: flex; flex: none; min-width: 0; }
+      .dl-chip:first-child { flex: 0 1 auto; }
+      .dl-chip > * { flex: 0 1 auto; min-width: 0; }
+      .dl-chips > [data-fit-hidden] { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
+      .dl-more { font-variant-numeric: tabular-nums; }
       :is(.dl-cf, .dl-lang) {
         display: inline-flex; flex: none; align-items: center; gap: 6px; max-width: 100%; height: 22px; padding: 0 8px;
         overflow: hidden; border-radius: var(--radius-control); font-size: var(--fs-xs); white-space: nowrap; text-overflow: ellipsis;
@@ -113,6 +99,8 @@
       .dl-st { display: flex; align-items: center; gap: 8px; min-width: 0; }
       .dl-word { flex: none; color: var(--tone); font-weight: 500; }
       .dl-st .pill { flex: none; }
+      /* A History result's message stays on one line, cut short, so the row keeps its height; the hover text has it whole. */
+      .dl-result .dl-t3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dl-pct { flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
       .dl-bar { display: block; height: 3px; margin-top: 4px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
       .dl-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--dur-base) var(--ease-soft); }
@@ -164,16 +152,6 @@
         :is(td.dl-episode, td.dl-when) .dl-t2::before { content: " · "; }
         td.dl-status { padding-top: var(--space-2xs); }
       }
-    }
-    .acq-request-settings { display: grid; gap: var(--gap); max-width: 720px; }
-    .acq-settings-panel { display: grid; gap: 12px; padding: var(--gap); }
-    .acq-settings-panel h2 { margin: 0; font-size: var(--fs-lg); }
-    .acq-default-list { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
-    .acq-default-list li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--gap); }
-    .acq-default-list label { overflow-wrap: anywhere; }
-    .acq-default-list select {
-      flex: 0 1 260px; min-width: 0; height: var(--control-height); padding: 0 12px;
-      border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text);
     }
   }
   .acq-queue { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }

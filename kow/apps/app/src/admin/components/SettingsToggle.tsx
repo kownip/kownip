@@ -16,7 +16,7 @@ interface SettingsToggleProps {
 }
 
 /** The Settings button on a page's title row (top right). It opens the page's settings view and, while the view is
-    open, closes it again and returns to the page. Library, Requests, Releases and Download use it. */
+    open, closes it again and returns to the page. Library, Requests, Playback and Jobs use it. */
 export function SettingsToggle({ open, page, settings, title }: SettingsToggleProps) {
   const navigate = useNavigate() // outside the portal's wrapper: slideTo takes a full path
   // A phone has the section's icon-only settings button (SectionGear) instead, and its page selector (SectionNav).

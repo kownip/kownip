@@ -26,16 +26,18 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
   useEffect(() => {
     if (!props.exitOnEscape || !props.exit) return
     const exit = props.exit
+    const up = props.up
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
           document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return
       event.preventDefault()
-      if (exit.onSelect) exit.onSelect('keyboard')
+      if (up) up()
+      else if (exit.onSelect) exit.onSelect('keyboard')
       else window.location.href = exit.href
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)
-  }, [props.exitOnEscape, props.exit])
+  }, [props.exitOnEscape, props.exit, props.up])
 
   // The CSS is scoped to this mark, so none of its rules reach the client's other screens.
   useLayoutEffect(() => {

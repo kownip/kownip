@@ -1172,6 +1172,7 @@ impl UsenetHealth {
                         grab.as_ref().and_then(|g| g.info_hash.as_deref()),
                         grab.as_ref().map_or(Protocol::Usenet, |g| g.protocol),
                         grab.as_ref().and_then(|g| g.indexer_id.as_deref()),
+                        grab.as_ref().and_then(|g| g.info_url.as_deref()),
                         grab.as_ref().map(|g| g.id.as_str()),
                         REASON,
                         Timestamp::now(),

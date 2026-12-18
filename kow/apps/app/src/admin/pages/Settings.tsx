@@ -8,11 +8,11 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUESTS_SETTINGS } from '../components/navItems'
+import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUESTS_SETTINGS, SECURITY_PATH } from '../components/navItems'
 import { Attributions } from '../components/Attributions'
 import { SegmentLibraryScopes } from './SegmentScopes'
 import { SegmentSeriesRules, SegmentTitleSearch } from './Segments'
-import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
+import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SECURITY_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
 import { SignInProviders } from './SignInProviders'
@@ -22,6 +22,8 @@ import { HttpsStatus } from './HttpsStatus'
 import { HardwareReport } from './HardwareReport'
 import { StillsUsage } from './StillsUsage'
 import { Sharing } from './Sharing'
+import { Apps } from './Apps'
+import { AccessKeys } from './AccessKeys'
 import { ApiPanel, DiagnosticsPanel } from './SettingsDeveloper'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
@@ -35,18 +37,21 @@ const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The
 /** One area of the page and the rows it shows. */
 type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => ![PLAYBACK_AREAS, LIBRARY_AREAS, JOBS_AREAS, SECURITY_AREAS, OTHER_PAGE_AREAS].some((page) => page.includes(id)))
 
-/** The page of each area that is not on Settings, Playback, Library or Jobs (`OTHER_PAGE_AREAS`). */
-const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS }
+/** The page of each area that is not on Settings, Playback, Library, Jobs or Security (`OTHER_PAGE_AREAS`). */
+const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: `${REQUESTS_SETTINGS}/general` }
 
 /** The areas that draw their own body instead of the rows of moss's list, with the page description where they have
-    their own. Advanced does not hide anything on them, and they show without rows. */
-const OWN_PANELS: Partial<Record<SettingArea, { Panel: ComponentType; lead?: PageLeadId }>> = {
+    their own. Advanced does not hide anything on them, and they show without rows. `ownData`: the panel needs nothing
+    from the settings list, so it shows while the list loads, and when it fails. */
+const OWN_PANELS: Partial<Record<SettingArea, { Panel: ComponentType; lead?: PageLeadId; ownData?: boolean }>> = {
   naming: { Panel: NamingPanel },
   sharing: { Panel: Sharing, lead: 'library.sharing' },
   diagnostics: { Panel: DiagnosticsPanel },
   api: { Panel: ApiPanel },
+  apps: { Panel: Apps, lead: 'security.apps', ownData: true },
+  keys: { Panel: AccessKeys, lead: 'security.keys', ownData: true },
 }
 
 function areaPath(area: SettingArea, params: URLSearchParams) {
@@ -56,6 +61,9 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   if (other) return other
   if (LIBRARY_AREAS.includes(area)) {
     return `${LIBRARY_SETTINGS}/${area}${next.size ? `?${next}` : ''}`
+  }
+  if (SECURITY_AREAS.includes(area)) {
+    return `${SECURITY_PATH}/${area}${next.size ? `?${next}` : ''}`
   }
   if (JOBS_AREAS.includes(area)) {
     return `${JOBS_SETTINGS}${next.size ? `?${next}` : ''}`
@@ -67,12 +75,14 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   return `/settings?${next}`
 }
 
-export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' }) {
+export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' | 'security' }) {
   const [params] = useSearchParams()
   if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library routeBase={LIBRARY_SETTINGS} titleAction={<LibrarySettingsToggle open />} />
+  if (scope === 'security') return <SettingsPage title="Security" areas={SECURITY_AREAS} keepTabs routeBase={SECURITY_PATH} lead="security" />
   const area = params.get('area')?.toLowerCase()
   if (area === 'libraries' || area === 'defaults') return <Navigate to={areaPath('defaults', params)} replace />
-  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks' || area === 'segments') {
+  // Sign-in is a tab of the Security page now.
+  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks' || area === 'segments' || area === 'signin') {
     return <Navigate to={areaPath(area, params)} replace />
   }
   return <SettingsPage title="Settings" areas={SETTINGS_AREAS} />
@@ -107,10 +117,14 @@ export function JobsSettings() {
   )
 }
 
-function SettingsPage({ title, areas, library = false, routeBase, section, titleAction }: {
+function SettingsPage({ title, areas, library = false, keepTabs = false, routeBase, section, titleAction, lead: leadId = 'settings' }: {
   title: string
   areas: readonly SettingArea[]
   library?: boolean
+  /** Every tab shows, also one with no visible rows (as on Library). */
+  keepTabs?: boolean
+  /** The page's own description. Without it the lead counts the settings that can be changed, then the Settings one. */
+  lead?: PageLeadId
   /** Each tab is a route under this path (`/library/settings/naming`), so the side rail can list the tabs. Without it
       the tab is `?area=`. */
   routeBase?: string
@@ -119,7 +133,7 @@ function SettingsPage({ title, areas, library = false, routeBase, section, title
   titleAction?: ReactNode
 }) {
   const hasTabs = areas.length > 1
-  const keepEmpty = library || !hasTabs
+  const keepEmpty = library || keepTabs || !hasTabs
   const settingsQ = useSettings()
   const patch = usePatchSettings()
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -474,9 +488,11 @@ function SettingsPage({ title, areas, library = false, routeBase, section, title
     )
   }
 
-  const loading = settingsQ.isPending
-  const failed = settingsQ.isError && !settingsQ.data
-  const ownLead = open && OWN_PANELS[open.id]?.lead
+  // A tab with data of its own does not wait for the settings list.
+  const ownData = !!open && !!OWN_PANELS[open.id]?.ownData
+  const loading = settingsQ.isPending && !ownData
+  const failed = settingsQ.isError && !settingsQ.data && !ownData
+  const ownLead = (open && OWN_PANELS[open.id]?.lead) ?? (leadId === 'settings' ? undefined : leadId)
   const lead = PAGE_LEADS[ownLead ?? 'settings']
 
   return (
@@ -488,7 +504,7 @@ function SettingsPage({ title, areas, library = false, routeBase, section, title
         actions={titleAction}
         phoneActions={titleAction && <SectionGear page={library ? LIBRARY_PATH : section ?? JOBS_PATH} />}
       >
-        {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
+        {settingsQ.data && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </PageHeader>
 
       {loading ? (

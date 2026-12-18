@@ -7,10 +7,11 @@ import { FormNotice } from './ModalForm'
 /** A refusal from kownip for a client form: the text, and the field it is about when it names one. */
 export interface Refusal { field?: string; text: string }
 
-/** What a test says about a folder the client reports; a built-in engine runs inside kownip, so a path mapping never applies to it. */
+/** What a test says about a folder the client reports. A built-in engine runs inside kownip, so a path mapping never
+    applies to it; another program's folder is mapped in the Path mappings section of its own dialog. */
 export function folderNote(readable: boolean, builtin: boolean): string {
   if (readable) return 'kownip can read it'
-  return builtin ? 'kownip cannot open its own download folder; check the disk and folder permissions' : 'kownip cannot read it; add a remote path mapping'
+  return builtin ? 'kownip cannot open its own download folder; check the disk and folder permissions' : 'kownip cannot read it; map the folder in Path mappings'
 }
 
 /** The text of a 409 `client_in_use`: which indexers and how many open requests send their downloads here. */

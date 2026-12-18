@@ -167,7 +167,7 @@
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */
   --drawer-w: 460px;
   --set-page-w: 1200px;             /* a settings page (.kow-set-page): its widest, centred on a wide screen */
-  --data-page-w: 1560px;            /* a page of figures and charts (Insights): its widest, centred on a wide screen */
+  --admin-page-w: 1560px;           /* an admin page's body (SystemShell.css): its widest, centred on a wide screen */
   --title-list-w: 1440px;           /* a title page's season chips and episode rows: their widest, centred on a wide screen */
   --title-top-w: 2200px;            /* a title page's top section (Back, breadcrumbs, hero text and buttons): its widest, centred; wider than the list */
   --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */

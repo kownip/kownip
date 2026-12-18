@@ -90,6 +90,47 @@ const TORZNAB: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 </rss>"#;
 
 #[test]
+fn page_url_keeps_only_http_and_https() {
+    assert_eq!(
+        page_url("https://indexer.example/details/abc123#comments").as_deref(),
+        Some("https://indexer.example/details/abc123#comments")
+    );
+    assert_eq!(
+        page_url("  HTTP://Indexer.Example/details/1 ").as_deref(),
+        Some("http://indexer.example/details/1")
+    );
+    for raw in [
+        "javascript:alert(1)",
+        "JavaScript:alert(1)",
+        " javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "vbscript:msgbox",
+        "ftp://indexer.example/x",
+        "//indexer.example/details/1",
+        "/details/1",
+        "details",
+        "",
+    ] {
+        assert_eq!(page_url(raw), None, "{raw:?}");
+    }
+}
+
+#[test]
+fn a_feed_item_keeps_only_a_web_page_as_its_info_url() {
+    let items = parse_results(NEWZNAB).unwrap();
+    assert_eq!(
+        items[0].info_url.as_deref(),
+        Some("https://indexer.example/details/abc123#comments")
+    );
+    let hostile = NEWZNAB.replace(
+        "<comments>https://indexer.example/details/abc123#comments</comments>",
+        "<comments>javascript:alert(document.cookie)</comments>",
+    );
+    let items = parse_results(&hostile).unwrap();
+    assert_eq!(items[0].info_url, None);
+}
+
+#[test]
 fn an_error_document_is_an_indexer_error() {
     let err = parse_results(r#"<error code="100" description="Incorrect user credentials"/>"#)
         .unwrap_err();
