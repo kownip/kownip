@@ -473,8 +473,7 @@ async fn a_fetch_the_provider_is_sending_outlives_a_seek_away() {
 /// The remux steps back at each segment to re-read its start: by about 325 KB at
 /// 2.4 Mbit/s and up to 2.3 MB at 16 Mbit/s, measured on its reads. With production-sized
 /// articles (700 KiB) the short one lands in the segment held from before, and the long
-/// one leaves the window: the read-ahead the provider is already sending lands in the
-/// cache rather than being asked for again.
+/// one reads a few segments again, from the cache, in front of the read-ahead.
 #[tokio::test]
 async fn the_remux_stepping_back_asks_for_no_article_again() {
     const ARTICLE: usize = 700 << 10;
@@ -510,6 +509,59 @@ async fn the_remux_stepping_back_asks_for_no_article_again() {
 
     let asked = requests(&server, &corpus.articles);
     assert_eq!(asked, [1; ARTICLES], "each article once: {asked:?}");
+}
+
+/// The remux reads each segment of the film in one go, a second of film past its end, and
+/// starts the next one back where that one's film ends. Those steps back keep the
+/// read-ahead, with and without a cache: it reaches a whole window past the reader as it
+/// does for one that never steps back. Before, each was a seek away: it dropped the
+/// fetches not on the wire yet and opened a new window, 8 articles long.
+#[tokio::test]
+async fn the_remux_stepping_back_keeps_its_read_ahead() {
+    const SEGMENT: usize = 20;
+    const BACK: usize = 6;
+    const SEGMENTS: usize = 6;
+    let opts = ReaderOpts::playback();
+    let read = SEGMENTS * SEGMENT + BACK;
+    let corpus = Corpus::generate(1031, read + 2 * opts.max_ahead, ARTICLE_SIZE);
+    for cached in [true, false] {
+        let server = LoopbackServer::start(corpus.articles.clone())
+            .await
+            .unwrap();
+        let (client, layout) = setup(&corpus, &[&server]);
+        let mut remux = SegmentReader::new(client, layout, opts, budget());
+        if cached {
+            remux = remux.with_cache(Arc::new(Cache::new(corpus.data.len() as u64)));
+        }
+        for segment in 0..SEGMENTS {
+            let at = segment * SEGMENT * ARTICLE_SIZE;
+            remux.seek(SeekFrom::Start(at as u64)).await.unwrap();
+            let mut buf = vec![0; (SEGMENT + BACK) * ARTICLE_SIZE];
+            remux.read_exact(&mut buf).await.unwrap();
+            assert!(buf == corpus.data[at..at + buf.len()], "segment {segment}");
+        }
+        // The reader is done with every article before `read`.
+        let reached = read + opts.max_ahead;
+        until(
+            Duration::from_secs(5),
+            "the read-ahead reaches a whole window past the reader",
+            || requests(&server, &corpus.articles)[read..reached] == [1; 64],
+        )
+        .await;
+        let asked = requests(&server, &corpus.articles);
+        assert_eq!(
+            asked[reached..].iter().sum::<usize>(),
+            0,
+            "and no further: {asked:?}"
+        );
+        if cached {
+            assert_eq!(asked[..read], vec![1; read], "each article once");
+        }
+
+        // Back to the start of the film, further than the window is long, is a seek away.
+        read_article(&mut remux, &corpus.data, 0).await;
+        assert_eq!(remux.ahead(), opts.initial_ahead + 1, "a new window");
+    }
 }
 
 /// A file of `articles` articles posted as `prefix`, and its layout.
@@ -919,6 +971,7 @@ fn the_cache_lets_go_of_what_no_reader_will_read_first() {
             file: Arc::clone(&file),
             start: index * SIZE,
             end: (index + 1) * SIZE,
+            opening: false,
         })
     };
     let body = || bytes::Bytes::from(vec![0; SIZE as usize]);
@@ -959,4 +1012,92 @@ fn the_cache_lets_go_of_what_no_reader_will_read_first() {
     );
     let stats = cache.stats();
     assert_eq!((stats.memory_items, stats.memory_bytes), (4, 4 * SIZE));
+}
+
+/// What opened a file stays while somebody reads it: it goes after what no reader needs
+/// and before what a reader is on its way to, and like anything else once the file is
+/// closed. Only the first articles open a file: not what a reader reads on past its
+/// opening window, nor where a later reader starts.
+#[tokio::test]
+async fn what_opened_a_file_is_kept_while_it_is_read() {
+    const OPENING: usize = 8;
+    let (data, articles, layout) = posted("film", 1032, 128);
+    let (other_data, other_articles, other_layout) = posted("other", 1033, 128);
+    let server = LoopbackServer::start([articles.clone(), other_articles].concat())
+        .await
+        .unwrap();
+    let client = testkit::client_timed(&[&server], 4, Duration::from_secs(5));
+    let cache = Arc::new(Cache::new(64 * ARTICLE_SIZE as u64));
+    let reader = |layout: &Arc<Layout>| {
+        SegmentReader::new(
+            Arc::clone(&client),
+            Arc::clone(layout),
+            playback(OPENING),
+            budget(),
+        )
+        .with_cache(Arc::clone(&cache))
+    };
+
+    // The index at the end, then the film from its head, past the memory's bound.
+    let last = articles.len() - 1;
+    let mut play = reader(&layout);
+    read_article(&mut play, &data, last).await;
+    for index in 0..100 {
+        read_article(&mut play, &data, index).await;
+    }
+    // A seek: a new reader opens the film again, as a new ffmpeg does.
+    let mut opens = reader(&layout);
+    for index in [0, 1, last] {
+        read_article(&mut opens, &data, index).await;
+    }
+    for index in [0, 1, last] {
+        assert_eq!(fetched(&server, &articles, index..index + 1), 1, "{index}");
+    }
+    assert!(
+        !cache.holds(&articles[3 * OPENING].message_id),
+        "what the film played goes"
+    );
+
+    // Closed, the film makes room for another.
+    drop((play, opens));
+    let mut other = reader(&other_layout);
+    for index in 0..100 {
+        read_article(&mut other, &other_data, index).await;
+    }
+    assert!(!cache.holds(&articles[0].message_id), "nobody reads it");
+}
+
+/// A reader that steps back claims what it steps back into, also beside a stream that a
+/// seek left behind after a long run: that one claims as much again as it had read, and
+/// the articles the others read past it are the last it would reach. Before, those went
+/// first, and the remux asked the provider again at every segment.
+#[tokio::test]
+async fn a_remux_steps_back_into_the_cache_beside_a_stream_a_seek_left() {
+    const SEGMENT: usize = 10;
+    const BACK: usize = 3;
+    let (data, articles, layout) = posted("film", 1034, 256);
+    let server = LoopbackServer::start(articles.clone()).await.unwrap();
+    let client = testkit::client_timed(&[&server], 4, Duration::from_secs(5));
+    let cache = Arc::new(Cache::new(32 * ARTICLE_SIZE as u64));
+    let reader = || {
+        SegmentReader::new(
+            Arc::clone(&client),
+            Arc::clone(&layout),
+            playback(8),
+            budget(),
+        )
+        .with_cache(Arc::clone(&cache))
+    };
+    let mut left = reader();
+    for index in 0..110 {
+        read_article(&mut left, &data, index).await;
+    }
+    let mut remux = reader();
+    for segment in 13..20 {
+        for index in segment * SEGMENT..(segment + 1) * SEGMENT + BACK {
+            read_article(&mut remux, &data, index).await;
+        }
+    }
+    let asked = requests(&server, &articles);
+    assert_eq!(asked[130..203], [1; 73], "each article once: {asked:?}");
 }

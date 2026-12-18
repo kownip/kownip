@@ -534,7 +534,10 @@ const LONG_CACHE: u64 = 16 << 20;
 /// remuxed, audio transcoded. The remux and the audio run's ffmpeg both read the
 /// interleaved film, a few segments apart; the provider is asked for each article once,
 /// before and after the seek. Before, the memory kept a body read once for about 3% of
-/// its size once full, so the second reader fetched every article again.
+/// its size once full, so the second reader fetched every article again; and the seek's new
+/// ffmpeg fetched the head and the Cues again, gone as no reader was on its way there (26
+/// and 2 articles). In articles this small it still reads ahead a few articles past what
+/// opened the film, never as many as an opening window.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_long_play_with_a_transcode_fetches_each_article_once() {
     let Some(ffmpeg) = ffmpeg() else {
@@ -576,12 +579,12 @@ async fn a_long_play_with_a_transcode_fetches_each_article_once() {
         rig.articles.len()
     );
     assert!(
-        all - distinct <= distinct / 20,
-        "{all} fetches for {distinct} articles: the readers fetched each other's again"
+        all - distinct < OPENING,
+        "{all} fetches for {distinct} articles: more again than an opening window"
     );
-    assert!(
-        after - after_distinct <= after_distinct / 20,
-        "after the seek, {after} fetches for {after_distinct} articles"
+    assert_eq!(
+        after, after_distinct,
+        "after the seek, each article once, the Cues too"
     );
 }
 
