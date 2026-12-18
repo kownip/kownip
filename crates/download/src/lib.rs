@@ -478,7 +478,7 @@ impl std::fmt::Debug for GrabSource {
             GrabSource::Url(_) => f.write_str("Url([redacted])"),
             GrabSource::File { file_name, bytes } => {
                 // `Name{{password}}.nzb` holds the post's password.
-                let file_name = moss_usenet::password::split_name(file_name).0;
+                let file_name = crate::engine_usenet::split_name(file_name).0;
                 write!(f, "File({file_name:?}, {} bytes)", bytes.len())
             }
             GrabSource::Magnet(_) => f.write_str("Magnet([redacted])"),

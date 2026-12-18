@@ -16,9 +16,9 @@ pub mod outbound;
 #[cfg(test)]
 mod tests;
 
+use crate::engine_usenet::split_name;
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Protocol, Release};
-use moss_usenet::password::split_name;
 
 pub use client::{fetch_caps, fetch_results, FetchError};
 pub use feed::{parse_caps, parse_results, parse_total, ParseError};

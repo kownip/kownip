@@ -32,7 +32,7 @@ cd "$root"
 engine=crates/usenet
 simd=$engine/src/yenc/simd.rs
 vod_test_unsafe=(crates/vod/src/alloc_count.rs crates/vod/src/test_support/mod.rs)
-public='nntp|nzb|yenc|layout|reader|archive|plan|testkit'
+public='nntp|nzb|yenc|layout|reader|archive|plan|password|unpack|testkit'
 status=0
 
 fail() {
