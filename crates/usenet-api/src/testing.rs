@@ -346,3 +346,29 @@ pub(crate) async fn web(answers: HashMap<&'static str, Page>) -> u16 {
     tokio::spawn(async move { axum::serve(listener, app).await });
     port
 }
+
+/// A compressed 7z archive of `files`.
+pub(crate) fn compressed(files: &[(&str, &[u8])]) -> Vec<u8> {
+    let out = std::io::Cursor::new(Vec::new());
+    let mut writer = sevenz_rust2::ArchiveWriter::new(out).expect("archive");
+    for (name, data) in files {
+        let entry = sevenz_rust2::ArchiveEntry::new_file(name);
+        writer
+            .push_archive_entry(entry, Some(*data))
+            .expect("member");
+    }
+    writer.finish().expect("archive").into_inner()
+}
+
+/// An archive that only the password `secret` opens, and its `Movie.mkv`.
+pub(crate) fn locked() -> (Vec<u8>, Vec<u8>) {
+    let archive = std::fs::read(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../usenet/src/archive/testdata/movie-encrypted-headers.7z"
+    ));
+    let mut movie: Vec<u8> = (0..9_001u32)
+        .map(|i| 7u8.wrapping_add(((i * 13 + i / 251) % 241) as u8))
+        .collect();
+    movie[..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]);
+    (archive.expect("the fixture"), movie)
+}

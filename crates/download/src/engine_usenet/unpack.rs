@@ -46,6 +46,12 @@ const AHEAD_BYTES: u64 = 64 << 20;
 /// The first bytes of a PAR2 file, whatever it is called.
 const PAR2_MAGIC: &[u8] = b"PAR2\0PKT";
 
+/// The step a job shows while its PAR2 files are read and its files repaired.
+pub const REPAIRING_STEP: &str = "Repairing";
+
+/// The step a job shows while its archives are unpacked.
+pub const EXTRACTING_STEP: &str = "Extracting";
+
 /// What a job on this way is doing now.
 #[derive(Clone)]
 pub(super) enum Unpacking {
@@ -60,8 +66,8 @@ impl Unpacking {
     pub(super) fn step(&self) -> Option<(&'static str, u8)> {
         match self {
             Unpacking::Fetching => None,
-            Unpacking::Repairing(control) => Some(("Repairing", control.percent())),
-            Unpacking::Extracting(control) => Some(("Extracting", control.percent())),
+            Unpacking::Repairing(control) => Some((REPAIRING_STEP, control.percent())),
+            Unpacking::Extracting(control) => Some((EXTRACTING_STEP, control.percent())),
         }
     }
 }

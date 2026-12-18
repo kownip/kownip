@@ -4,7 +4,9 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{json, Map, Value as Json};
 
-use moss_download::engine_usenet::{JobState, UsenetSnapshot};
+use moss_download::engine_usenet::{
+    JobSnapshot, JobState, UsenetSnapshot, EXTRACTING_STEP, REPAIRING_STEP,
+};
 
 use super::{Params, Refused, VERSION};
 use crate::jobs::{Job, Jobs, DEFAULT_CATEGORY};
@@ -200,7 +202,7 @@ impl Filter {
             wanted.is_empty() || wanted.iter().any(|w| w.eq_ignore_ascii_case(it))
         };
         one_of(&self.categories, category(job))
-            && one_of(&self.statuses, state(job))
+            && one_of(&self.statuses, state(&job.entry.job))
             && one_of(&self.ids, job.id())
             && job.entry.job.name.to_lowercase().contains(&self.search)
     }
@@ -214,10 +216,26 @@ impl Filter {
     }
 }
 
-/// SABnzbd's word for what `job` is doing.
-fn state(job: &Job) -> &'static str {
-    match job.entry.job.state {
-        JobState::Waiting if job.entry.job.is_paused() => "Paused",
+/// SABnzbd's word for the work on the disk that `job` is doing: the post is there.
+fn disk_work(job: &JobSnapshot) -> Option<&'static str> {
+    if job.state != JobState::Checking {
+        return None;
+    }
+    match job.step.as_deref() {
+        Some(REPAIRING_STEP) => Some("Repairing"),
+        Some(EXTRACTING_STEP) => Some("Extracting"),
+        _ => None,
+    }
+}
+
+/// SABnzbd's word for what `job` is doing. Sonarr and Radarr know these words only: a
+/// job that waits for its turn among the active ones, or for a provider, is "Queued".
+fn state(job: &JobSnapshot) -> &'static str {
+    if let Some(work) = disk_work(job) {
+        return work;
+    }
+    match job.state {
+        JobState::Waiting if job.is_paused() => "Paused",
         JobState::Waiting => "Queued",
         JobState::Checking => "Checking",
         JobState::Downloading => "Downloading",
@@ -278,10 +296,15 @@ fn mib(bytes: u64) -> String {
     format!("{:.2}", bytes as f64 / MIB)
 }
 
-/// The size of `job` and what is left of it. While it is checked, all is left.
-fn sizes(job: &Job) -> (u64, u64) {
-    let total = job.entry.job.total_bytes.unwrap_or(0);
-    (total, job.entry.job.remaining_bytes.unwrap_or(total))
+/// The size of `job` and what is left to download of it: all while it is checked,
+/// nothing while it is repaired or unpacked.
+fn sizes(job: &JobSnapshot) -> (u64, u64) {
+    let total = job.total_bytes.unwrap_or(0);
+    let left = match disk_work(job) {
+        Some(_) => 0,
+        None => job.remaining_bytes.unwrap_or(total),
+    };
+    (total, left)
 }
 
 /// `queue`.
@@ -292,17 +315,17 @@ pub(super) async fn queue(jobs: &Jobs, filter: &Filter) -> Result<Json, Refused>
     let totals = Totals::of(jobs).await;
     let (total, left) = found
         .iter()
-        .map(sizes)
+        .map(|job| sizes(&job.entry.job))
         .fold((0, 0), |sum, (total, left)| (sum.0 + total, sum.1 + left));
     let slots: Vec<Json> = filter
         .page(&found)
         .map(|(index, job)| {
-            let (total, left) = sizes(job);
+            let (total, left) = sizes(&job.entry.job);
             let done = (total.saturating_sub(left) * 100).checked_div(total);
             json!({
                 "index": index,
                 "nzo_id": job.id(),
-                "status": state(job),
+                "status": state(&job.entry.job),
                 "filename": job.entry.job.name,
                 "cat": category(job),
                 "priority": "Normal",
@@ -364,12 +387,12 @@ pub(super) async fn history(jobs: &Jobs, filter: &Filter) -> Result<Json, Refuse
         .page(&found)
         .map(|(_, job)| {
             let entry = &job.entry.job;
-            let (total, _) = sizes(job);
+            let (total, _) = sizes(&job.entry.job);
             let ended = entry.finished_at.unwrap_or(entry.added_at);
             let took = ended.duration_since(entry.added_at);
             json!({
                 "nzo_id": job.id(),
-                "status": state(job),
+                "status": state(&job.entry.job),
                 "name": entry.name,
                 "nzb_name": format!("{}.nzb", entry.name),
                 "category": category(job),
@@ -445,7 +468,7 @@ pub(super) async fn delete_finished(
     let mut found = finished(jobs).await?;
     match ids[0].to_ascii_lowercase().as_str() {
         special @ ("all" | "completed" | "failed") => found.retain(|job| {
-            (special == "all" || state(job).eq_ignore_ascii_case(special))
+            (special == "all" || state(&job.entry.job).eq_ignore_ascii_case(special))
                 && job.entry.job.name.to_lowercase().contains(&filter.search)
         }),
         _ => found.retain(|job| ids.iter().any(|id| id == job.id())),
@@ -459,7 +482,52 @@ pub(super) async fn delete_finished(
 
 #[cfg(test)]
 mod tests {
+    use moss_download::engine_usenet::{QUEUED_DOWNLOAD_STEP, QUEUED_STEP, WAITING_STEP};
+
     use super::*;
+
+    /// The words are members of Sonarr's and Radarr's `SabnzbdDownloadStatus`, which
+    /// fails on any other.
+    #[test]
+    fn each_state_of_a_job_is_a_word_sonarr_knows() {
+        let job = |state, step: Option<&str>| JobSnapshot {
+            id: "j".into(),
+            name: "Show".into(),
+            category: "tv".into(),
+            state,
+            step: step.map(str::to_string),
+            step_percent: None,
+            total_bytes: Some(100),
+            remaining_bytes: None,
+            rate_bytes_per_second: None,
+            eta_seconds: None,
+            articles_done: 0,
+            articles_missing: 0,
+            message: None,
+            added_at: SystemTime::UNIX_EPOCH,
+            finished_at: None,
+        };
+        for (is, step, word, left) in [
+            (JobState::Waiting, Some("Paused"), "Paused", 100),
+            (JobState::Waiting, Some(QUEUED_STEP), "Queued", 100),
+            (JobState::Waiting, Some(QUEUED_DOWNLOAD_STEP), "Queued", 100),
+            (JobState::Waiting, Some(WAITING_STEP), "Queued", 100),
+            (
+                JobState::Checking,
+                Some("Checking articles"),
+                "Checking",
+                100,
+            ),
+            (JobState::Checking, Some("Repairing"), "Repairing", 0),
+            (JobState::Checking, Some("Extracting"), "Extracting", 0),
+            (JobState::Downloading, None, "Downloading", 100),
+            (JobState::Completed, None, "Completed", 100),
+            (JobState::Failed, None, "Failed", 100),
+        ] {
+            let job = job(is, step);
+            assert_eq!((state(&job), sizes(&job)), (word, (100, left)), "{step:?}");
+        }
+    }
 
     #[test]
     fn times_and_sizes_read_as_sabnzbd_writes_them() {

@@ -8,6 +8,9 @@
 //!   job; `<category>` must be one other apps may use. The NZBs of the default
 //!   category are in `/dav/nzbs/` itself.
 //!
+//! The password of a post can be in the name of its NZB (`Name{{password}}.nzb`); the
+//! share lists the NZB without it.
+//!
 //! An upload does not replace: a name that a job has is 409, so a client that
 //! sends its file again adds no second job. Nothing else changes a job here.
 
@@ -31,7 +34,7 @@ use moss_vodengine::storage::stream::{
     CheckError, OnDemand, OpenError, Opener, Stream, Unavailable,
 };
 
-use crate::jobs::{AddError, Job, Jobs, Taken, DEFAULT_CATEGORY, MAX_NZB};
+use crate::jobs::{without_password, AddError, Job, Jobs, Taken, DEFAULT_CATEGORY, MAX_NZB};
 
 /// The folder of completed jobs under `/dav/`.
 pub const CONTENT: &str = "content";
@@ -115,33 +118,40 @@ impl Content {
     }
 }
 
-/// The version of file `index` of `job`: a job's files do not change.
-fn version(job: &Job, index: usize) -> String {
-    format!("{}-{index}", job.id())
+/// The id of the file of `job` at `path`.
+fn file_id(job: &Job, path: &str) -> String {
+    format!("{}/{path}", job.id())
 }
 
-/// What a PROPFIND lists of file `index` of `job`, at `path`.
-fn file_props(job: &Job, index: usize, file: &JobFile, path: Vec<String>) -> Props {
+/// The version of the file of `job` at `path`: a job's files do not change. An entity
+/// tag holds ASCII only.
+fn version(job: &Job, path: &str) -> String {
+    let path: String = url::form_urlencoded::byte_serialize(path.as_bytes()).collect();
+    format!("{}-{path}", job.id())
+}
+
+/// What a PROPFIND lists of `file` of `job`, at `path`.
+fn file_props(job: &Job, file: &JobFile, path: Vec<String>) -> Props {
     let name = path.last().map_or("", String::as_str);
     Props {
         collection: false,
         size: Some(file.size),
         content_type: Some(bytes::content_type(name)),
         modified: Some(modified(job)),
-        etag: bytes::etag(&version(job, index)),
+        etag: bytes::etag(&version(job, &file.path)),
         path,
     }
 }
 
-/// The folder or file of `job` at `inner` (its path in the job), listed at `path`.
-fn in_job(job: &Job, path: &[String], inner: &[String]) -> Option<Resource> {
+/// The folder or file at `inner` in `job`, which has `files`, listed at `path`.
+fn in_job(job: &Job, files: &[JobFile], path: &[String], inner: &[String]) -> Option<Resource> {
     let wanted = inner.join("/");
     let mut children: Vec<Props> = Vec::new();
-    for (index, file) in job.entry.files.iter().enumerate() {
+    for file in files {
         if file.path == wanted {
             return Some(Resource::File {
-                props: file_props(job, index, file, path.to_vec()),
-                id: format!("{}/{index}", job.id()),
+                props: file_props(job, file, path.to_vec()),
+                id: file_id(job, &file.path),
             });
         }
         let below = match wanted.as_str() {
@@ -153,7 +163,7 @@ fn in_job(job: &Job, path: &[String], inner: &[String]) -> Option<Resource> {
         };
         match below.map(|below| below.split_once('/').ok_or(below)) {
             None => {}
-            Some(Err(name)) => children.push(file_props(job, index, file, child(path, name))),
+            Some(Err(name)) => children.push(file_props(job, file, child(path, name))),
             Some(Ok((name, _))) => {
                 let at = child(path, name);
                 if !children.iter().any(|c| c.path == at) {
@@ -187,20 +197,26 @@ impl Root for Content {
                 .collect();
             return Ok((!children.is_empty()).then(|| folder(path, children)));
         };
-        Ok(jobs
-            .find(|job| job.folder == *name)
-            .and_then(|job| in_job(job, path, inner)))
+        let Some(job) = jobs.find(|job| job.folder == *name) else {
+            return Ok(None);
+        };
+        Ok(in_job(job, &job.files().await?, path, inner))
     }
 
     async fn read(&self, _holder: &Holder, id: &str, request: Request) -> Response {
         let method = request.method().clone();
         let jobs = self.complete().await;
-        let found = id.split_once('/').and_then(|(job, index)| {
-            let index: usize = index.parse().ok()?;
-            let job = jobs.iter().find(|j| j.id() == job)?;
-            Some((job, index, job.entry.files.get(index)?))
-        });
-        let Some((job, index, file)) = found else {
+        let found = id
+            .split_once('/')
+            .and_then(|(job, path)| Some((jobs.iter().find(|j| j.id() == job)?, path)));
+        let Some((job, path)) = found else {
+            return text_page(StatusCode::NOT_FOUND, &method);
+        };
+        let files = match job.files().await {
+            Ok(files) => files,
+            Err(e) => return internal("read the folder of a download", e.as_ref(), &method),
+        };
+        let Some(file) = files.iter().find(|file| file.path == path) else {
             return text_page(StatusCode::NOT_FOUND, &method);
         };
         let (stream, opener) = if job.entry.on_demand {
@@ -221,7 +237,7 @@ impl Root for Content {
         };
         let loose = Loose {
             id: id.to_string(),
-            version: version(job, index),
+            version: version(job, &file.path),
             at: Located {
                 root: job.entry.folder.display().to_string(),
                 rel: file.path.clone(),
@@ -357,10 +373,12 @@ impl Root for Nzbs {
             [category, name] => (category.as_str(), name),
             _ => return Ok(None),
         };
+        // An app looks for what it uploaded under the name it gave.
+        let (name, _) = without_password(name);
         let at = &path[..path.len() - 1];
         Ok(nzbs(category, at)
             .into_iter()
-            .find(|(props, _)| props.path.last() == Some(name))
+            .find(|(props, _)| props.path.last() == Some(&name))
             .map(|(props, id)| Resource::File { props, id }))
     }
 
@@ -412,7 +430,7 @@ impl Root for Nzbs {
         };
         let added = self
             .jobs
-            .add(nzb.into(), name, category, Taken::Refuse)
+            .add(nzb.into(), name, None, category, Taken::Refuse)
             .await;
         match added {
             Ok(_) => text_page(StatusCode::CREATED, &method),

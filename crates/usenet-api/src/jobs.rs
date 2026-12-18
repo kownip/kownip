@@ -18,7 +18,8 @@ use moss_acquisition::clients::store::{Store as ClientStore, Stored};
 use moss_acquisition::grab::{self, client_order, FetchedNzb, GrabError};
 use moss_acquisition::tags;
 use moss_download::engine_usenet::{
-    safe, DownloaderConfig, JobEntry, JobState, UsenetRuntime, UsenetRuntimes,
+    files_in, safe, split_name, DownloaderConfig, JobEntry, JobFile, JobState, Passwords,
+    UsenetRuntime, UsenetRuntimes,
 };
 use moss_download::indexer::Outbound;
 use moss_download::ClientKind;
@@ -107,6 +108,19 @@ impl Job {
     /// Whether its files are there.
     pub fn is_complete(&self) -> bool {
         self.entry.job.state == JobState::Completed
+    }
+
+    /// Its files: none until the check is over. Those of a post that was unpacked are
+    /// the ones in its folder, once it is complete.
+    pub async fn files(&self) -> Result<Vec<JobFile>, Error> {
+        if !self.entry.unpacked {
+            return Ok(self.entry.files.clone());
+        }
+        if !self.is_complete() {
+            return Ok(Vec::new());
+        }
+        let folder = self.entry.folder.clone();
+        Ok(tokio::task::spawn_blocking(move || files_in(&folder)).await??)
     }
 
     /// Where another app finds its files: its folder on disk, or its folder in
@@ -260,14 +274,21 @@ impl Jobs {
 
     /// Adds `nzb` as a job named `name` (an `.nzb` ending is dropped) in
     /// `category`, one of [`Self::categories`] or [`DEFAULT_CATEGORY`], and
-    /// returns its id.
+    /// returns its id. The post's archives are tried with `password` and with the one
+    /// of a `name{{password}}`, which is cut off before the name is used.
     pub async fn add(
         &self,
         nzb: Vec<u8>,
         name: &str,
+        password: Option<&str>,
         category: &str,
         taken: Taken,
     ) -> Result<String, AddError> {
+        let (name, in_name) = without_password(name);
+        let mut passwords = Passwords::default();
+        for password in [password, in_name.as_deref()].into_iter().flatten() {
+            passwords.push(password);
+        }
         let offered = self.categories().await.map_err(AddError::Failed)?;
         if category != DEFAULT_CATEGORY && !offered.iter().any(|c| c == category) {
             return Err(AddError::UnknownCategory);
@@ -282,7 +303,7 @@ impl Jobs {
 
         let _adding = self.adding.lock().await;
         let name = self
-            .free_name(&job_name(name), category, on_demand, taken)
+            .free_name(&job_name(&name), category, on_demand, taken)
             .await?;
         let downloader = self
             .downloaders
@@ -294,7 +315,8 @@ impl Jobs {
         // It parses the whole NZB.
         let added = tokio::task::spawn_blocking(move || {
             let engine = downloader.engine();
-            engine.add(&nzb, &name, &category, on_demand, connection.verify)
+            let verify = connection.verify;
+            engine.add_with(&nzb, &name, passwords, &category, on_demand, verify)
         });
         added
             .await
@@ -392,6 +414,20 @@ fn is_category(name: &str) -> bool {
         && !RESERVED.iter().any(|r| name.eq_ignore_ascii_case(r))
 }
 
+/// `name` without its `{{password}}`, and the password. The braces can be
+/// percent-encoded: the name may be the end of a link.
+pub(crate) fn without_password(name: &str) -> (String, Option<String>) {
+    let plain = split_name(name);
+    if plain.1.is_some() {
+        return plain;
+    }
+    let decoded = percent_encoding::percent_decode_str(name).decode_utf8_lossy();
+    match split_name(&decoded) {
+        (name, Some(password)) => (name, Some(password)),
+        _ => plain,
+    }
+}
+
 /// The job name in the file name `name`: without `.nzb` (and `.gz`), safe as
 /// one folder name.
 fn job_name(name: &str) -> String {
@@ -423,6 +459,23 @@ mod tests {
             split_categories(" tv, movies,,TV, .jobs, Patches, a/b, *, default, anime "),
             ["tv", "movies", "anime"]
         );
+    }
+
+    #[test]
+    fn the_password_of_a_name_is_cut_off_also_when_it_is_encoded() {
+        for (name, clean, password) in [
+            ("Show{{a/b}}.nzb", "Show.nzb", Some("a/b")),
+            (
+                "Show%7B%7Bs%C3%A9cret%7D%7D.nzb",
+                "Show.nzb",
+                Some("sécret"),
+            ),
+            ("Show{{}}.nzb", "Show.nzb", None),
+            ("100%25.nzb", "100%25.nzb", None),
+        ] {
+            let (got, found) = without_password(name);
+            assert_eq!((got.as_str(), found.as_deref()), (clean, password));
+        }
     }
 
     #[test]

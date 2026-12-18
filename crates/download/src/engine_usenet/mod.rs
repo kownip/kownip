@@ -88,12 +88,13 @@ pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
 pub use moss_usenet::password::{split_name, Passwords};
 pub use observe::{Level, Warning};
 pub use open_streams::StreamSnapshot;
-pub use outside::{JobEntry, JobFile};
+pub use outside::{files_in, JobEntry, JobFile};
 pub use runtime::{move_legacy_jobs, Activity, Patch, UsenetRuntime, UsenetRuntimes, PATCH_LIST};
 pub use snapshot::{
     ArticleCounts, CacheSnapshot, JobSnapshot, JobState, ServerConnections, ServerSnapshot,
     ServerState, UsenetSnapshot,
 };
+pub use unpack::{EXTRACTING_STEP, REPAIRING_STEP};
 
 use active::{JobQueue, Place};
 use client::release_from_plan;
@@ -630,6 +631,23 @@ impl UsenetEngine {
         on_demand: bool,
         verify: Verify,
     ) -> Result<String, Error> {
+        let (name, password) = split_name(name);
+        let mut passwords = Passwords::default();
+        passwords.push(password.as_deref().unwrap_or_default());
+        self.add_with(nzb_bytes, &name, passwords, category, on_demand, verify)
+    }
+
+    /// [`add`](Self::add) for a `name` that holds no password, with the `passwords` to
+    /// try after those in the NZB.
+    pub fn add_with(
+        self: &Arc<Self>,
+        nzb_bytes: &[u8],
+        name: &str,
+        passwords: Passwords,
+        category: &str,
+        on_demand: bool,
+        verify: Verify,
+    ) -> Result<String, Error> {
         let work = self.in_flight.enter().ok_or_else(stopping)?;
         parsed(nzb_bytes)?;
         #[cfg(test)]
@@ -638,10 +656,7 @@ impl UsenetEngine {
             let _ = release.recv();
         }
         let id = moss_platform::random::uuid_v4();
-        let (name, password) = split_name(name);
-        let mut passwords = Passwords::default();
-        passwords.push(password.as_deref().unwrap_or_default());
-        let dir = self.folder.join(safe(category)).join(safe(&name));
+        let dir = self.folder.join(safe(category)).join(safe(name));
         // The insert and the first save are one step under `disk_lock`, so a
         // rekey moves the job with its saved file, or the add is refused.
         let disk = self.disk_lock.lock().expect("disk lock");
@@ -655,7 +670,7 @@ impl UsenetEngine {
         jobs.insert(
             id.clone(),
             Job {
-                name,
+                name: name.to_string(),
                 passwords,
                 category: category.to_string(),
                 on_demand,

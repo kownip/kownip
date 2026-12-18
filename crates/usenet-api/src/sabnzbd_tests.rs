@@ -11,8 +11,9 @@ use serde_json::{json, Value as Json};
 
 use moss_acquisition::clients::model::Mode;
 use moss_download::usenet_testkit::{mkv, ARTICLE};
+use moss_download::ActiveJobs;
 
-use crate::testing::{bytes, form_file, json, post, sab_uri, web, Fixture, Log};
+use crate::testing::{bytes, form_file, json, locked, post, sab_uri, web, Fixture, Log, Page};
 
 const FILE: &str = "Show.S01E01.mkv";
 
@@ -722,5 +723,99 @@ async fn no_key_and_no_link_is_logged() {
     ] {
         let line = text.lines().find(|line| line.contains(secret));
         assert_eq!(line, None);
+    }
+}
+
+/// Each way an app can give the password of a post. The engine gets it, and no answer
+/// and no log line has it.
+#[tokio::test]
+async fn the_password_of_a_post_opens_it_and_is_never_shown() {
+    let (archive, movie) = locked();
+    let (file, nzb) = post("a.7z", &archive);
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
+    let given = |name: &str| -> Page {
+        let value = format!("attachment; filename=\"{name}\"");
+        (vec![("content-disposition", value)], nzb.clone())
+    };
+    let port = web(HashMap::from([
+        ("/plain", given("Show.nzb")),
+        ("/named", given("Show{{secret}}.nzb")),
+        ("/Show%7B%7Bsecret%7D%7D.nzb", (Vec::new(), nzb.clone())),
+    ]))
+    .await;
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::TRACE)
+        .finish();
+    let guard = moss_platform::testlog::capture(subscriber);
+
+    let mut ids = Vec::new();
+    for (name, params) in [
+        ("Show{{secret}}.nzb", &[][..]),
+        ("Show.nzb", &[("password", "secret")]),
+        ("a.nzb", &[("nzbname", "Show{{secret}}")]),
+        // A wrong one does not hide the right one.
+        ("Show{{secret}}.nzb", &[("password", "mistaken")]),
+    ] {
+        let params = [&[("cat", "tv")], params].concat();
+        ids.push(added(&f.add_file(name, &nzb, &params).await));
+    }
+    for (path, params) in [
+        ("plain", &[("password", "secret")][..]),
+        ("named", &[]),
+        ("Show%7B%7Bsecret%7D%7D.nzb", &[]),
+    ] {
+        let url = format!("http://indexer.test:{port}/{path}");
+        let add = [("mode", "addurl"), ("name", url.as_str()), ("cat", "tv")];
+        ids.push(added(&f.sab(&[&add, params].concat()).await));
+    }
+    let mut shown = f.sab(&[("mode", "queue")]).await.to_string();
+    for id in &ids {
+        let job = f.settled(id).await;
+        assert!(job.is_complete(), "{:?}", job.entry.job.message);
+        assert!(job.entry.job.name.starts_with("Show"));
+        let written = std::fs::read(job.entry.folder.join("Movie.mkv"));
+        assert!(written.expect("the file") == movie);
+    }
+    let depth = [(header::HeaderName::from_static("depth"), "1")];
+    for path in ["/dav/nzbs/tv/", "/dav/content/tv/"] {
+        let listed = bytes(f.dav("PROPFIND", path, &depth, "").await).await;
+        shown += &String::from_utf8(listed).expect("UTF-8");
+    }
+    shown += &f.sab(&[("mode", "history")]).await.to_string();
+    drop(guard);
+    shown += &log.text();
+    for secret in ["secret", "mistaken"] {
+        let line = shown.lines().find(|line| line.contains(secret));
+        assert_eq!(line, None);
+    }
+}
+
+#[tokio::test]
+async fn a_job_that_waits_for_its_turn_is_queued() {
+    let posts = ["One", "Two"].map(|name| post(&format!("{name}.mkv"), &mkv(3 * ARTICLE)));
+    let articles = posts.iter().flat_map(|(file, _)| file.articles.clone());
+    let f = Fixture::new(Mode::Download, articles.collect()).await;
+    let mut one = f.settings("First", Mode::Download);
+    (one.priority, one.active_jobs) = (0, Some(ActiveJobs::One));
+    f.client("c-first", &one).await;
+    let (arrived, release) = f.server.hold_article(&posts[0].0.articles[1].message_id);
+    let mut ids = Vec::new();
+    for (file, nzb) in &posts {
+        ids.push(added(&f.add_file(&file.name, nzb, &[("cat", "tv")]).await));
+    }
+    arrived.await.expect("the article is asked for");
+    let queue = f.sab(&[("mode", "queue")]).await;
+    let mut states: Vec<(&str, &str)> = slots(&queue, "queue")
+        .iter()
+        .map(|slot| (text(slot, "/filename"), text(slot, "/status")))
+        .collect();
+    states.sort_unstable();
+    assert_eq!(states, [("One.mkv", "Downloading"), ("Two.mkv", "Queued")]);
+    release.send(()).expect("the article is held");
+    for id in &ids {
+        assert!(f.settled(id).await.is_complete());
     }
 }

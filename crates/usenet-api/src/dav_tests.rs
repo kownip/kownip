@@ -9,7 +9,7 @@ use http::{header, StatusCode};
 use moss_acquisition::clients::model::Mode;
 use moss_download::usenet_testkit::{mkv, ARTICLE};
 
-use crate::testing::{bytes, header, post, Fixture};
+use crate::testing::{bytes, compressed, header, locked, post, Fixture};
 
 const VIDEO: &str = "Show.S01E01.mkv";
 
@@ -194,6 +194,88 @@ async fn a_download_is_served_from_disk() {
     std::fs::remove_file(&on_disk).expect("remove");
     let gone = f.dav("GET", &path, &[], "").await;
     assert_eq!(gone.status(), StatusCode::NOT_FOUND);
+}
+
+/// The job has no post list: its folder says what it holds.
+#[tokio::test]
+async fn an_unpacked_download_shows_the_files_of_its_folder() {
+    let (first, second) = (mkv(5 * ARTICLE), mkv(3 * ARTICLE));
+    let archive = compressed(&[
+        ("Show.S01E01.mkv", &first),
+        ("Extras/Show.S01E02.mkv", &second),
+    ]);
+    let (posted, nzb) = post("Show.S01.7z", &archive);
+    let f = Fixture::new(Mode::Download, posted.articles.clone()).await;
+    add(&f, "Show.S01", &nzb).await;
+    let on_disk = f.folder.path().join("tv/Show.S01");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(f.folder.path(), on_disk.join("link")).expect("link");
+
+    let root = "/dav/content/tv/Show.S01/";
+    let (one, two) = (
+        format!("{root}{VIDEO}"),
+        format!("{root}Extras/Show.S01E02.mkv"),
+    );
+    assert_eq!(
+        listed(&f, root).await,
+        [
+            folder(root),
+            folder(&format!("{root}Extras/")),
+            file(&one, first.len())
+        ]
+    );
+    serves(&f, &one, &first).await;
+    serves(&f, &two, &second).await;
+
+    let history = f.sab(&[("mode", "history")]).await;
+    let slot = &history["history"]["slots"][0];
+    assert_eq!(slot["status"], "Completed");
+    assert_eq!(slot["storage"], on_disk.display().to_string());
+    assert_eq!(slot["bytes"], first.len() + second.len());
+
+    // An import takes one away: the other is the same file as before.
+    let tag = |answer: Response| header(&answer, header::ETAG).to_string();
+    let before = tag(f.dav("HEAD", &one, &[], "").await);
+    std::fs::remove_dir_all(on_disk.join("Extras")).expect("remove");
+    assert_eq!(
+        listed(&f, root).await,
+        [folder(root), file(&one, first.len())]
+    );
+    assert_eq!(
+        f.dav("GET", &two, &[], "").await.status(),
+        StatusCode::NOT_FOUND
+    );
+    assert!(!before.is_empty());
+    assert_eq!(tag(f.dav("HEAD", &one, &[], "").await), before);
+}
+
+#[tokio::test]
+async fn the_password_in_the_name_of_an_upload_opens_the_post_and_is_not_listed() {
+    let (archive, movie) = locked();
+    let (posted, nzb) = post("a.7z", &archive);
+    let f = Fixture::new(Mode::OnDemand, posted.articles.clone()).await;
+    let named = "/dav/nzbs/tv/Show%7B%7Bsecret%7D%7D.nzb";
+    assert_eq!(put(&f, named, &nzb).await, StatusCode::CREATED);
+    assert_eq!(put(&f, named, &nzb).await, StatusCode::CONFLICT);
+    let jobs = f.jobs.all().await;
+    let job = f.settled(jobs[0].id()).await;
+    assert!(job.is_complete(), "{:?}", job.entry.job.message);
+
+    let clean = file("/dav/nzbs/tv/Show.nzb", nzb.len());
+    assert_eq!(
+        listed(&f, "/dav/nzbs/tv/").await,
+        [folder("/dav/nzbs/tv/"), clean.clone()]
+    );
+    // The app that uploaded it finds it under its own name.
+    assert_eq!(list(&f, named, "0").await.1, [clean]);
+    assert_eq!(
+        listed(&f, "/dav/content/tv/").await,
+        [folder("/dav/content/tv/"), folder("/dav/content/tv/Show/")]
+    );
+    let got = f
+        .dav("GET", "/dav/content/tv/Show/Movie.mkv", &[], "")
+        .await;
+    assert!(bytes(got).await == movie);
 }
 
 /// An archive `7zz a -mx0` made of `Show.S01E01.mkv`, which is `mkv(40000)`:

@@ -4,7 +4,7 @@
 //! own view ([`snapshot`](super::snapshot)), which lists only the last
 //! finished jobs.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Instant;
 
@@ -25,8 +25,12 @@ pub struct JobEntry {
     pub folder: PathBuf,
     /// The size of its NZB as it was added.
     pub nzb_size: u64,
-    /// Its files, in the order of the post; none until the check is over.
+    /// Its files, in the order of the post; none until the check is over, and none for
+    /// a post that is `unpacked`.
     pub files: Vec<JobFile>,
+    /// Whether the post is repaired or unpacked on disk: what came out of it is known
+    /// by its folder alone ([`files_in`]).
+    pub unpacked: bool,
 }
 
 /// One file of a job.
@@ -44,6 +48,46 @@ impl JobSnapshot {
     pub fn is_paused(&self) -> bool {
         self.step.as_deref() == Some(PAUSED_STEP)
     }
+}
+
+/// The files under `folder`, sorted by path; none when it is not there (an app can have
+/// moved it). A link is not followed or listed: the engine makes none. It blocks.
+pub fn files_in(folder: &Path) -> std::io::Result<Vec<JobFile>> {
+    let mut files = Vec::new();
+    let mut folders = vec![String::new()];
+    while let Some(inner) = folders.pop() {
+        let entries = match std::fs::read_dir(folder.join(&inner)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            entries => entries?,
+        };
+        for entry in entries {
+            let entry = entry?;
+            // The engine writes UTF-8 names only.
+            let Ok(name) = entry.file_name().into_string() else {
+                continue;
+            };
+            let path = match inner.as_str() {
+                "" => name,
+                inner => format!("{inner}/{name}"),
+            };
+            // Neither call follows a link.
+            let kind = entry.file_type()?;
+            if kind.is_dir() {
+                folders.push(path);
+            } else if kind.is_file() {
+                match entry.metadata() {
+                    Ok(meta) => files.push(JobFile {
+                        path,
+                        size: meta.len(),
+                    }),
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(e) => return Err(e),
+                }
+            }
+        }
+    }
+    files.sort_by(|a, b| a.path.cmp(&b.path));
+    Ok(files)
 }
 
 /// `path` of a post, as the download writes it.
@@ -73,6 +117,7 @@ impl UsenetEngine {
                             size: source.len(),
                         })
                         .collect(),
+                    unpacked: j.unpack.is_some(),
                 })
             })
             .collect();

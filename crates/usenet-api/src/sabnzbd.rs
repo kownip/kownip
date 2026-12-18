@@ -19,6 +19,9 @@
 //! - The engine has no priorities and no post-processing choices, so `priority`,
 //!   `pp` and `script` are taken and do nothing.
 //!
+//! The password of a post is the `password` parameter or the `{{password}}` of its
+//! name, as in SABnzbd. No answer has it: the queue's `password` stays empty.
+//!
 //! The API key is in the query. Nothing here logs a query, a header or a body;
 //! the request log takes `/api/` paths only, without the query; and the log
 //! scrubber hides every query value.
@@ -187,9 +190,10 @@ impl Sabnzbd {
         let given = params.get("nzbname").map(|name| name.trim());
         let name = given.filter(|name| !name.is_empty()).unwrap_or(file);
         let category = answers::engine_category(&self.jobs, params.get("cat")).await?;
+        let password = params.get("password").map(String::as_str);
         let added = self
             .jobs
-            .add(nzb, name, &category, crate::jobs::Taken::Number)
+            .add(nzb, name, password, &category, crate::jobs::Taken::Number)
             .await;
         match added {
             Ok(id) => Ok(json!({"status": true, "nzo_ids": [id]})),
