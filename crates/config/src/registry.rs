@@ -1308,7 +1308,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "admin.settings.export.sabnzbd.enabled",
             "SABnzbd API",
             "export",
-            "Whether Sonarr, Radarr and other apps can use kownip's built-in Usenet client as if it were SABnzbd. In the app, add SABnzbd with kownip's address and port, the URL base /sabnzbd, and the secret of an administrator's access key as the API key. The apps see only the downloads they added. Use HTTPS when the app is on another computer: the key is part of every address it asks for. Off, /sabnzbd/ does not exist.",
+            "Whether Sonarr, Radarr and other apps can use kownip's built-in Usenet client as if it were SABnzbd. It must be a client in download mode: one that streams on demand writes no files an app could import. In the app, add SABnzbd with kownip's address and port, the URL base /sabnzbd, and the secret of an administrator's access key as the API key. The apps see only the downloads they added. Use HTTPS when the app is on another computer: the key is part of every address it asks for. Off, /sabnzbd/ does not exist.",
             |c| c.export_sabnzbd_enabled,
         )
         .default_value("false")

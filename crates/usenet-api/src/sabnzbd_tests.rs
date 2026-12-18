@@ -151,27 +151,6 @@ async fn sonarr_tests_the_connection_adds_a_file_and_polls_it_to_its_end() {
     );
 }
 
-#[tokio::test]
-async fn an_on_demand_job_says_where_it_is_in_the_share() {
-    let (file, nzb) = post(FILE, &mkv(3 * ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
-    let config = f.sab(&[
-        ("mode", "get_config"),
-        ("section", "misc"),
-        ("keyword", "complete_dir"),
-    ]);
-    assert_eq!(
-        config.await,
-        json!({"config": {"misc": {"complete_dir": "/dav/content"}}})
-    );
-    let id = added(&f.add_file("Show.S01E01.nzb", &nzb, &[("cat", "tv")]).await);
-    f.settled(&id).await;
-    let answer = f.sab(&[("mode", "history")]).await;
-    let slot = &slots(&answer, "history")[0];
-    assert_eq!(text(slot, "/status"), "Completed");
-    assert_eq!(text(slot, "/storage"), "/dav/content/tv/Show.S01E01");
-}
-
 /// Sonarr and Radarr know SABnzbd's own message word for word: they warn and leave the
 /// download in their queue. For any other they blocklist the release and take another.
 #[tokio::test]
@@ -197,6 +176,45 @@ async fn a_full_disk_has_the_message_of_sabnzbd() {
             "Unpacking failed, write error or disk is full?"
         );
     }
+}
+
+/// An app imports from a folder on disk, and an on-demand client writes none.
+#[tokio::test]
+async fn an_on_demand_client_takes_nothing_and_shows_nothing() {
+    let (file, nzb) = post(FILE, &mkv(ARTICLE));
+    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let port = web(HashMap::from([("/a.nzb", (vec![], nzb.clone()))])).await;
+    let link = format!("http://indexer.example:{port}/a.nzb");
+    for (category, why) in [
+        (
+            "tv",
+            "kownip has no enabled built-in Usenet client in download mode, and one that \
+             streams on demand writes no files to import",
+        ),
+        (
+            "kownip",
+            "the download client \"Usenet\" streams on demand and writes no files to import; \
+             use one in download mode",
+        ),
+    ] {
+        let by_file = f.add_file("a.nzb", &nzb, &[("cat", category)]).await;
+        let by_link = [
+            ("mode", "addurl"),
+            ("name", link.as_str()),
+            ("cat", category),
+        ];
+        for answer in [by_file, f.sab(&by_link).await] {
+            assert_eq!(answer["status"], json!(false), "{category}");
+            assert_eq!(text(&answer, "/error"), why);
+        }
+    }
+
+    // One put in the share is streamed, and no app of this API can import it.
+    let put = f.dav("PUT", "/dav/nzbs/tv/a.nzb", &[], nzb).await;
+    assert_eq!(put.status(), StatusCode::CREATED);
+    let id = f.jobs.all().await[0].id().to_string();
+    f.settled(&id).await;
+    assert!(slots(&f.sab(&[("mode", "history")]).await, "history").is_empty());
 }
 
 #[tokio::test]
@@ -233,7 +251,7 @@ async fn the_categories_are_the_set_ones_without_those_of_kownip() {
 #[tokio::test]
 async fn an_unknown_category_is_refused_and_none_is_the_default_one() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
     for category in ["sonarr", "kownip"] {
         let answer = f.add_file("a.nzb", &nzb, &[("cat", category)]).await;
         assert_eq!(answer["status"], json!(false), "{category}");
@@ -312,7 +330,7 @@ async fn addfile_refuses_what_is_no_nzb_and_a_request_without_a_file() {
 #[tokio::test]
 async fn the_parameters_of_a_form_count_as_those_of_the_query() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
     let field = |name: &str, value: &str| {
         format!("--xyz\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n")
     };
@@ -339,7 +357,7 @@ async fn the_parameters_of_a_form_count_as_those_of_the_query() {
 #[tokio::test]
 async fn addurl_fetches_the_nzb_and_names_the_job() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
     let named = vec![(
         "content-disposition",
         "attachment; filename=\"Show.S01E01.nzb\"".to_string(),
@@ -382,7 +400,7 @@ async fn addurl_fetches_the_nzb_and_names_the_job() {
 #[tokio::test]
 async fn addurl_never_reaches_the_local_network() {
     let (_, nzb) = post(FILE, &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, Vec::new()).await;
+    let f = Fixture::new(Mode::Download, Vec::new()).await;
     let port = web(HashMap::from([("/nzb", (Vec::new(), nzb))])).await;
     let local = format!("http://127.0.0.1:{port}/nzb");
     let moved = web(HashMap::from([(
@@ -415,7 +433,7 @@ async fn addurl_never_reaches_the_local_network() {
 async fn the_queue_and_the_history_take_pages_and_filters() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
     let (_, missing) = post("Gone.mkv", &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
     for (name, category, nzb) in [
         ("one", "tv", &nzb),
         ("two", "movies", &nzb),
@@ -521,7 +539,7 @@ async fn a_delete_from_the_queue_stops_the_download() {
 #[tokio::test]
 async fn kownips_own_downloads_are_neither_shown_nor_deleted() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
     // One that a grab names, also when its category is another app's now, and
     // one in kownip's own category.
     let id = added(&f.add_file("grabbed", &nzb, &[("cat", "tv")]).await);
@@ -580,21 +598,27 @@ async fn without_a_downloader_an_add_says_so() {
     let answer = f.add_file("a.nzb", &nzb, &[]).await;
     assert_eq!(
         text(&answer, "/error"),
-        "kownip has no enabled built-in Usenet client that takes this download"
+        "kownip has no enabled built-in Usenet client in download mode, and one that \
+         streams on demand writes no files to import"
     );
 }
 
 #[tokio::test]
-async fn a_download_goes_to_the_client_kownip_would_use() {
+async fn a_download_goes_to_the_first_client_in_download_mode() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
     let f = Fixture::new(Mode::Download, file.articles.clone()).await;
-    let mut first = f.settings("First", Mode::OnDemand);
-    first.priority = 0;
-    f.client("c-first", &first).await;
+    for (id, mode, priority) in [
+        ("c-stream", Mode::OnDemand, 0),
+        ("c-first", Mode::Download, 1),
+    ] {
+        let mut client = f.settings(id, mode);
+        client.priority = priority;
+        f.client(id, &client).await;
+    }
     let id = added(&f.add_file("a.nzb", &nzb, &[]).await);
     let job = f.settled(&id).await;
     assert_eq!(job.downloader.id(), "c-first");
-    assert!(job.entry.on_demand);
+    assert!(!job.entry.on_demand);
 }
 
 #[tokio::test]
@@ -717,7 +741,7 @@ async fn off_the_path_is_a_404_like_any_other() {
 #[tokio::test]
 async fn no_key_and_no_link_is_logged() {
     let (file, nzb) = post(FILE, &mkv(ARTICLE));
-    let f = Fixture::new(Mode::OnDemand, file.articles.clone()).await;
+    let f = Fixture::new(Mode::Download, file.articles.clone()).await;
     let port = web(HashMap::from([("/get", (Vec::new(), nzb.clone()))])).await;
     let log = Log::default();
     let subscriber = tracing_subscriber::fmt()

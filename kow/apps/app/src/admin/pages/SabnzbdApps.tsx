@@ -31,7 +31,7 @@ export function SabnzbdApps() {
 
   return (
     <div className="set-stack">
-      <SettingsSection title="SABnzbd apps" about="Sonarr, Radarr and other apps that work with SABnzbd add downloads to the built-in Usenet client, as if kownip were SABnzbd. They see and delete only the downloads that such apps added.">
+      <SettingsSection title="SABnzbd apps" about="Sonarr, Radarr and other apps that work with SABnzbd add downloads to a built-in Usenet client in download mode, as if kownip were SABnzbd. They see and delete only the downloads that such apps added.">
         <SettingsGroup>
           <OptionRow id={SABNZBD_KEYS.enabled} name="SABnzbd apps" desc="Answer apps that use the SABnzbd API." error={saver.errors[SABNZBD_KEYS.enabled]} saved={saver.savedKey === SABNZBD_KEYS.enabled}>
             <Switch label={on ? 'On' : 'Off'} checked={on} disabled={locked(SABNZBD_KEYS.enabled)} onChange={(next) => saver.save(SABNZBD_KEYS.enabled, next ? 'true' : 'false')} />
@@ -73,8 +73,8 @@ export function SabnzbdApps() {
             <div className="oa-fact"><dt>Category</dt><dd>One of the categories above</dd></div>
           </dl>
           <p className="oa-note">
-            Sonarr and Radarr import a finished download from a folder. Use a built-in Usenet client that downloads: one that streams on
-            demand writes no files, and its downloads are only in the WebDAV share.
+            Sonarr and Radarr import a finished download from a folder. A Usenet client that streams on demand writes no files, so kownip
+            refuses a download when no client in download mode is on.
           </p>
           {!server.ssl && (
             <p className="oa-warning" role="note">

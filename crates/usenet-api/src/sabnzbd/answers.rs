@@ -66,7 +66,7 @@ pub(super) async fn config(jobs: &Jobs, params: &Params) -> Result<Json, Refused
     }
     let mut config = json!({
         "misc": {
-            "complete_dir": jobs.complete_folder().await?,
+            "complete_dir": jobs.complete_folder(),
             // kownip sorts nothing, checks nothing first and keeps the history.
             "enable_tv_sorting": false,
             "tv_categories": [],
@@ -141,8 +141,7 @@ impl Totals {
 /// `status` and `fullstatus`.
 pub(super) async fn status(jobs: &Jobs) -> Result<Json, Refused> {
     let mut status = Totals::of(jobs).await.fields();
-    let folder = jobs.complete_folder().await?;
-    status.insert("completedir".into(), json!(folder));
+    status.insert("completedir".into(), json!(jobs.complete_folder()));
     status.insert("servers".into(), json!([]));
     Ok(json!({"status": status}))
 }
@@ -248,16 +247,24 @@ fn state(job: &JobSnapshot) -> &'static str {
     }
 }
 
-/// The jobs of other apps that are not over, the oldest first.
+/// The downloads of other apps, the oldest first. A job that streams on demand has no
+/// folder an app could import from.
+async fn downloads(jobs: &Jobs) -> Result<Vec<Job>, Refused> {
+    let mut downloads = jobs.outside().await?;
+    downloads.retain(|job| !job.entry.on_demand);
+    Ok(downloads)
+}
+
+/// Those that are not over, the oldest first.
 async fn queued(jobs: &Jobs) -> Result<Vec<Job>, Refused> {
-    let mut queued = jobs.outside().await?;
+    let mut queued = downloads(jobs).await?;
     queued.retain(|job| job.entry.job.is_active());
     Ok(queued)
 }
 
-/// The jobs of other apps that are over, the newest first.
+/// Those that are over, the newest first.
 async fn finished(jobs: &Jobs) -> Result<Vec<Job>, Refused> {
-    let mut finished = jobs.outside().await?;
+    let mut finished = downloads(jobs).await?;
     finished.retain(|job| !job.entry.job.is_active());
     finished.sort_by_key(|job| std::cmp::Reverse(job.entry.job.finished_at));
     Ok(finished)

@@ -170,9 +170,9 @@ pub(super) async fn usenet() -> Report {
     assert_eq!(categories["categories"], json!(["*", "tv", "anime"]));
 
     g.send(upload("tv/Movie.nzb"), 503).await;
-    // An on-demand client whose account nothing answers for.
+    // A client whose account nothing answers for.
     let port = moss_mock::http::closed_port().await;
-    let client = json!({"name": "News", "kind": "usenet", "mode": "on_demand",
+    let client = json!({"name": "News", "kind": "usenet", "mode": "download",
         "accounts": [{"name": "Main", "host": "127.0.0.1", "port": port, "username": "u",
             "password": "p", "connections": 1}]});
     g.send(post("/api/v1/admin/download-clients").json(client), 201)

@@ -4,7 +4,8 @@
 //! built-in Usenet client with the lowest priority number (one that is kept for
 //! tagged titles is not used). In download mode its files are written to
 //! `<folder>/<category>/<name>/`; an on-demand job writes nothing, and its files
-//! are at `/dav/content/<category>/<name>/`.
+//! are at `/dav/content/<category>/<name>/`. An app of the SABnzbd API imports from a
+//! folder on disk, so its jobs go to clients in download mode only ([`Way`]).
 //!
 //! A job belongs to another app when it is in none of kownip's own categories
 //! and no grab names it.
@@ -49,6 +50,10 @@ pub type Error = Box<dyn std::error::Error + Send + Sync>;
 pub enum AddError {
     /// No enabled built-in Usenet client takes it.
     NoDownloader,
+    /// None that writes files does.
+    NoDownloadMode,
+    /// The category is that of the on-demand client of this name.
+    OnDemand(String),
     /// The category is not one of [`Jobs::categories`].
     UnknownCategory,
     /// A job has the name already.
@@ -65,6 +70,15 @@ impl std::fmt::Display for AddError {
             AddError::NoDownloader => {
                 f.write_str("kownip has no enabled built-in Usenet client that takes this download")
             }
+            AddError::NoDownloadMode => f.write_str(
+                "kownip has no enabled built-in Usenet client in download mode, and one that \
+                 streams on demand writes no files to import",
+            ),
+            AddError::OnDemand(client) => write!(
+                f,
+                "the download client \"{client}\" streams on demand and writes no files to \
+                 import; use one in download mode"
+            ),
             AddError::UnknownCategory => f.write_str("kownip has no such download category"),
             AddError::Exists => f.write_str("a download with this name exists"),
             AddError::Refused(why) => f.write_str(why),
@@ -73,13 +87,15 @@ impl std::fmt::Display for AddError {
     }
 }
 
-/// What an add does when a job has the name already.
+/// The way an NZB comes in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Taken {
-    /// The job gets a number: `Name (2)`.
-    Number,
+pub enum Way {
+    /// The SABnzbd API. It needs a client in download mode, and a job whose name is
+    /// taken gets a number: `Name (2)`.
+    Sabnzbd,
+    /// A file put in the share. Any client takes it, and a name that is taken is
     /// [`AddError::Exists`].
-    Refuse,
+    Share,
 }
 
 /// One job and the downloader that has it.
@@ -123,17 +139,8 @@ impl Job {
         Ok(tokio::task::spawn_blocking(move || files_in(&folder)).await??)
     }
 
-    /// Where another app finds its files: its folder on disk, or its folder in
-    /// the share when nothing of it is on disk.
+    /// The folder on disk a download is written to.
     pub fn storage(&self) -> String {
-        if self.entry.on_demand {
-            return format!(
-                "{}/{}/{}",
-                crate::dav::CONTENT_PATH,
-                self.category_folder(),
-                self.folder
-            );
-        }
         absolute(&self.entry.folder)
     }
 }
@@ -198,22 +205,9 @@ impl Jobs {
         Ok(set.into_iter().filter(|c| !own.contains(c)).collect())
     }
 
-    /// The client new downloads go to.
-    async fn target(&self) -> Result<Option<Stored<ClientSettings>>, Error> {
-        Ok(self.usenet_clients().await?.into_iter().find(|c| {
-            c.settings.enabled
-                && !c.settings.enabled_accounts().is_empty()
-                && tags::applies(&[], &c.settings.tags)
-        }))
-    }
-
-    /// The folder that holds the categories of finished downloads: on disk, or
-    /// in the share when new downloads are streamed on demand.
-    pub async fn complete_folder(&self) -> Result<String, Error> {
-        Ok(match self.target().await? {
-            Some(client) if client.settings.on_demand() => crate::dav::CONTENT_PATH.to_string(),
-            _ => absolute(self.downloaders.folder()),
-        })
+    /// The folder on disk that holds the categories of finished downloads.
+    pub fn complete_folder(&self) -> String {
+        absolute(self.downloaders.folder())
     }
 
     /// The downloaders that run.
@@ -282,28 +276,41 @@ impl Jobs {
         name: &str,
         password: Option<&str>,
         category: &str,
-        taken: Taken,
+        way: Way,
     ) -> Result<String, AddError> {
         let (name, in_name) = without_password(name);
         let mut passwords = Passwords::default();
         for password in [password, in_name.as_deref()].into_iter().flatten() {
             passwords.push(password);
         }
+        let clients = self.usenet_clients().await.map_err(AddError::Failed)?;
         let offered = self.categories().await.map_err(AddError::Failed)?;
         if category != DEFAULT_CATEGORY && !offered.iter().any(|c| c == category) {
-            return Err(AddError::UnknownCategory);
+            let named = clients.into_iter().find(|c| {
+                way == Way::Sabnzbd
+                    && c.settings.on_demand()
+                    && c.connection().category().eq_ignore_ascii_case(category)
+            });
+            return Err(named.map_or(AddError::UnknownCategory, |client| {
+                AddError::OnDemand(client.settings.name)
+            }));
         }
-        let client = self
-            .target()
-            .await
-            .map_err(AddError::Failed)?
-            .ok_or(AddError::NoDownloader)?;
+        let takes = |c: &&Stored<ClientSettings>| {
+            c.settings.enabled
+                && !c.settings.enabled_accounts().is_empty()
+                && tags::applies(&[], &c.settings.tags)
+                && !(way == Way::Sabnzbd && c.settings.on_demand())
+        };
+        let client = clients.iter().find(takes).ok_or(match way {
+            Way::Sabnzbd => AddError::NoDownloadMode,
+            Way::Share => AddError::NoDownloader,
+        })?;
         let connection = client.connection();
         let on_demand = connection.on_demand;
 
         let _adding = self.adding.lock().await;
         let name = self
-            .free_name(&job_name(&name), category, on_demand, taken)
+            .free_name(&job_name(&name), category, on_demand, way)
             .await?;
         let downloader = self
             .downloaders
@@ -332,7 +339,7 @@ impl Jobs {
         name: &str,
         category: &str,
         on_demand: bool,
-        taken: Taken,
+        way: Way,
     ) -> Result<String, AddError> {
         let folder = safe(category);
         // Names that differ in case only are one folder on some disks.
@@ -343,7 +350,7 @@ impl Jobs {
             .filter(|job| job.category_folder() == folder)
             .map(|job| job.folder.to_lowercase())
             .collect();
-        if taken == Taken::Refuse && used.contains(&name.to_lowercase()) {
+        if way == Way::Share && used.contains(&name.to_lowercase()) {
             return Err(AddError::Exists);
         }
         let on_disk: PathBuf = self.downloaders.folder().join(folder);

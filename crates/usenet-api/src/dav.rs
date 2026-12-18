@@ -34,7 +34,7 @@ use moss_vodengine::storage::stream::{
     CheckError, OnDemand, OpenError, Opener, Stream, Unavailable,
 };
 
-use crate::jobs::{without_password, AddError, Job, Jobs, Taken, DEFAULT_CATEGORY, MAX_NZB};
+use crate::jobs::{without_password, AddError, Job, Jobs, Way, DEFAULT_CATEGORY, MAX_NZB};
 
 /// The folder of completed jobs under `/dav/`.
 pub const CONTENT: &str = "content";
@@ -430,7 +430,7 @@ impl Root for Nzbs {
         };
         let added = self
             .jobs
-            .add(nzb.into(), name, None, category, Taken::Refuse)
+            .add(nzb.into(), name, None, category, Way::Share)
             .await;
         match added {
             Ok(_) => text_page(StatusCode::CREATED, &method),

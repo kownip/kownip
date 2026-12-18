@@ -12214,8 +12214,11 @@ paths:
         separated by commas, or `all`; in the history also `completed` and
         `failed`). Any other mode or action is `not implemented`.
 
-        - A new job goes to the built-in Usenet client a grab of kownip's own
-          would use. `cat` must be one of
+        - A new job goes to the enabled built-in Usenet client in download
+          mode with the lowest priority number and no tags. An on-demand
+          client writes no files an app could import: without one in download
+          mode, and for a `cat` that is the category of an on-demand client,
+          the add is refused and the error says so. `cat` must be one of
           `KOWNIP_EXPORT_SABNZBD_CATEGORIES`, or `*` or nothing for none.
           `priority`, `pp` and `script` are taken and do nothing.
         - kownip fetches an `addurl` link by the rules of its own grabs: http
@@ -12223,9 +12226,8 @@ paths:
         - Only jobs other apps added are listed and deleted, never kownip's
           own downloads.
         - `storage` of a completed job is its folder on the server's disk. A
-          job of an on-demand client has none: it is the job's folder in the
-          WebDAV share (`/dav/content/...`), which the app sees when that
-          share is mounted and mapped.
+          job of an on-demand client (an NZB put in the WebDAV share) is not
+          listed.
         - A job that failed because the disk is full has SABnzbd's own
           `fail_message` for it. Sonarr and Radarr then warn, and do not
           blocklist the release.

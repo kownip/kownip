@@ -14,6 +14,8 @@
 //!   text). A failure is `{"status": false, "error": ...}` with status 200: from
 //!   any other status Sonarr reads the code alone and cannot say that the key is
 //!   wrong.
+//! - The apps import from a folder on disk, so jobs go to clients in download mode, and
+//!   an on-demand job (one put in the share) is not listed.
 //! - A job that is not over is in the queue, one that completed or failed in the
 //!   history. kownip's own downloads are in neither (`crate::jobs`).
 //! - The engine has no priorities and no post-processing choices, so `priority`,
@@ -39,7 +41,7 @@ use moss_files::keys::{Holder, Keys};
 use moss_files::serve::dav::Switch;
 use moss_platform::timestamp::Timestamp;
 
-use crate::jobs::{AddError, Jobs};
+use crate::jobs::{AddError, Jobs, Way};
 
 mod answers;
 mod form;
@@ -206,7 +208,7 @@ impl Sabnzbd {
         let password = params.get("password").map(String::as_str);
         let added = self
             .jobs
-            .add(nzb, name, password, &category, crate::jobs::Taken::Number)
+            .add(nzb, name, password, &category, Way::Sabnzbd)
             .await;
         match added {
             Ok(id) => Ok(json!({"status": true, "nzo_ids": [id]})),
