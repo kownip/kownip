@@ -1,12 +1,12 @@
-/* WebDAV: the library as a read-only share for players and file managers. One switch (KOWNIP_EXPORT_WEBDAV_ENABLED);
+/* WebDAV: the library as a read-only share for players and file managers, and the Usenet downloads for administrators. One switch (KOWNIP_EXPORT_WEBDAV_ENABLED);
    the address is the public URL (or this page's own address) plus /dav/library/. */
 import { Fragment, useMemo } from 'react'
-import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch } from '@kow/shared'
+import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useAcquisition } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
 import { CopyButton } from '../components/CopyButton'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
 import { Link } from '../router'
-import { davUrl, isHttps, PUBLIC_URL_KEY, WEBDAV_KEY } from './otherAppsModel'
+import { davRoot, davUrl, isHttps, PUBLIC_URL_KEY, WEBDAV_KEY } from './otherAppsModel'
 import { PUBLIC_URL_LINK } from './signInProvidersModel'
 import { OptionRow } from './settingRows'
 import { useSettingSaver } from './useSettingSaver'
@@ -17,6 +17,7 @@ const breakAtSlashes = (url: string) => url.split(/(?<=\/)/).map((part, i) => <F
 
 /** The WebDAV sections of the Sharing tab. */
 export function WebDav() {
+  const acquisition = useAcquisition()
   const settingsQ = useSettings()
   const saver = useSettingSaver()
   const items = settingsQ.data?.items
@@ -29,6 +30,7 @@ export function WebDav() {
   const on = String(setting?.value ?? '') === 'true'
   const publicUrl = byKey.get(PUBLIC_URL_KEY)?.value
   const url = davUrl(publicUrl === undefined ? undefined : String(publicUrl), window.location.origin)
+  const root = davRoot(publicUrl === undefined ? undefined : String(publicUrl), window.location.origin)
 
   return (
     <div className="set-stack">
@@ -52,6 +54,13 @@ export function WebDav() {
             <div className="oa-fact"><dt>User name</dt><dd>Anything</dd></div>
             <div className="oa-fact"><dt>Password</dt><dd>An access key's secret. <Link to={ACCESS_KEYS_PATH}>Make an access key</Link></dd></div>
           </dl>
+          {acquisition && (
+            <p className="oa-note">
+              With an access key of an administrator, <code className="mono">{breakAtSlashes(root)}</code> also has the Usenet downloads:
+              the files of finished ones in <code className="mono">content</code>, and their NZB files in <code className="mono">nzbs</code>.
+              Copy an NZB file into <code className="mono">nzbs</code> to add a download.
+            </p>
+          )}
           {!isHttps(url) && (
             <p className="oa-warning" role="note">
               This address does not use HTTPS, so the secret goes over the network as plain text. Use it only on a network you trust, or set

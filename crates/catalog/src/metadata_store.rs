@@ -1319,25 +1319,33 @@ impl Store {
     }
 
     /// Deletes the library's files removed before `before`, then the titles and
-    /// show rows they leave empty. Returns how many files were purged.
+    /// show rows they leave empty. A film or episode left with no file row at
+    /// all is told to the hook in the same transaction
+    /// ([`super::deletion::DeleteHook::purged`]); one with another file row,
+    /// also a file that is only missing for now, is not. Returns how many
+    /// files were purged.
     pub async fn purge_removed(&self, library_id: &str, before: Timestamp) -> Result<i64> {
         let mut tx = self.db.begin().await?;
 
         let rows = tx
-            .query(&self.q("SELECT id, owner_kind, owner_id FROM video_files \
-                 WHERE library_id = ? AND removed_at IS NOT NULL AND removed_at < ?"))
+            .query(&self.q(
+                "SELECT id, owner_kind, owner_id, removed_at FROM video_files \
+                 WHERE library_id = ? AND removed_at IS NOT NULL AND removed_at < ?",
+            ))
             .bind(library_id.to_string())
             .bind(before.0)
             .fetch_all_tx(&mut tx)
             .await?;
         let mut ids = Vec::with_capacity(rows.len());
-        let mut owners: Vec<(String, String)> = Vec::new();
+        // Each owner, with how many of its files go.
+        let mut purged: BTreeMap<(String, String), usize> = BTreeMap::new();
+        let mut removed_at = 0;
         for row in &rows {
             ids.push(row.get::<String>("id")?);
-            let owner = (row.get("owner_kind")?, row.get("owner_id")?);
-            if !owners.contains(&owner) {
-                owners.push(owner);
-            }
+            *purged
+                .entry((row.get("owner_kind")?, row.get("owner_id")?))
+                .or_default() += 1;
+            removed_at = removed_at.max(row.get::<i64>("removed_at")?);
         }
 
         for id in &ids {
@@ -1346,9 +1354,10 @@ impl Store {
                 .execute_tx(&mut tx)
                 .await?;
         }
-        for (kind, id) in &owners {
+        let mut emptied = BTreeMap::new();
+        for ((kind, id), files) in purged {
             if kind == OWNER_EPISODE {
-                super::store::sync_has_file(&mut tx, id).await?;
+                super::store::sync_has_file(&mut tx, &id).await?;
             }
             let left: i64 = tx
                 .query(&self.q(
@@ -1359,7 +1368,24 @@ impl Store {
                 .fetch_one_tx(&mut tx)
                 .await?
                 .get("n")?;
-            if left > 0 || kind != OWNER_MOVIE {
+            if left == 0 {
+                emptied.insert((kind, id), files);
+            }
+        }
+        // Before the title rows go: they name what was lost.
+        if let Some(hook) = &self.delete_hook {
+            for (library_id, gone) in super::deletion::emptied(&mut tx, &emptied).await? {
+                let purge = super::Purge {
+                    library_id,
+                    gone,
+                    removed_at: Timestamp(removed_at),
+                    at: Timestamp(self.now()),
+                };
+                hook.purged(&mut tx, &purge).await?;
+            }
+        }
+        for (kind, id) in emptied.keys() {
+            if kind != OWNER_MOVIE {
                 continue;
             }
             for stmt in [
@@ -1386,20 +1412,8 @@ impl Store {
         // Episodes and their refs go first, then the season and its refs, then
         // the series and its refs.
         let mut affected: Vec<(String, String)> = Vec::new();
-        for (kind, id) in &owners {
+        for (kind, id) in emptied.keys() {
             if kind != OWNER_EPISODE {
-                continue;
-            }
-            let left: i64 = tx
-                .query(&self.q(
-                    "SELECT COUNT(*) AS n FROM video_files WHERE owner_kind = ? AND owner_id = ?",
-                ))
-                .bind(kind.clone())
-                .bind(id.clone())
-                .fetch_one_tx(&mut tx)
-                .await?
-                .get("n")?;
-            if left > 0 {
                 continue;
             }
             let row = tx

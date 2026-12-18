@@ -33,6 +33,7 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 use moss_catalog::VideoFile;
 use moss_platform::db::Db;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::local::Located;
 use moss_vodengine::storage::stream::{self, CheckError, OnDemand, Opener, Unavailable};
 use moss_vodengine::File;
 
@@ -123,7 +124,7 @@ impl Ask {
     }
 }
 
-/// The catalog's validators of a file.
+/// The validators of a file: the catalog's, or a [`Loose`] file's own.
 struct Validators {
     /// The strong entity tag, quoted; `None` when the version cannot be one.
     etag: Option<String>,
@@ -134,11 +135,11 @@ struct Validators {
 }
 
 impl Validators {
-    fn of(file: &VideoFile) -> Validators {
+    fn of(version: &str, modified: Timestamp) -> Validators {
         Validators {
-            etag: etag(&file.version),
-            last_modified: http_date(file.mtime),
-            modified_secs: file.mtime.0.div_euclid(1000),
+            etag: etag(version),
+            last_modified: http_date(modified),
+            modified_secs: modified.0.div_euclid(1000),
         }
     }
 
@@ -216,6 +217,45 @@ pub async fn serve(
     opener: Option<Arc<dyn Opener>>,
     request: Request,
 ) -> Response {
+    let validators = Validators::of(&file.version, file.mtime);
+    let opening = open(db, &file.id, root, &file.rel_path, file.mtime, opener);
+    answer(&file.id, validators, opening, disposition, request).await
+}
+
+/// A file that is not in the catalog (a file of a download job).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Loose {
+    /// Names it in the log.
+    pub id: String,
+    /// Changes when its bytes do; the entity tag is made of it ([`etag`]).
+    pub version: String,
+    /// Where its bytes are. Its `mtime_ms` is the `Last-Modified` time.
+    pub at: Located,
+}
+
+/// Serves `file` for `request` as [`serve`] serves a catalog file. The caller
+/// has checked the request may read it; `opener` opens its stream when it has
+/// one.
+pub async fn serve_loose(
+    file: Loose,
+    disposition: Disposition,
+    opener: Option<Arc<dyn Opener>>,
+    request: Request,
+) -> Response {
+    let validators = Validators::of(&file.version, Timestamp(file.at.mtime_ms));
+    let opening = open_at(&file.id, file.at, opener);
+    answer(&file.id, validators, opening, disposition, request).await
+}
+
+/// Answers `request` for the file `id` with the bytes of `opening`, which is
+/// not polled when the validators answer alone.
+async fn answer(
+    id: &str,
+    validators: Validators,
+    opening: impl std::future::Future<Output = Result<(Described, Arc<Opened>), OpenFailure>>,
+    disposition: Disposition,
+    request: Request,
+) -> Response {
     let ask = Ask::of(request.headers(), request.method().clone());
     drop(request);
     let method = ask.method.clone();
@@ -227,7 +267,6 @@ pub async fn serve(
         return response;
     }
 
-    let validators = Validators::of(file);
     if ask
         .if_none_match
         .as_deref()
@@ -241,18 +280,17 @@ pub async fn serve(
         return response;
     }
 
-    let (described, opened) =
-        match open(db, &file.id, root, &file.rel_path, file.mtime, opener).await {
-            Ok(opened) => opened,
-            Err(OpenFailure::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
-            Err(OpenFailure::Unavailable(unavailable)) => {
-                return unavailable_page(unavailable, &method)
-            }
-            Err(OpenFailure::Failed(message)) => {
-                tracing::error!(error = %message, file_id = %file.id, "bytes: open the file");
-                return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
-            }
-        };
+    let (described, opened) = match opening.await {
+        Ok(opened) => opened,
+        Err(OpenFailure::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
+        Err(OpenFailure::Unavailable(unavailable)) => {
+            return unavailable_page(unavailable, &method)
+        }
+        Err(OpenFailure::Failed(message)) => {
+            tracing::error!(error = %message, file_id = %id, "bytes: open the file");
+            return text_page(StatusCode::INTERNAL_SERVER_ERROR, &method);
+        }
+    };
 
     // A Range under an If-Range that does not match is ignored: the client's
     // copy is stale, so it gets the whole file.
@@ -295,13 +333,23 @@ pub(crate) async fn open(
     opener: Option<Arc<dyn Opener>>,
 ) -> Result<(Described, Arc<Opened>), OpenFailure> {
     let stream = stream_of(db, file_id).await.map_err(OpenFailure::Failed)?;
-    let root_owned = root.to_string();
-    let rel_owned = rel.to_string();
-    let described = match tokio::task::spawn_blocking(move || {
-        describe(&root_owned, &rel_owned, stream)
-    })
-    .await
-    {
+    let at = Located {
+        root: root.to_string(),
+        rel: rel.to_string(),
+        stream,
+        mtime_ms: mtime.0,
+    };
+    open_at(file_id, at, opener).await
+}
+
+/// [`open`] for a file whose place is known (`id` names it in errors).
+async fn open_at(
+    id: &str,
+    at: Located,
+    opener: Option<Arc<dyn Opener>>,
+) -> Result<(Described, Arc<Opened>), OpenFailure> {
+    let (root, rel, stream) = (at.root.clone(), at.rel.clone(), at.stream.clone());
+    let described = match tokio::task::spawn_blocking(move || describe(&root, &rel, stream)).await {
         Ok(Ok(described)) => described,
         Ok(Err(e)) if e.kind() == std::io::ErrorKind::NotFound => {
             return Err(OpenFailure::NotFound)
@@ -314,13 +362,7 @@ pub(crate) async fn open(
         check_source(stream, opener.as_ref()).await?;
     }
 
-    let id = file_id.to_string();
-    let at = moss_vodengine::storage::local::Located {
-        root: root.to_string(),
-        rel: rel.to_string(),
-        stream: described.stream.clone(),
-        mtime_ms: mtime.0,
-    };
+    let id = id.to_string();
     let opened = tokio::task::spawn_blocking(move || {
         moss_vodengine::storage::local::open_file(&id, &at, opener)
     })

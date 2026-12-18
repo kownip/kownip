@@ -1,11 +1,12 @@
 //! Files for other apps: access keys, the `/x/` URLs, the WebDAV share and the
-//! `.strm` export.
+//! `.strm` export; and the Usenet downloads of other apps.
 
 use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::world::World;
-use super::{delete, get, patch, post, Gate, Report, Req};
+use super::{delete, get, patch, post, put, Gate, Report, Req};
+use moss_download::usenet_testkit::{mkv, nzb_of, posted};
 use moss_files::{jobs::strm, keys};
 use moss_platform::secrets::Secret;
 
@@ -126,4 +127,85 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(get(keys), 200).await;
     w.g.report()
+}
+
+/// The SABnzbd API and the upload of an NZB to the share: each has its own
+/// switch, which is live.
+pub(super) async fn usenet() -> Report {
+    let g = Gate::with(crate::app::Deps::default(), |cfg| {
+        cfg.export_sabnzbd_categories = "tv,movies,music".into();
+    })
+    .await;
+    let keys = "/api/v1/admin/access-keys";
+    let admin = g.env.user_id("admin").await;
+    let new = json!({"name": "Sonarr", "user_id": admin});
+    let secret = g.send(post(keys).json(new), 201).await.s("secret");
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("sonarr:{secret}"));
+    let nzb = nzb_of(&[posted("gate", "movie.mkv", &mkv(20_000), 1_700_000_000)]);
+    let sab = |query: &str| {
+        get("/sabnzbd/api")
+            .anon()
+            .q(&format!("{query}&apikey={secret}&output=json"))
+    };
+    let upload = |path: &str| {
+        put("/dav/nzbs/{path}")
+            .anon()
+            .p("path", path)
+            .header("authorization", &format!("Basic {basic}"))
+            .file(&nzb)
+    };
+
+    g.send(sab("mode=version"), 404).await;
+    g.send(upload("tv/Movie.nzb"), 404).await;
+    set(&g, json!({"KOWNIP_EXPORT_SABNZBD_ENABLED": "true"})).await;
+    set(&g, json!({"KOWNIP_EXPORT_WEBDAV_ENABLED": "true"})).await;
+    g.send(sab("mode=queue").wire("DELETE"), 405).await;
+    let categories = g.send(sab("mode=get_cats"), 200).await.json;
+    assert_eq!(
+        categories["categories"],
+        json!(["*", "tv", "movies", "music"])
+    );
+    set(&g, json!({"KOWNIP_EXPORT_SABNZBD_CATEGORIES": "tv, anime"})).await;
+    let categories = g.send(sab("mode=get_cats"), 200).await.json;
+    assert_eq!(categories["categories"], json!(["*", "tv", "anime"]));
+
+    g.send(upload("tv/Movie.nzb"), 503).await;
+    // An on-demand client whose account nothing answers for.
+    let port = moss_mock::http::closed_port().await;
+    let client = json!({"name": "News", "kind": "usenet", "mode": "on_demand",
+        "accounts": [{"name": "Main", "host": "127.0.0.1", "port": port, "username": "u",
+            "password": "p", "connections": 1}]});
+    g.send(post("/api/v1/admin/download-clients").json(client), 201)
+        .await;
+    g.send(upload("tv/Movie.nzb"), 201).await;
+    g.send(upload("tv/Movie.nzb"), 409).await;
+    g.send(upload("music/Movie.nzb"), 409).await;
+    g.send(upload("tv/Other.nzb").file(b"text"), 422).await;
+    g.send(upload("tv/Other.txt"), 405).await;
+    g.send(
+        upload("tv/Other.nzb").header("content-range", "bytes 0-1/2"),
+        400,
+    )
+    .await;
+    let mut unsigned = upload("tv/Other.nzb");
+    unsigned.headers.clear();
+    g.send(unsigned, 401).await;
+
+    for mode in ["queue", "history", "fullstatus", "get_config"] {
+        g.send(sab(&format!("mode={mode}")), 200).await;
+    }
+    let ids = |answer: &Value, of: &str| -> Vec<String> {
+        let slots = answer[of]["slots"].as_array().expect("slots").iter();
+        slots
+            .map(|slot| slot["filename"].to_string() + &slot["name"].to_string())
+            .collect()
+    };
+    let queue = g.send(sab("mode=queue"), 200).await.json;
+    let history = g.send(sab("mode=history"), 200).await.json;
+    let found = ids(&queue, "queue").len() + ids(&history, "history").len();
+    assert_eq!(found, 1, "{queue} {history}");
+
+    set(&g, json!({"KOWNIP_EXPORT_SABNZBD_ENABLED": "false"})).await;
+    g.send(sab("mode=version"), 404).await;
+    g.report()
 }

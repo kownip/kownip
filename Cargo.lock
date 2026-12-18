@@ -3136,6 +3136,7 @@ dependencies = [
  "moss-release",
  "moss-scan",
  "moss-search",
+ "moss-usenet-api",
  "moss-vodengine",
  "openidconnect",
  "percent-encoding",
@@ -3224,6 +3225,7 @@ dependencies = [
  "moss-release",
  "moss-scan",
  "moss-vodengine",
+ "percent-encoding",
  "proptest",
  "regex",
  "reqwest 0.12.28",
@@ -3662,6 +3664,33 @@ dependencies = [
 ]
 
 [[package]]
+name = "moss-usenet-api"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "moss-acquisition",
+ "moss-catalog",
+ "moss-download",
+ "moss-files",
+ "moss-platform",
+ "moss-playback",
+ "moss-vodengine",
+ "multer",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+]
+
+[[package]]
 name = "moss-vodengine"
 version = "0.1.0"
 dependencies = [
@@ -3689,6 +3718,23 @@ checksum = "bb85c154ba489f01b25c0d36ae69a87e4a1c73a72631fc6c0eb6dde34a73e44b"
 dependencies = [
  "num-traits",
  "pxfm",
+]
+
+[[package]]
+name = "multer"
+version = "3.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "83e87776546dc87511aa5ee218730c92b666d7264ab6ed41f9d215af9cd5224b"
+dependencies = [
+ "bytes",
+ "encoding_rs",
+ "futures-util",
+ "http",
+ "httparse",
+ "memchr",
+ "mime",
+ "spin",
+ "version_check",
 ]
 
 [[package]]

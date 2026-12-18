@@ -393,6 +393,8 @@ pub(super) async fn delete_files(
     struct Body {
         #[serde(default)]
         ids: Vec<String>,
+        #[serde(default)]
+        unmonitor: bool,
     }
     let body: Body = api::decode_json(request).await?;
     let mut ids: Vec<String> = Vec::with_capacity(body.ids.len());
@@ -468,6 +470,7 @@ pub(super) async fn delete_files(
         h.invalidator.as_ref(),
         &work,
         user.shown_name(),
+        body.unmonitor,
     )
     .await;
     let mut deleted = Vec::new();

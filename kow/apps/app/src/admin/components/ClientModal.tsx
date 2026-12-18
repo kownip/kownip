@@ -192,11 +192,11 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
     <>
       {notice}
       {client
-        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => writes.remove(input())} disabled={!!writes.checking}>{writes.checking === 'delete' ? 'Checking…' : 'Delete'}</button>
+        ? <button className="btn danger drawer-foot-start" type="button" onClick={() => writes.remove(input())} disabled={writes.checking}>{writes.checking ? 'Checking…' : 'Delete'}</button>
         : <button className="btn drawer-foot-start" type="button" onClick={() => go('engine')}>Back</button>}
       <button className="btn" type="button" onClick={runTest} disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
       <button className="btn" type="button" onClick={onClose}>Cancel</button>
-      <button className="btn primary" type="submit" form={formId} disabled={writes.saving || !!writes.checking}>{writes.saving ? 'Saving…' : 'Save'}</button>
+      <button className="btn primary" type="submit" form={formId} disabled={writes.saving || writes.checking}>{writes.saving ? 'Saving…' : 'Save'}</button>
     </>
   )
 

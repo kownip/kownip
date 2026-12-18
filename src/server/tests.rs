@@ -363,6 +363,7 @@ fn test_server_logging_to(
         video: None,
         downloads: None,
         exports: None,
+        sabnzbd: None,
         access: Some(Arc::clone(&access_service)),
         data_dir: String::new(),
         web_dir: String::new(),

@@ -1,0 +1,33 @@
+[package]
+name = "moss-usenet-api"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+futures-util.workspace = true
+http.workspace = true
+moss-acquisition.workspace = true
+moss-download.workspace = true
+moss-files.workspace = true
+moss-platform.workspace = true
+moss-playback.workspace = true
+moss-vodengine.workspace = true
+multer.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+base64.workspace = true
+http-body-util.workspace = true
+moss-acquisition = { workspace = true, features = ["testing"] }
+moss-catalog.workspace = true
+moss-download = { workspace = true, features = ["testing"] }
+moss-platform = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tower.workspace = true
+tracing-subscriber.workspace = true

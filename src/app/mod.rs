@@ -169,6 +169,8 @@ pub struct App {
     pub export_strm: Arc<moss_files::jobs::strm::Export>,
     /// Whether `/dav/` is on (`KOWNIP_EXPORT_WEBDAV_ENABLED`, live).
     pub webdav: Arc<moss_files::serve::dav::Switch>,
+    /// Whether `/sabnzbd/api` is on (`KOWNIP_EXPORT_SABNZBD_ENABLED`, live).
+    pub sabnzbd: Arc<moss_files::serve::dav::Switch>,
     /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
     pub nfs: Arc<moss_files::serve::nfs::Nfs>,
     /// The listener for Jellyfin apps (`KOWNIP_EXPORT_JELLYFIN_*`, live).
@@ -881,6 +883,9 @@ impl App {
         let webdav = Arc::new(moss_files::serve::dav::Switch::new(
             cfg.export_webdav_enabled,
         ));
+        let sabnzbd = Arc::new(moss_files::serve::dav::Switch::new(
+            cfg.export_sabnzbd_enabled,
+        ));
         // The NFS export; a tree or access change makes it read the catalog
         // again. It starts listening once the timers' registry exists.
         let nfs = Arc::new(
@@ -1312,6 +1317,8 @@ impl App {
             requests: acquisition.as_ref().map(|a| Arc::clone(&a.requests)),
             export_strm: Arc::clone(&export_strm),
             webdav: Arc::clone(&webdav),
+            sabnzbd: Arc::clone(&sabnzbd),
+            usenet_jobs: acquisition.as_ref().map(|a| Arc::clone(&a.usenet_jobs)),
             nfs: Arc::clone(&nfs),
             jellyfin: Arc::clone(&jellyfin),
             background: background.clone(),
@@ -1519,6 +1526,7 @@ impl App {
             usenet_runtime,
             export_strm,
             webdav,
+            sabnzbd,
             nfs,
             jellyfin,
             background,
@@ -1719,6 +1727,9 @@ struct SettingsApplier {
     requests: Option<Arc<moss_acquisition::requests::Requests>>,
     export_strm: Arc<moss_files::jobs::strm::Export>,
     webdav: Arc<moss_files::serve::dav::Switch>,
+    sabnzbd: Arc<moss_files::serve::dav::Switch>,
+    /// `None` while acquisition is off.
+    usenet_jobs: Option<Arc<moss_usenet_api::jobs::Jobs>>,
     nfs: Arc<moss_files::serve::nfs::Nfs>,
     jellyfin: Arc<moss_jellyfin::listener::Listener>,
     background: Background,
@@ -1743,6 +1754,14 @@ impl live_settings::Components for SettingsApplier {
 
     fn set_webdav_enabled(&self, on: bool) {
         self.webdav.set(on);
+    }
+
+    fn set_sabnzbd_setting(&self, key: &str, value: &SettingValue) {
+        if key == "KOWNIP_EXPORT_SABNZBD_ENABLED" {
+            self.sabnzbd.set(value.text() == "true");
+        } else if let Some(jobs) = &self.usenet_jobs {
+            jobs.set_categories(value.text());
+        }
     }
 
     fn set_requests_need_approval(&self, on: bool) {

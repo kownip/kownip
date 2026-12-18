@@ -160,6 +160,7 @@ fn defaults() -> Config {
         metadata_country: "US".into(),
         metadata_provider: "tmdb".into(),
         export_strm_files: "on_demand".into(),
+        export_sabnzbd_categories: "tv,movies,music".into(),
         ..Config::default()
     }
 }

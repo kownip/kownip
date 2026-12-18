@@ -864,13 +864,15 @@ pub struct FileToDelete {
 /// Deletes `files` from disk for administrator `by`, then marks the ones
 /// gone (deleted, or not there) removed in one transaction that also tells
 /// the delete hook (see [`super::deletion`]), and tells vod. A file that
-/// could not be deleted keeps its row. The caller writes the history. What
-/// happened to each file, in order.
+/// could not be deleted keeps its row. With `unmonitor`, a film or episode
+/// whose last file goes stops being monitored in that transaction. The caller
+/// writes the history. What happened to each file, in order.
 pub async fn delete_catalog_files(
     catalog: &Store,
     invalidator: Option<&Arc<dyn Invalidator>>,
     files: &[FileToDelete],
     by: &str,
+    unmonitor: bool,
 ) -> Vec<Removed> {
     let work = files.to_vec();
     let removed = tokio::task::spawn_blocking(move || {
@@ -891,7 +893,7 @@ pub async fn delete_catalog_files(
         .filter(|(_, r)| !matches!(r, Removed::Failed(_)))
         .map(|(f, _)| f.id.clone())
         .collect();
-    if let Err(e) = catalog.mark_files_deleted(&gone, by).await {
+    if let Err(e) = catalog.mark_files_deleted(&gone, by, unmonitor).await {
         tracing::error!(files = ?gone, error = %e, "libraries: cannot mark the deleted files removed");
     }
     if let Some(invalidator) = invalidator {

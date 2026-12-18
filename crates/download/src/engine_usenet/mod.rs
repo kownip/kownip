@@ -54,6 +54,7 @@ mod observe;
 #[cfg(test)]
 mod observe_tests;
 mod open_streams;
+mod outside;
 mod rate;
 #[cfg(test)]
 mod rate_tests;
@@ -87,6 +88,7 @@ pub use layouts::{LayoutHeader, LayoutStore, StoredLayout};
 pub use moss_usenet::password::{split_name, Passwords};
 pub use observe::{Level, Warning};
 pub use open_streams::StreamSnapshot;
+pub use outside::{JobEntry, JobFile};
 pub use runtime::{move_legacy_jobs, Activity, Patch, UsenetRuntime, UsenetRuntimes, PATCH_LIST};
 pub use snapshot::{
     ArticleCounts, CacheSnapshot, JobSnapshot, JobState, ServerConnections, ServerSnapshot,

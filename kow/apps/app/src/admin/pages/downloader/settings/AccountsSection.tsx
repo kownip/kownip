@@ -145,16 +145,16 @@ function AccountEditor({ client, account, onBack }: { client: Downloader; accoun
   }
   const remove = () => {
     if (!account) return
-    // A removal is a save of the list without the account; it asks first when files stream from it.
-    removal.save({ ...downloaderInput(client), accounts: withoutAccount(client, account.id) }, true)
+    // A removal is a save of the list without the account. It asks when it leaves files without a Usenet provider.
+    removal.save({ ...downloaderInput(client), accounts: withoutAccount(client, account.id) })
   }
   const title = account ? `Edit ${account.name}` : 'Add an account'
   // On a phone the footer holds Test, Cancel and Save on one row; Remove goes under the fields.
   const phone = usePhoneLayout()
   const removeButton = account && (
-    <button className={phone ? 'btn danger' : 'btn danger drawer-foot-start'} type="button" disabled={only || removal.saving || !!removal.checking}
+    <button className={phone ? 'btn danger' : 'btn danger drawer-foot-start'} type="button" disabled={only || removal.saving}
       title={only ? 'A Usenet downloader needs at least one account.' : undefined} onClick={remove}>
-      {removal.checking ? 'Checking…' : 'Remove'}
+      {removal.saving ? 'Removing…' : 'Remove'}
     </button>
   )
 
@@ -177,7 +177,7 @@ function AccountEditor({ client, account, onBack }: { client: Downloader; accoun
         {!phone && removeButton}
         <button className="btn" type="button" onClick={runTest} disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
         <button className="btn" type="button" onClick={onBack}>Cancel</button>
-        <button className="btn primary" type="submit" form={formId} disabled={writes.saving || !!writes.checking}>{writes.saving ? 'Saving…' : 'Save'}</button>
+        <button className="btn primary" type="submit" form={formId} disabled={writes.saving}>{writes.saving ? 'Saving…' : 'Save'}</button>
       </InFooter>
       {writes.dialog}
       {removal.dialog}

@@ -214,6 +214,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         video: None,
         downloads: None,
         exports: None,
+        sabnzbd: None,
         access: Some(access_service),
         data_dir: String::new(),
         web_dir: String::new(),

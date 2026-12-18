@@ -535,7 +535,8 @@ fn only_a_clients_own_failure_skips_the_accept_wait() {
     assert!(!is_client_error(&Error::other("full")));
 }
 
-/// What the plain port answers to a WebDAV request, with the headers.
+/// What the plain port answers to a GET of `path`, and whether it asks for a
+/// password.
 async fn dav_on_plain(router: &Router, peer: &str, path: &str) -> (u16, Value, bool) {
     let mut request = Request::get(path)
         .header(header::HOST, HOST)
@@ -582,6 +583,30 @@ async fn webdav_on_the_plain_port_is_refused_while_https_is_on() {
         // Other paths are not touched by this rule.
         let (status, _, _) = dav_on_plain(&router, PEER, "/davx/").await;
         assert_ne!(status, 403);
+    }
+}
+
+/// The key is in the address, so no redirect repeats it, and the app shows what
+/// to change.
+#[tokio::test]
+async fn the_sabnzbd_api_on_the_plain_port_is_refused_while_https_is_on() {
+    for redirect in [false, true] {
+        let (env, _) = https_env(|cfg| {
+            cfg.tls_redirect = redirect;
+            cfg.export_sabnzbd_enabled = true;
+        })
+        .await;
+        let listeners = Listeners::bind(&env.app).await.expect("bind");
+        let router = listeners.plain_router(&env.app, env.router());
+        let path = "/sabnzbd/api?mode=queue&apikey=k";
+        let (status, body, _) = dav_on_plain(&router, PEER, path).await;
+        assert_eq!(status, 200, "redirect={redirect}");
+        assert_eq!(body["status"], false);
+        let error = body["error"].as_str().expect("error");
+        assert!(error.contains("https address"), "{error}");
+        // This computer gets the API's own answer.
+        let (_, body, _) = dav_on_plain(&router, "127.0.0.1:40000", path).await;
+        assert_eq!(body["error"], "API Key Incorrect");
     }
 }
 

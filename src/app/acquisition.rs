@@ -33,12 +33,14 @@ pub const ENABLED: &str = "KOWNIP_ACQUISITION_ENABLED";
 
 /// The settings of other pages that have an effect only with acquisition on.
 /// The portal hides the same ones (`ACQUISITION_ONLY` in `settingsModel.ts`).
-const ONLY_SETTINGS: [&str; 5] = [
+const ONLY_SETTINGS: [&str; 7] = [
     "KOWNIP_SEARCH_ONLINE_FOR_USERS",
     "KOWNIP_SEARCH_ONLINE_PER_MINUTE",
     "KOWNIP_SEARCH_METADATA_MAX_SIZE",
     "KOWNIP_METADATA_EPISODES_WITHOUT_FILES",
     moss_files::jobs::strm::FILES_KEY,
+    "KOWNIP_EXPORT_SABNZBD_ENABLED",
+    "KOWNIP_EXPORT_SABNZBD_CATEGORIES",
 ];
 
 /// The job kinds that only acquisition starts.
@@ -66,6 +68,8 @@ pub struct Acquisition {
     pub usenet_health: Arc<UsenetHealth>,
     /// Wakes the download poller.
     pub poll_waker: PollWaker,
+    /// The downloads of other apps on the built-in Usenet downloaders.
+    pub usenet_jobs: Arc<moss_usenet_api::jobs::Jobs>,
 }
 
 /// What [`start`] builds on.
@@ -272,5 +276,10 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
         requests,
         usenet_health,
         poll_waker,
+        usenet_jobs: Arc::new(moss_usenet_api::jobs::Jobs::new(
+            ClientStore::new(db.clone()),
+            Arc::clone(usenet),
+            &cfg.export_sabnzbd_categories,
+        )),
     })
 }

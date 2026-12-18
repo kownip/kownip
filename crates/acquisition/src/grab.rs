@@ -18,7 +18,7 @@ use super::search::MatchedFormat;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
 use moss_download::engine_usenet::split_name;
-use moss_download::indexer::{nzb_password, page_url};
+use moss_download::indexer::{nzb_password, page_url, Outbound, Trusted};
 use moss_download::{Grab, GrabSource};
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
@@ -262,6 +262,133 @@ fn indexer_refusal(bytes: &[u8]) -> Option<SourceError> {
         }
         _ => None,
     }
+}
+
+/// GETs the file link `url` of a release: an http or https link, every hop
+/// checked by `http` (the local network only on the base URL `trusted`). A
+/// redirect `http` does not follow is the answer.
+async fn get_file(
+    http: &Outbound,
+    url: &str,
+    trusted: Option<&Trusted>,
+) -> Result<reqwest::Response, SourceError> {
+    if !(url.starts_with("http://") || url.starts_with("https://")) {
+        return Err(GrabError::BadRelease("the download link is not http or https".into()).into());
+    }
+    let response = http
+        .get(url, trusted, FETCH_TIMEOUT, None)
+        .await
+        .map_err(|e| GrabError::Fetch(e.to_string()))?;
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        return Err(SourceError::Limited(
+            moss_download::indexer::client::retry_after(response.headers()),
+        ));
+    }
+    Ok(response)
+}
+
+/// Where a redirect leads.
+fn redirect_of(response: &reqwest::Response) -> Option<&str> {
+    if !response.status().is_redirection() {
+        return None;
+    }
+    let location = response.headers().get(reqwest::header::LOCATION)?;
+    location.to_str().ok()
+}
+
+/// The file in the answer to [`get_file`], up to [`MAX_FILE`].
+async fn read_file(response: reqwest::Response) -> Result<Vec<u8>, SourceError> {
+    let status = response.status();
+    if status.is_redirection() {
+        return Err(GrabError::Fetch(format!("redirected with HTTP {status}")).into());
+    }
+    if !status.is_success() {
+        return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
+    }
+    moss_download::indexer::read_body(response, MAX_FILE)
+        .await
+        .map_err(|e| match e {
+            moss_download::indexer::BodyError::TooLarge => {
+                GrabError::Fetch("the file is larger than 20 MiB".into()).into()
+            }
+            moss_download::indexer::BodyError::Read(m) => GrabError::Fetch(m).into(),
+        })
+}
+
+/// Refuses a file that is not an NZB, with the indexer's own error when it
+/// sent one instead.
+fn must_be_nzb(bytes: &[u8]) -> Result<(), SourceError> {
+    let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_lowercase();
+    if head.contains("<nzb") {
+        return Ok(());
+    }
+    Err(indexer_refusal(bytes)
+        .unwrap_or_else(|| GrabError::Fetch("the indexer did not send an NZB".into()).into()))
+}
+
+/// An NZB fetched from a link.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchedNzb {
+    /// The file.
+    pub bytes: Vec<u8>,
+    /// The file name the server gave it (`Content-Disposition`).
+    pub name: Option<String>,
+}
+
+/// Fetches the NZB at `url`, a link from outside kownip (the `addurl` of the
+/// SABnzbd API), by the rules of a grab: the same address check on every hop,
+/// the same size and time limits. No indexer stands for the link, so it never
+/// reaches the local network.
+pub async fn fetch_nzb(http: &Outbound, url: &str) -> Result<FetchedNzb, GrabError> {
+    let fetched = async {
+        let response = get_file(http, url, None).await?;
+        let name = response
+            .headers()
+            .get(reqwest::header::CONTENT_DISPOSITION)
+            .and_then(|v| std::str::from_utf8(v.as_bytes()).ok())
+            .and_then(disposition_name);
+        let bytes = read_file(response).await?;
+        must_be_nzb(&bytes)?;
+        Ok(FetchedNzb { bytes, name })
+    };
+    fetched.await.map_err(|e| match e {
+        SourceError::Limited(_) => {
+            GrabError::Fetch("the indexer says its download limit is reached".into())
+        }
+        SourceError::Other(e) => e,
+    })
+}
+
+/// The file name in a `Content-Disposition` value: `filename*` (RFC 8187,
+/// UTF-8) before `filename`.
+fn disposition_name(value: &str) -> Option<String> {
+    // A `;` inside quotes belongs to the name.
+    let mut quoted = false;
+    let parts: Vec<&str> = value
+        .split(|c| {
+            quoted ^= c == '"';
+            c == ';' && !quoted
+        })
+        .collect();
+    let parameter = |name: &str| {
+        parts.iter().skip(1).find_map(|part| {
+            let (key, text) = part.split_once('=')?;
+            let found = key.trim().eq_ignore_ascii_case(name);
+            found.then(|| text.trim().trim_matches('"'))
+        })
+    };
+    let extended = || {
+        let (charset, rest) = parameter("filename*")?.split_once('\'')?;
+        let (_, encoded) = rest.split_once('\'')?;
+        if !charset.eq_ignore_ascii_case("utf-8") {
+            return None;
+        }
+        let name = percent_encoding::percent_decode_str(encoded).decode_utf8();
+        Some(name.ok()?.into_owned())
+    };
+    extended()
+        .or_else(|| parameter("filename").map(str::to_string))
+        .filter(|name| !name.is_empty())
 }
 
 /// Keeps grabs.
@@ -648,7 +775,7 @@ pub struct Grabber {
     /// Fetches `.nzb` and `.torrent` links: an indexer gave them, so they
     /// go through the address rule (`indexer::outbound`). A redirect to a
     /// magnet link is not followed, so the link can be read.
-    fetch_http: moss_download::indexer::Outbound,
+    fetch_http: Outbound,
     usenet: Option<Arc<moss_download::engine_usenet::UsenetRuntimes>>,
 }
 
@@ -679,7 +806,7 @@ impl Grabber {
             grabs,
             waker,
             client_http: moss_download::http_client(),
-            fetch_http: moss_download::indexer::Outbound::new(),
+            fetch_http: Outbound::new(),
             usenet: None,
         }
     }
@@ -799,66 +926,26 @@ impl Grabber {
         if url.starts_with("magnet:") {
             return Ok(GrabSource::Magnet(url.to_string()));
         }
-        if !(url.starts_with("http://") || url.starts_with("https://")) {
-            return Err(
-                GrabError::BadRelease("the download link is not http or https".into()).into(),
-            );
-        }
         let trusted = indexer.and_then(|i| {
-            moss_download::indexer::Trusted::of_base_url(
-                &i.row.settings.base_url,
-                i.base_local == Some(true),
-            )
+            Trusted::of_base_url(&i.row.settings.base_url, i.base_local == Some(true))
         });
-        let response = self
-            .fetch_http
-            .get(url, trusted.as_ref(), FETCH_TIMEOUT, None)
-            .await
-            .map_err(|e| GrabError::Fetch(e.to_string()))?;
-        let status = response.status();
-        if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(SourceError::Limited(
-                moss_download::indexer::client::retry_after(response.headers()),
-            ));
-        }
-        if status.is_redirection() {
-            let location = response
-                .headers()
-                .get(reqwest::header::LOCATION)
-                .and_then(|v| v.to_str().ok())
-                .unwrap_or("");
-            if location.starts_with("magnet:") && req.protocol == Protocol::Torrent {
-                return Ok(GrabSource::Magnet(location.to_string()));
-            }
-            return Err(GrabError::Fetch(format!("redirected with HTTP {status}")).into());
-        }
-        if !status.is_success() {
-            return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
+        let response = get_file(&self.fetch_http, url, trusted.as_ref()).await?;
+        let location = redirect_of(&response).unwrap_or("");
+        if location.starts_with("magnet:") && req.protocol == Protocol::Torrent {
+            return Ok(GrabSource::Magnet(location.to_string()));
         }
         let password = nzb_password(response.headers(), &req.title);
-        let bytes = moss_download::indexer::read_body(response, MAX_FILE)
-            .await
-            .map_err(|e| match e {
-                moss_download::indexer::BodyError::TooLarge => {
-                    GrabError::Fetch("the file is larger than 20 MiB".into())
-                }
-                moss_download::indexer::BodyError::Read(m) => GrabError::Fetch(m),
-            })?;
+        let bytes = read_file(response).await?;
         match req.protocol {
             Protocol::Usenet => {
-                let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_lowercase();
-                if !head.contains("<nzb") {
-                    return Err(indexer_refusal(&bytes).unwrap_or_else(|| {
-                        GrabError::Fetch("the indexer did not send an NZB".into()).into()
-                    }));
-                }
+                must_be_nzb(&bytes)?;
                 let mut name = file_name(&req.title, "nzb");
                 if let (true, Some(password)) = (builtin, &password) {
                     name = format!("{}{{{{{password}}}}}.nzb", name.trim_end_matches(".nzb"));
                 }
                 Ok(GrabSource::File {
                     file_name: name,
-                    bytes: bytes.to_vec(),
+                    bytes,
                 })
             }
             Protocol::Torrent => {
@@ -869,7 +956,7 @@ impl Grabber {
                 }
                 Ok(GrabSource::File {
                     file_name: file_name(&req.title, "torrent"),
-                    bytes: bytes.to_vec(),
+                    bytes,
                 })
             }
         }
@@ -1220,4 +1307,38 @@ pub fn client_order(a: &Stored<ClientSettings>, b: &Stored<ClientSettings>) -> s
         .cmp(&b.settings.priority)
         .then_with(|| a.created_at.0.cmp(&b.created_at.0))
         .then_with(|| a.id.cmp(&b.id))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::disposition_name;
+
+    #[test]
+    fn a_fetched_file_has_the_name_its_server_gave_it() {
+        for (value, name) in [
+            (
+                "attachment; filename=\"Show.S01E01.nzb\"",
+                Some("Show.S01E01.nzb"),
+            ),
+            ("attachment;FileName=plain.nzb", Some("plain.nzb")),
+            (
+                "attachment; filename=\"a; b.nzb\"; size=3",
+                Some("a; b.nzb"),
+            ),
+            (
+                "attachment; filename=\"a.nzb\"; filename*=UTF-8''%C3%A9t%C3%A9.nzb",
+                Some("été.nzb"),
+            ),
+            // Not a charset this reads, so the plain name counts.
+            (
+                "attachment; filename*=x''%E9.nzb; filename=b.nzb",
+                Some("b.nzb"),
+            ),
+            ("attachment; filename=\"\"", None),
+            ("attachment", None),
+            ("", None),
+        ] {
+            assert_eq!(disposition_name(value).as_deref(), name, "{value}");
+        }
+    }
 }
