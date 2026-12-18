@@ -38,7 +38,7 @@ use super::active::Place;
 use super::client::release_from_plan;
 use super::runtime::Activity;
 use super::snapshot::free_bytes;
-use super::{remove_partials, target_of, Job, Passwords, State, UsenetEngine};
+use super::{disk_error, remove_partials, target_of, Job, Passwords, State, UsenetEngine};
 
 /// Articles asked for ahead of the one being written, and the bytes they may take.
 const AHEAD: usize = 64;
@@ -142,7 +142,7 @@ enum FetchError {
 
 impl From<std::io::Error> for FetchError {
     fn from(error: std::io::Error) -> Self {
-        FetchError::Disk(format!("the disk of the downloader: {error}"))
+        FetchError::Disk(disk_error(&error))
     }
 }
 
@@ -333,9 +333,7 @@ impl UsenetEngine {
                 Err(FetchError::Cancelled) => return,
                 Err(FetchError::Failed(reason)) => break Err(reason),
                 Err(FetchError::Disk(reason)) => {
-                    if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
-                        job.retryable = true;
-                    }
+                    self.blame_disk(id);
                     break Err(reason);
                 }
                 Err(FetchError::Unavailable(e)) => {

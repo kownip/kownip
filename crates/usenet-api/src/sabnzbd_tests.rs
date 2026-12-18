@@ -172,6 +172,33 @@ async fn an_on_demand_job_says_where_it_is_in_the_share() {
     assert_eq!(text(slot, "/storage"), "/dav/content/tv/Show.S01E01");
 }
 
+/// Sonarr and Radarr know SABnzbd's own message word for word: they warn and leave the
+/// download in their queue. For any other they blocklist the release and take another.
+#[tokio::test]
+async fn a_full_disk_has_the_message_of_sabnzbd() {
+    let packed = crate::testing::compressed(&[(FILE, &mkv(ARTICLE))]);
+    for (name, data) in [(FILE, mkv(ARTICLE)), ("Show.S01E01.7z", packed)] {
+        let (file, nzb) = post(name, &data);
+        let f = Fixture::new(Mode::Download, file.articles.clone()).await;
+        // Nothing can be written: a file is where the folder of the category goes.
+        let (arrived, go_on) = f.server.hold_article(&file.articles[0].message_id);
+        let id = added(&f.add_file("a.nzb", &nzb, &[("cat", "tv")]).await);
+        arrived.await.expect("the article is asked for");
+        std::fs::write(f.folder.path().join("tv"), b"").expect("a file");
+        go_on.send(()).expect("the article is held");
+        let job = f.settled(&id).await;
+        let item = job.downloader.engine().items("tv").remove(0);
+        assert!(item.retryable, "kownip does not blocklist it: {item:?}");
+        let history = f.sab(&[("mode", "history")]).await;
+        let slot = &slots(&history, "history")[0];
+        assert_eq!(text(slot, "/status"), "Failed");
+        assert_eq!(
+            text(slot, "/fail_message"),
+            "Unpacking failed, write error or disk is full?"
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_status_modes_say_the_folder_the_version_and_the_pause() {
     let f = Fixture::new(Mode::Download, Vec::new()).await;

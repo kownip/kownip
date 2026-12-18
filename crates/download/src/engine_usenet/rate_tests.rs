@@ -155,6 +155,7 @@ fn put_job(engine: &UsenetEngine, id: &str, total: u64) {
             retry_attempt: 0,
             retry_at: None,
             retryable: false,
+            disk_failed: false,
             added_ms: 0,
             finished_ms: None,
             held: false,

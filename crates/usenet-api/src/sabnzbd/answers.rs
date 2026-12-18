@@ -14,6 +14,10 @@ use crate::jobs::{Job, Jobs, DEFAULT_CATEGORY};
 /// SABnzbd's name for the default category.
 const DEFAULT: &str = "*";
 
+/// SABnzbd's message of a download that failed for the disk. Sonarr and Radarr know it
+/// word for word: they warn. With any other message they blocklist the release.
+const DISK_FAILED: &str = "Unpacking failed, write error or disk is full?";
+
 const MIB: f64 = (1u64 << 20) as f64;
 const GIB: f64 = (1u64 << 30) as f64;
 
@@ -376,6 +380,14 @@ pub(super) async fn queue(jobs: &Jobs, filter: &Filter) -> Result<Json, Refused>
     Ok(json!({"queue": queue}))
 }
 
+/// Why `job` failed, for the app; empty for one that did not.
+fn fail_message(job: &JobSnapshot) -> &str {
+    match &job.message {
+        Some(_) if job.disk_failed => DISK_FAILED,
+        message => message.as_deref().unwrap_or_default(),
+    }
+}
+
 /// `history`.
 pub(super) async fn history(jobs: &Jobs, filter: &Filter) -> Result<Json, Refused> {
     let mut found = match filter.archive {
@@ -411,7 +423,7 @@ pub(super) async fn history(jobs: &Jobs, filter: &Filter) -> Result<Json, Refuse
                 "size": format!("{}B", units(total)),
                 "completed": seconds(ended),
                 "time_added": seconds(entry.added_at),
-                "fail_message": entry.message.clone().unwrap_or_default(),
+                "fail_message": fail_message(entry),
                 "url_info": "",
                 "action_line": "",
                 "loaded": false,
@@ -504,6 +516,7 @@ mod tests {
             articles_done: 0,
             articles_missing: 0,
             message: None,
+            disk_failed: false,
             added_at: SystemTime::UNIX_EPOCH,
             finished_at: None,
         };

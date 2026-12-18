@@ -902,6 +902,7 @@ fn engine_snapshot(account: &str) -> UsenetSnapshot {
             articles_done: 3,
             articles_missing: 1,
             message: Some("Missing articles".into()),
+            disk_failed: false,
             added_at: at,
             finished_at: Some(at),
         }],

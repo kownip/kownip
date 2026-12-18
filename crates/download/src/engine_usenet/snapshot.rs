@@ -104,6 +104,8 @@ pub struct JobSnapshot {
     /// Articles no server has.
     pub articles_missing: u64,
     pub message: Option<String>,
+    /// The job failed because the disk was full or had an error.
+    pub disk_failed: bool,
     pub added_at: SystemTime,
     pub finished_at: Option<SystemTime>,
 }
@@ -251,6 +253,7 @@ fn job_snapshot(id: &str, j: &Job, queued: bool, now: Instant) -> JobSnapshot {
         articles_done: j.articles,
         articles_missing: j.missing.load(std::sync::atomic::Ordering::Relaxed),
         message: item.message,
+        disk_failed: state == JobState::Failed && j.disk_failed,
         added_at: at_unix_ms(j.added_ms),
         finished_at: j.finished_ms.map(at_unix_ms),
     }

@@ -12226,6 +12226,9 @@ paths:
           job of an on-demand client has none: it is the job's folder in the
           WebDAV share (`/dav/content/...`), which the app sees when that
           share is mounted and mapped.
+        - A job that failed because the disk is full has SABnzbd's own
+          `fail_message` for it. Sonarr and Radarr then warn, and do not
+          blocklist the release.
         - `del_files=1` deletes what an unfinished or a failed job wrote. As
           in SABnzbd the files of a completed job stay.
       tags: [admin]

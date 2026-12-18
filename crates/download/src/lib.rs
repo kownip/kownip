@@ -552,7 +552,7 @@ pub struct DownloadItem {
     pub finished_at: Option<std::time::Instant>,
     /// A [`ItemStatus::Failed`] item that failed for a reason that may pass
     /// (the built-in Usenet engine: the providers stayed unavailable through
-    /// every retry), not for a fault of the release. The poller then fails
+    /// every retry, or the disk is full), not for a fault of the release. The poller then fails
     /// the grab without blocklisting the release. False for every other
     /// client.
     pub retryable: bool,

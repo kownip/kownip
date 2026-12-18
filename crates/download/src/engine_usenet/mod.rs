@@ -220,6 +220,8 @@ enum Stopped {
     Failed(Error),
     /// An article is gone from every provider, or corrupt: a repair may help.
     Damaged(Error),
+    /// The disk is full or has an error, which is no fault of the post.
+    Disk(std::io::Error),
 }
 
 /// What the check of a job says to do next.
@@ -315,6 +317,9 @@ struct Job {
     /// A failed job that failed because the providers stayed unavailable
     /// through every retry, not for a fault of the post.
     retryable: bool,
+    /// A failed job that failed because the disk was full or had an error, which is no
+    /// fault of the post either.
+    disk_failed: bool,
     /// When the job was added (Unix ms).
     added_ms: i64,
     /// When the job completed or failed (Unix ms).
@@ -365,6 +370,8 @@ struct Saved {
     retry_at: Option<i64>,
     #[serde(default)]
     retryable: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    disk_failed: bool,
     /// Unix ms. A job saved before they were kept has them from its file's time.
     #[serde(default)]
     added_ms: Option<i64>,
@@ -476,6 +483,11 @@ fn stopping() -> Error {
 
 pub(super) fn err(e: impl std::fmt::Display) -> Error {
     Error::Refused(format!("usenet engine: {e}"))
+}
+
+/// The message of a job that failed for `error` of the disk its files are on.
+fn disk_error(error: &std::io::Error) -> String {
+    format!("the disk of the downloader: {error}")
 }
 
 /// A file name safe as one path part.
@@ -689,6 +701,7 @@ impl UsenetEngine {
                 retry_attempt: 0,
                 retry_at: None,
                 retryable: false,
+                disk_failed: false,
                 added_ms: unix_ms().max(last + 1),
                 finished_ms: None,
                 held: false,
@@ -795,7 +808,18 @@ impl UsenetEngine {
                 }
                 _ => engine.set(&job_id, State::Failed(e.to_string())),
             },
+            Err(Stopped::Disk(e)) => {
+                engine.blame_disk(&job_id);
+                engine.set(&job_id, State::Failed(disk_error(&e)));
+            }
             Err(Stopped::Failed(e)) => engine.set(&job_id, State::Failed(e.to_string())),
+        }
+    }
+
+    /// The job is about to fail because the disk is full or has an error.
+    fn blame_disk(&self, id: &str) {
+        if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
+            job.disk_failed = true;
         }
     }
 
@@ -1018,6 +1042,7 @@ impl UsenetEngine {
                 retry_attempt: j.retry_attempt,
                 retry_at: j.retry_at,
                 retryable: j.retryable,
+                disk_failed: j.disk_failed,
                 added_ms: Some(j.added_ms),
                 finished_ms: j.finished_ms,
                 checkpoint: j.checkpoint.clone(),
@@ -1133,6 +1158,7 @@ impl UsenetEngine {
                     retry_attempt: saved.retry_attempt,
                     retry_at: saved.retry_at,
                     retryable: saved.retryable,
+                    disk_failed: saved.disk_failed,
                     added_ms,
                     finished_ms: saved.finished_ms.or(settled.then_some(saved_at)),
                     held: false,
@@ -1345,7 +1371,7 @@ impl UsenetEngine {
             if let Some(parent) = target.parent() {
                 tokio::fs::create_dir_all(parent)
                     .await
-                    .map_err(|e| Stopped::Failed(err(e)))?;
+                    .map_err(Stopped::Disk)?;
             }
             if cancel.is_cancelled() {
                 return Err(Stopped::Cancelled);
@@ -1367,7 +1393,7 @@ impl UsenetEngine {
                     }
                     // A halt also closes the connections: a read that fails as it
                     // stops is the stop, not a fault of the post.
-                    if matches!(written, Err(Stopped::Failed(_))) && cancel.is_cancelled() {
+                    if written.is_err() && cancel.is_cancelled() {
                         written = Err(Stopped::Cancelled);
                     }
                     if let Err(Stopped::Cancelled) = written {
@@ -1375,7 +1401,7 @@ impl UsenetEngine {
                     }
                     written
                 }
-                Err(e) => Err(Stopped::Failed(e)),
+                Err(e) => Err(e),
             };
             match result {
                 Ok(()) => {
@@ -1389,7 +1415,7 @@ impl UsenetEngine {
                 // ended) or the engine halts (the partial and its checkpoint stay for
                 // the next start).
                 Err(Stopped::Cancelled) => return Err(Stopped::Cancelled),
-                Err(Stopped::Failed(e) | Stopped::Damaged(e)) => {
+                Err(stopped) => {
                     if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
                         job.checkpoint = None;
                     }
@@ -1398,10 +1424,11 @@ impl UsenetEngine {
                             tracing::warn!(error = %remove, "usenet engine: the partial file of a failed download could not be deleted");
                         }
                     }
-                    return Err(if damaged.load(Ordering::Relaxed) {
-                        Stopped::Damaged(e)
-                    } else {
-                        Stopped::Failed(e)
+                    return Err(match stopped {
+                        Stopped::Failed(e) if damaged.load(Ordering::Relaxed) => {
+                            Stopped::Damaged(e)
+                        }
+                        stopped => stopped,
                     });
                 }
             }
@@ -1417,7 +1444,7 @@ impl UsenetEngine {
         tmp: &Path,
         offset: u64,
         report: &Report,
-    ) -> Result<(moss_usenet::plan::SourceReader, tokio::fs::File), Error> {
+    ) -> Result<(moss_usenet::plan::SourceReader, tokio::fs::File), Stopped> {
         use tokio::io::AsyncSeekExt as _;
         let mut reader = source
             .open(
@@ -1425,7 +1452,7 @@ impl UsenetEngine {
                 ReaderOpts::download(),
                 self.budget.clone(),
             )
-            .map_err(err)?
+            .map_err(|e| Stopped::Failed(err(e)))?
             .with_report(Arc::clone(report));
         let mut out = tokio::fs::OpenOptions::new()
             .write(true)
@@ -1433,16 +1460,16 @@ impl UsenetEngine {
             .truncate(false)
             .open(tmp)
             .await
-            .map_err(err)?;
-        out.set_len(offset).await.map_err(err)?;
+            .map_err(Stopped::Disk)?;
+        out.set_len(offset).await.map_err(Stopped::Disk)?;
         if offset > 0 {
             out.seek(std::io::SeekFrom::Start(offset))
                 .await
-                .map_err(err)?;
+                .map_err(Stopped::Disk)?;
             reader
                 .seek(std::io::SeekFrom::Start(offset))
                 .await
-                .map_err(err)?;
+                .map_err(|e| Stopped::Failed(err(e)))?;
         }
         Ok((reader, out))
     }
@@ -1457,7 +1484,6 @@ impl UsenetEngine {
         file: &mut FileWrite<'_>,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<(), Stopped> {
-        let failed = |e| Stopped::Failed(err(e));
         let mut activity = Some(Activity::download(&self.signals));
         let mut buf = vec![0u8; 1024 * 1024];
         let read_before = file.articles;
@@ -1480,7 +1506,7 @@ impl UsenetEngine {
             else {
                 return Err(Stopped::Cancelled);
             };
-            let n = read.map_err(failed)?;
+            let n = read.map_err(|e| Stopped::Failed(err(e)))?;
             if n == 0 {
                 break;
             }
@@ -1494,7 +1520,7 @@ impl UsenetEngine {
             {
                 return Err(Stopped::Cancelled);
             }
-            out.write_all(&buf[..n]).await.map_err(failed)?;
+            out.write_all(&buf[..n]).await.map_err(Stopped::Disk)?;
             file.written += n as u64;
             file.since += n as u64;
             file.articles = read_before + reader.segments_read();
@@ -1505,7 +1531,8 @@ impl UsenetEngine {
                 Instant::now(),
             );
             if file.since >= self.checkpoint_bytes.load(Ordering::Relaxed) {
-                self.checkpoint(id, out, file).await.map_err(failed)?;
+                let kept = self.checkpoint(id, out, file).await;
+                kept.map_err(Stopped::Disk)?;
             }
         }
         drop(activity);
@@ -1555,15 +1582,14 @@ impl UsenetEngine {
         target: &Path,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<(), Stopped> {
-        let failed = |e| Stopped::Failed(err(e));
-        out.flush().await.map_err(failed)?;
+        out.flush().await.map_err(Stopped::Disk)?;
         // A restart counts a target at its full size as done: its bytes are on disk
         // before it has its name.
-        out.sync_data().await.map_err(failed)?;
+        out.sync_data().await.map_err(Stopped::Disk)?;
         if cancel.is_cancelled() {
             return Err(Stopped::Cancelled);
         }
-        tokio::fs::rename(tmp, target).await.map_err(failed)
+        tokio::fs::rename(tmp, target).await.map_err(Stopped::Disk)
     }
 
     /// The jobs of `category`, as client items.
@@ -1751,7 +1777,7 @@ fn item_of(id: &str, j: &Job, queued: bool, now: Instant) -> DownloadItem {
                 .unwrap_or(0)
         }),
         finished_at: j.finished_at,
-        retryable: matches!(j.state, State::Failed(_)) && j.retryable,
+        retryable: matches!(j.state, State::Failed(_)) && (j.retryable || j.disk_failed),
     }
 }
 
