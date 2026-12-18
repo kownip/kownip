@@ -47,7 +47,7 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
         <p className="pf-hint">
           Passkeys are off on this server.{' '}
           {admin
-            ? <>Turn them on in <Link to="/admin/settings?area=signin">Settings → Sign-in</Link>.</>
+            ? <>Turn them on in <Link to="/admin/security/signin">Security → Sign-in</Link>.</>
             : 'Ask an admin to turn them on.'}
         </p>
       </Panel>

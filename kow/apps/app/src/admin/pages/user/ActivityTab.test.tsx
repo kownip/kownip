@@ -69,12 +69,26 @@ test('the history lists the sessions of this user and every read names the user'
   const rows = within(await screen.findByRole('table', { name: 'Playback sessions, newest first' })).getAllByRole('row').slice(1)
   expect(rows).toHaveLength(1)
   expect(rows[0]).toHaveTextContent('Heat (1995)')
-  expect(rows[0]).toHaveTextContent('1 h 30 min')
+  expect(within(rows[0]!).getByText('1 h 30 min')).toBeInTheDocument()
+  expect(within(rows[0]!).getByText('in a 2 h session')).toBeInTheDocument()
   expect(rows[0]).toHaveTextContent('Direct play')
   expect(rows[0]).toHaveTextContent('Finished')
   expect(moss.history()[0]!.searchParams.get('user_id')).toBe('u1')
   expect(moss.history()[0]!.searchParams.get('limit')).toBe('50')
   expect(screen.getByRole('link', { name: 'Open in Playback' })).toHaveAttribute('href', '/admin/playback?user=u1')
+})
+
+test('an episode in the watch history links to its show page, and the client shows its brand mark', async () => {
+  const show: S['InsightsTitleRef'] = { kind: 'series', id: 's1', title: 'The Apothecary Diaries', year: 2023 }
+  stub({ ...ok, '/api/v1/admin/insights/history': () => json(page([
+    play('a', { title: show, episode: { id: 'e1', season: 1, number: 1, title: 'Maomao' }, client_name: 'kownip Web (Safari)', client_version: '0.0.0' }),
+  ])) })
+  renderTab()
+  const row = within(await screen.findByRole('table', { name: 'Playback sessions, newest first' })).getAllByRole('row')[1]!
+  expect(within(row).getByRole('link', { name: 'S01E01 · Maomao' })).toHaveAttribute('href', '/title/s1?episode=e1')
+  expect(row.querySelector('[data-brand="safari"]')).not.toBeNull()
+  expect(within(row).getByText('Safari')).toBeInTheDocument()
+  expect(within(row).getByText('kownip Web · 0.0.0')).toBeInTheDocument()
 })
 
 test('the cursor pages forward and back, with the user on each read', async () => {

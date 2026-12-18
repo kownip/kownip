@@ -1,21 +1,20 @@
 /* The Requests page: every request, sorted into what needs the admin (waiting for approval), what kownip is getting
    (in progress), what came in (recently added) and what was closed. Each section's "See all" opens the request table
-   for its states (`?state=`). The settings view (approval and each library's default quality profile) is
-   `RequestSettings`. */
+   for its states (`?state=`). The settings view is RequestSettings.tsx. */
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { CheckIcon, Collapse, EmptyState, ErrorPanel, FoldToggle, Pill, PosterStrip, SkeletonBar, Surface, getConfig, imageSrcSet, imageWidthFor, posterSrc, useNow, withImageWidth, type PillTone, type PosterItem } from '@kow/shared'
+import { CheckIcon, Collapse, EmptyState, ErrorPanel, FoldToggle, PosterStrip, SkeletonBar, Surface, getConfig, imageSrcSet, imageWidthFor, posterSrc, useNow, withImageWidth, type PosterItem } from '@kow/shared'
 import { PENDING_REQUESTS, useRequests, type RequestFilter, type RequestState, type TitleRequest } from '../api/queries/requests'
 import { REQUESTS_PATH, REQUESTS_SETTINGS, requestDownloadsPath } from '../components/navItems'
 import { PageLead } from '../components/PageLead'
 import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
-import { SectionGear } from '../components/SectionNav'
+import { SectionGear, SectionNav } from '../components/SectionNav'
 import { SettingsToggle } from '../components/SettingsToggle'
 import { Link, Navigate } from '../router'
 import { ago } from '../../title/acquisition'
-import { requestLabel, requestTitle, STATE_LABEL } from './acquisition/requestModel'
-import { RequestSettingsPanel } from './acquisition/RequestSettingsPanel'
+import { requestScope, requestTitle, STATE_LABEL } from './acquisition/requestModel'
+import { RequestStatePill } from './acquisition/RequestCells'
 import { RequestsPanel } from './acquisition/RequestsPanel'
 import { useRequestActions } from './acquisition/useRequestActions'
 import './pages.css'
@@ -47,13 +46,13 @@ function listStates(param: string | null): RequestState[] {
 /** The path of the request table for `states`. */
 const seeAllPath = (states: readonly RequestState[]) => `${REQUESTS_PATH}?state=${states.join(',')}`
 
-/** The title row of the Requests page: Settings opens the settings view and goes back. */
-function RequestsTitle({ settings = false }: { settings?: boolean }) {
+/** The title row of the Requests page: Settings opens the settings view. */
+function RequestsTitle() {
   return (
     <div className="kow-page-title">
       <h1>Requests</h1>
       <span className="acq-title-tools">
-        <SettingsToggle open={settings} page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} title="Requests settings" />
+        <SettingsToggle open={false} page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} title="Requests settings" />
         <SectionGear page={REQUESTS_PATH} />
       </span>
     </div>
@@ -70,6 +69,7 @@ export function Requests() {
     <div className="list-page page-head acquisition-page requests-page">
       <RequestsTitle />
       <PageLead id="requests" />
+      <SectionNav page={REQUESTS_PATH} />
       {states.length ? <RequestList states={states} /> : <Triage />}
     </div>
   )
@@ -180,9 +180,7 @@ function Quiet({ title, children }: { title: string; children: ReactNode }) {
 
 /** `2021 · Season 2 · episodes 1, 2`: the year, and what part of a series was asked for. */
 function scopeLine(r: TitleRequest): string {
-  const season = r.season != null ? `Season ${r.season}` : r.kind === 'episode' ? 'All seasons' : ''
-  const episodes = r.episodes.length ? `episodes ${r.episodes.join(', ')}` : ''
-  return [r.year ? String(r.year) : '', season, episodes].filter(Boolean).join(' · ')
+  return [r.year ? String(r.year) : '', r.kind === 'episode' ? requestScope(r) : ''].filter(Boolean).join(' · ')
 }
 
 const nameOf = (r: TitleRequest) => r.title ?? r.metadata_id
@@ -219,15 +217,11 @@ function WaitingCard({ r, now, busy, onApprove, onDecline }: { r: TitleRequest; 
   )
 }
 
-/** The pill of each stage a request in progress can be at. */
-const STAGE_TONE: Record<string, PillTone> = { Searching: 'running', Downloading: 'running', 'Not found yet': 'warning' }
-
 /** One request kownip is getting: poster, name, what part and who asked, the episodes that are here (a series), its
     stage, and Search now (not found yet), the downloads and the job. */
 function ProgressRow({ r, busy, onSearch }: { r: TitleRequest; busy: boolean; onSearch: () => void }) {
   const poster = art(r.poster_url, imageWidthFor(36))
   const name = nameOf(r)
-  const stage = requestLabel(r)
   const total = r.episodes_total ?? 0
   const covered = r.episodes_covered ?? 0
   return (
@@ -244,7 +238,7 @@ function ProgressRow({ r, busy, onSearch }: { r: TitleRequest; busy: boolean; on
           <ProgressBar done={covered} total={total} running={false} label={`${name} episodes`} text={<span>{covered} of {total} episodes</span>} />
         </span>
       )}
-      <span className="rq-row-state"><Pill tone={STAGE_TONE[stage] ?? 'neutral'}>{stage}</Pill></span>
+      <span className="rq-row-state"><RequestStatePill r={r} /></span>
       <span className="rq-row-actions acq-row-actions">
         {r.state === 'wanted' && !r.searching && (
           <button type="button" className="btn text" disabled={busy} onClick={onSearch} aria-label={`Search now for ${requestTitle(r)}`}>Search now</button>
@@ -300,17 +294,6 @@ function TriageLoading() {
       <ul className="rq-cards">
         {[0, 1, 2].map((i) => <li key={i} className="rq-card-sk" />)}
       </ul>
-    </div>
-  )
-}
-
-/** The Requests settings view: one panel, no tabs. */
-export function RequestSettings() {
-  return (
-    <div className="list-page page-head acquisition-page">
-      <RequestsTitle settings />
-      <PageLead id="requests.settings" />
-      <RequestSettingsPanel />
     </div>
   )
 }

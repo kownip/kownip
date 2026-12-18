@@ -1,0 +1,62 @@
+import { Drawer } from '@kow/shared'
+import type { Grab } from '../../api/queries/downloads'
+import { useIndexers } from '../../api/queries/indexers'
+import type { ReactNode } from 'react'
+import './GrabDetails.css'
+import { bytes, episodeLabel, targetTitle, when } from './queueModel'
+
+/** One name and its value: the name right-aligned in its column, as Sonarr's details. */
+function Fact({ term, children }: { term: string; children: ReactNode }) {
+  return <div className="dl-fact"><dt>{term}</dt><dd>{children}</dd></div>
+}
+
+/** The host name of a URL (`nzbgeek.info`), or the URL itself when it does not parse. */
+const urlHost = (url: string) => {
+  try {
+    return new URL(url).host || url
+  } catch {
+    return url
+  }
+}
+
+/** `+1200`, `-50`, `0`. */
+const signed = (n: number) => (n > 0 ? `+${n}` : String(n))
+
+/** What kownip knows about one finished download, as Sonarr's history details: the release, where it came from, what
+    it matched, and what happened to it. Opened by the info button at the end of a History row. */
+export function GrabDetails({ grab, result, onClose }: { grab: Grab; result: { label: string; tone: string }; onClose: () => void }) {
+  const indexers = useIndexers().data?.items ?? []
+  const indexer = grab.indexer_id ? indexers.find((i) => i.id === grab.indexer_id)?.name ?? 'A deleted indexer' : null
+  const episode = episodeLabel(grab.target)
+  const score = grab.custom_formats.reduce((sum, f) => sum + f.score, 0)
+  return (
+    <Drawer title="Download Details" variant="modal" className="acq-form-modal dl-details" onClose={onClose}
+      footer={<button type="button" className="btn" onClick={onClose}>Close</button>}>
+      <dl className="dl-facts" aria-label="Download details">
+        <Fact term="Release">{grab.release_title}</Fact>
+        <Fact term="Title">{targetTitle(grab)}{episode ? ` · ${episode.main}` : ''}</Fact>
+        <Fact term="Result"><span className={`pill ${result.tone}`}>{result.label}</span>{grab.message && <span className="dl-fact-note">{grab.message}</span>}</Fact>
+        {indexer && <Fact term="Indexer">{indexer}</Fact>}
+        {grab.info_url && (
+          <Fact term="Indexer page">
+            <a href={grab.info_url} target="_blank" rel="noopener noreferrer" aria-label={`Open ${grab.release_title} on ${indexer ?? "the indexer's page"}`}>{urlHost(grab.info_url)}</a>
+          </Fact>
+        )}
+        <Fact term="Quality"><span className="pill neutral">{grab.quality_name ?? grab.quality ?? 'Unknown'}</span></Fact>
+        {grab.custom_formats.length > 0 && (
+          <Fact term="Custom formats">
+            {grab.custom_formats.map((f) => <span key={f.name} className={`pill ${f.score < 0 ? 'negative' : 'positive'}`}>{f.name} {signed(f.score)}</span>)}
+            <span className="dl-fact-note">Score {signed(score)}</span>
+          </Fact>
+        )}
+        {grab.languages.length > 0 && <Fact term="Languages">{grab.languages.map((l) => <span key={l} className="pill neutral">{l}</span>)}</Fact>}
+        {grab.size != null && <Fact term="Size">{bytes(grab.size)}</Fact>}
+        <Fact term="Download client">{grab.client_name}</Fact>
+        <Fact term="Protocol"><span className="pill neutral">{grab.protocol === 'usenet' ? 'Usenet' : 'Torrent'}</span></Fact>
+        <Fact term="Grabbed">{when(grab.created_at)}</Fact>
+        <Fact term="Last change">{when(grab.updated_at)}</Fact>
+        <Fact term="Grab ID"><code>{grab.id}</code></Fact>
+      </dl>
+    </Drawer>
+  )
+}

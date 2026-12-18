@@ -7,17 +7,16 @@ import {
   GearIcon,
   Menu,
   type MenuEntry,
-  SettingsTabs,
   Surface,
   TextInput,
   copyText,
   downloadText,
-  tabPanelId,
   useErrorToast, EmptyState, PageHeader
 } from '@kow/shared'
 import { EMPTY_FILTER, logFileHref, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/queries/logs'
 import { usePatchSettings } from '../api/queries/settings'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
+import { LineTabs, lineTabIds } from '../components/LineTabs'
 import { Pagination } from '../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
@@ -56,23 +55,21 @@ export function Logs() {
     <div className="list-page page-head logs-page">
       <PageHeader title="Logs" {...pageLead('logs')} />
       <LogStatusPanel />
-      <SettingsTabs
+      <LineTabs
         label="Log views"
+        prefix="logs"
         tabs={TABS}
-        tab={tab}
+        value={tab}
         onChange={(id) => {
           const next = new URLSearchParams(params)
           if (id === 'log') next.delete('tab')
           else next.set('tab', id)
           setParams(next, { replace: true })
         }}
-      >
-        {(panel) => (
-          <section role="tabpanel" id={tabPanelId(panel)} aria-labelledby={`tab-${panel}`}>
-            {panel === 'log' ? <LogView /> : <FilesView />}
-          </section>
-        )}
-      </SettingsTabs>
+      />
+      <section role="tabpanel" id={lineTabIds('logs', tab).panel} aria-labelledby={lineTabIds('logs', tab).tab}>
+        {tab === 'log' ? <LogView /> : <FilesView />}
+      </section>
     </div>
   )
 }

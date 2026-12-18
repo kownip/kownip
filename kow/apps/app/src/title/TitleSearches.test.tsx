@@ -176,7 +176,7 @@ const release = (over: Partial<FoundRelease>): FoundRelease => ({
 const found: ReleaseSearchResult = {
   indexers_asked: 2, indexers_cached: [],
   releases: [
-    release({ guid: 'a', title: 'Ashfall.S01E02.1080p.WEB', size: 2e9, rank: 1, languages: ['German', 'English'], score: 5, custom_formats: [{ name: 'Repack', score: 10 }, { name: 'Bad group', score: -5 }] }),
+    release({ guid: 'a', title: 'Ashfall.S01E02.1080p.WEB', info_url: 'https://alpha/details/a', size: 2e9, rank: 1, languages: ['German', 'English'], score: 5, custom_formats: [{ name: 'Repack', score: 10 }, { name: 'Bad group', score: -5 }] }),
     release({ guid: 'b', title: 'Ashfall.S01E02.720p.HDTV', size: 8e8, rank: 2, languages: ['French'], quality: 'hdtv-720p', indexer_id: 'i2', indexer_name: 'Beta', protocol: 'usenet', download_url: 'https://beta/nzb', info_hash: null, seeders: null, peers: null }),
     release({ guid: 'c', title: 'Ashfall.S01E02.CAM', size: 5e9, accepted: false, rank: null, rejections: [{ code: 'quality_not_allowed', text: 'Quality not wanted' }] }),
   ],
@@ -281,7 +281,7 @@ test('Manual Search: an accepted release grabs at once, with the target, and its
   await screen.findByRole('button', { name: 'Grabbed Ashfall.S01E02.1080p.WEB' })
   expect(screen.getByRole('button', { name: 'Grabbed Ashfall.S01E02.1080p.WEB' })).toBeDisabled()
   expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/grabs', body: {
-    indexer_id: 'i1', title: 'Ashfall.S01E02.1080p.WEB', guid: 'a', protocol: 'torrent', download_url: 'https://alpha/dl', info_hash: 'abc', size: 2e9, quality: 'webdl-1080p',
+    indexer_id: 'i1', title: 'Ashfall.S01E02.1080p.WEB', guid: 'a', protocol: 'torrent', download_url: 'https://alpha/dl', info_hash: 'abc', info_url: 'https://alpha/details/a', size: 2e9, quality: 'webdl-1080p',
     custom_formats: [{ name: 'Repack', score: 10 }, { name: 'Bad group', score: -5 }], languages: ['German', 'English'], target,
   } }])
   await waitFor(() => expect(toastText()).toBe('Sent Ashfall.S01E02.1080p.WEB to qBittorrent'))

@@ -1,4 +1,5 @@
 import { passkeysOn, passwordsOn, SettingsGroup, SettingsRow, useServerInfo } from '@kow/shared'
+import { SECURITY_APPS } from '../components/navItems'
 import { Link } from '../router'
 
 const state = (on: boolean | undefined) =>
@@ -30,7 +31,7 @@ export function SignInStatus() {
         name="Sign in to other apps"
         badge={<span className={`pill ${apps.tone}`}>{apps.label}</span>}
         desc={info.data && (info.data.oidc_provider
-          ? <>Other apps can sign people in through kownip. Add them on the <Link to="/apps">Apps</Link> page.</>
+          ? <>Other apps can sign people in through kownip. Add them on the <Link to={SECURITY_APPS}>Apps</Link> tab.</>
           : 'To turn on: set a public URL that uses https, or is localhost.')}
       />
     </SettingsGroup>

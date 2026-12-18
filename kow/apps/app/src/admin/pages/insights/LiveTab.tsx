@@ -6,9 +6,10 @@ import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { formatBytes, when } from '../librariesModel'
 import { Card, CardEmpty, Kpis, Pair, TabSkeleton } from './InsightsParts'
+import { ClientCell, Lines, PersonCell } from './SessionCells'
 import { count, momentText, plural } from './insightsModel'
 import {
-  GROUP_LABEL, agoText, audioText, deliveryText, formatBitrate, groupSessions, outputText, playbackText, searchSessions, sessionTitle, summarize,
+  GROUP_LABEL, agoText, audioText, deliveryText, formatBitrate, groupSessions, outputText, playbackText, searchSessions, sessionLines, sessionTitle, summarize,
   videoText, type LiveGroup, type LiveSort, type LiveSortId,
 } from './liveModel'
 
@@ -16,33 +17,37 @@ const TABLE_STORE = localStorageTablePrefs('kow.admin.insights.live.table')
 
 const GROUPS: LiveGroup[] = ['none', 'user', 'title']
 
-/** One column per thing a person asks about an open session. Bitrate is empty while idle: moss omits it then. */
+/** One column per thing a person asks about an open session, in the cells of the other session tables (SessionCells).
+    Bitrate says Idle while idle: moss omits the rate then. The Title takes the width the others leave. */
 function columns(now: Date): DataTableColumn<StreamSession, LiveSortId>[] {
   return [
-    { id: 'user', header: 'User', hideable: false, label: false, minWidth: 140, defaultWidth: 160, sortValue: (s) => s.user.name.toLowerCase(), render: (s) => s.user.name },
     {
-      id: 'title', header: 'Title', minWidth: 200, sortValue: (s) => sessionTitle(s.item).toLowerCase(),
-      render: (s) => <span className="ins-live-title">{sessionTitle(s.item)}{s.idle && <Pill>Idle</Pill>}</span>,
+      id: 'user', header: 'User', hideable: false, label: false, minWidth: 120, defaultWidth: 150, sortValue: (s) => s.user.name.toLowerCase(),
+      render: (s) => <PersonCell name={s.user.name} />,
     },
     {
-      id: 'playback', header: 'Playback', defaultWidth: 240, sortValue: (s) => { const p = playbackText(s); return `${p.mode} ${p.reason ?? ''}` },
-      render: (s) => {
-        const p = playbackText(s)
-        return <span className="ins-live-playback"><span>{p.mode}</span>{p.reason && <span className="ins-muted">{`Because ${p.reason}`}</span>}</span>
-      },
-    },
-    { id: 'client', header: 'Client', defaultWidth: 150, sortValue: (s) => s.client?.name.toLowerCase(), render: (s) => s.client?.name ?? 'Not named' },
-    {
-      id: 'bitrate', header: 'Bitrate', numeric: true, defaultWidth: 110, sortValue: (s) => s.bitrate_bps,
-      render: (s) => (s.bitrate_bps === undefined ? 'Idle' : formatBitrate(s.bitrate_bps)),
+      id: 'title', header: 'Title', minWidth: 240, sortValue: (s) => sessionTitle(s.item).toLowerCase(),
+      render: (s) => { const t = sessionLines(s.item); return <Lines main={t.name} sub={t.episode} /> },
     },
     {
-      id: 'started', header: 'Started', numeric: true, defaultWidth: 140, cellClassName: 'dim', sortValue: (s) => new Date(s.started_at).getTime(),
-      cellTitle: (s) => momentText(s.started_at), render: (s) => when(s.started_at, now),
+      id: 'playback', header: 'Playback', defaultWidth: 180, minWidth: 120, sortValue: (s) => { const p = playbackText(s); return `${p.mode} ${p.reason ?? ''}` },
+      render: (s) => { const p = playbackText(s); return <Lines main={p.mode} sub={p.reason} /> },
     },
     {
-      id: 'last', header: 'Last request', numeric: true, defaultWidth: 130, cellClassName: 'dim', sortValue: (s) => new Date(s.last_seen_at).getTime(),
-      cellTitle: (s) => momentText(s.last_seen_at), render: (s) => agoText(s.last_seen_at, now),
+      id: 'client', header: 'Client', defaultWidth: 180, minWidth: 120, sortValue: (s) => s.client?.name.toLowerCase(),
+      render: (s) => <ClientCell name={s.client?.name ?? ''} unnamed="Not named" />,
+    },
+    {
+      id: 'bitrate', header: 'Bitrate', defaultWidth: 110, minWidth: 90, sortValue: (s) => s.bitrate_bps,
+      render: (s) => (s.bitrate_bps === undefined ? <Pill>Idle</Pill> : <Lines main={formatBitrate(s.bitrate_bps)} numeric />),
+    },
+    {
+      id: 'started', header: 'Started', defaultWidth: 120, minWidth: 100, sortValue: (s) => new Date(s.started_at).getTime(),
+      cellTitle: (s) => momentText(s.started_at), render: (s) => <Lines main={when(s.started_at, now)} mainTitle={momentText(s.started_at)} numeric />,
+    },
+    {
+      id: 'last', header: 'Last request', defaultWidth: 130, minWidth: 100, sortValue: (s) => new Date(s.last_seen_at).getTime(),
+      cellTitle: (s) => momentText(s.last_seen_at), render: (s) => <Lines main={agoText(s.last_seen_at, now)} mainTitle={momentText(s.last_seen_at)} numeric />,
     },
   ]
 }
@@ -76,7 +81,7 @@ export function LiveTab() {
 
   const table = (rows: StreamSession[], label: string) => (
     <DataTable
-      className="ins-table dt-flat"
+      className="ins-table ins-sessions dt-flat"
       label={label}
       rows={rows}
       columns={cols}
@@ -84,6 +89,7 @@ export function LiveTab() {
       sort={sort}
       onSortChange={(next) => setSort(next)}
       prefs={prefs}
+      fit
       plainClickOpens
       onRowOpen={open}
     />
@@ -234,7 +240,7 @@ function SessionDetail({ s, ended, now }: { s: StreamSession; ended: boolean; no
         <h3>Output</h3>
         <dl>
           <Row name="Playback">{p.mode}</Row>
-          {p.reason && <Row name="Reason">{`Transcoding because ${p.reason}`}</Row>}
+          {p.reason && <Row name="Why it transcodes">{p.reason}</Row>}
           <Row name="Sent as">{outputText(s)}</Row>
           <Row name="Bitrate">{s.bitrate_bps === undefined ? 'None: the session is idle' : `${formatBitrate(s.bitrate_bps)} over the last 10 seconds`}</Row>
         </dl>

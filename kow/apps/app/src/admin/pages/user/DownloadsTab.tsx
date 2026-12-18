@@ -1,14 +1,136 @@
-import { DownloadIcon, EmptyState } from '@kow/shared'
+import { useMemo, useState } from 'react'
+import { EmptyState, ErrorPanel, RequestsIcon, SkeletonBar, Tile, useServerInfo } from '@kow/shared'
+import { useRequests, type TitleRequest } from '../../api/queries/requests'
+import { DataTable, type DataTableColumn } from '../../components/DataTable'
+import { REQUESTS_PATH } from '../../components/navItems'
+import { PageSizeMenu, rowsPerPage, usePageSize } from '../../components/PageSizeMenu'
+import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
+import { Link } from '../../router'
+import { rowDate, when } from '../acquisition/queueModel'
+import { RequestLinks, RequestStatePill, RequestTitleLink } from '../acquisition/RequestCells'
+import { requestCounts, requestLabel, requestScope, requestTitle } from '../acquisition/requestModel'
+import { Card, Kpis } from '../insights/InsightsParts'
+import { count } from '../insights/insightsModel'
 import type { UserTabProps } from './userTabs'
-import { Card } from '../insights/InsightsParts'
+import './DownloadsTab.css'
 
-/** kownip keeps no copies on a user's devices, so the tab says so. */
+const TABLE_STORE = localStorageTablePrefs('kow.admin.user.requests.table')
+
+type RequestColumn = 'title' | 'asked' | 'state' | 'created' | 'changed' | 'actions'
+
+/** What a user asked kownip to download: their requests in figures, then every request as a table. On a server with
+    acquisition off, the request routes are not there: the tab says so and asks nothing. */
 export function DownloadsTab({ user }: UserTabProps) {
+  const server = useServerInfo()
+  const acquisition = server.data?.acquisition === true
+  const requests = useRequests({ userId: user.id }, acquisition)
+
+  if (server.isPending || (acquisition && requests.isPending)) {
+    return (
+      <div role="status" aria-label="Loading the requests" aria-busy="true" className="usr-requests">
+        <div className="ins-kpis" data-count={4} aria-hidden="true">
+          {Array.from({ length: 4 }, (_, i) => <SkeletonBar key={i} className="ins-sk-tile" />)}
+        </div>
+        <SkeletonBar className="ins-sk-chart" />
+      </div>
+    )
+  }
+  if (server.isError) return <ErrorPanel error={server.error} title="Could not load the server settings" onRetry={() => void server.refetch()} />
+  if (!acquisition) {
+    return (
+      <Card title="Requests">
+        <EmptyState fill={false} icon={<RequestsIcon />}>Requests are off on this server. Users cannot ask kownip to download titles.</EmptyState>
+      </Card>
+    )
+  }
+  if (requests.isError && !requests.data) {
+    return <ErrorPanel error={requests.error} title="Could not load the requests" onRetry={() => void requests.refetch()} />
+  }
+  const items = requests.data?.items ?? []
+  if (items.length === 0) {
+    return (
+      <Card title="Requests">
+        <EmptyState fill={false} icon={<RequestsIcon />}>{`${user.display_name} has not asked for a title yet.`}</EmptyState>
+      </Card>
+    )
+  }
+  return <Requests user={user} items={items} />
+}
+
+/** The figures over the user's requests, then the table of them, the newest change first. */
+function Requests({ user, items }: UserTabProps & { items: TitleRequest[] }) {
+  const counts = requestCounts(items)
+  const closed = [
+    counts.declined > 0 ? `${count(counts.declined)} declined` : '',
+    counts.cancelled > 0 ? `${count(counts.cancelled)} cancelled` : '',
+  ].filter(Boolean).join(' · ')
+  const prefs = useTablePrefs(TABLE_STORE, [])
+  const [size, setSize] = usePageSize(25)
+  const [page, setPage] = useState(0)
+
+  const columns = useMemo<DataTableColumn<TitleRequest, RequestColumn>[]>(() => [
+    {
+      id: 'title', header: 'Title', hideable: false, minWidth: 180, defaultWidth: 280,
+      render: (r) => <RequestTitleLink r={r} className="ins-link" />,
+      cellTitle: requestTitle,
+      sortValue: (r) => (r.title ?? r.metadata_id).toLowerCase(),
+    },
+    { id: 'asked', header: 'Asked for', defaultWidth: 180, render: requestScope, sortValue: requestScope },
+    {
+      id: 'state', header: 'State', defaultWidth: 220,
+      render: (r) => (
+        <span className="ins-live-playback">
+          <span><RequestStatePill r={r} /></span>
+          {r.reason && <span className="ins-muted">{r.reason}</span>}
+        </span>
+      ),
+      sortValue: requestLabel,
+    },
+    {
+      id: 'created', header: 'Asked', defaultWidth: 130,
+      render: (r) => <time dateTime={r.created_at}>{rowDate(r.created_at)}</time>,
+      cellTitle: (r) => when(r.created_at),
+      sortValue: (r) => r.created_at,
+    },
+    {
+      id: 'changed', header: 'Last change', defaultWidth: 130,
+      render: (r) => <time dateTime={r.updated_at}>{rowDate(r.updated_at)}</time>,
+      cellTitle: (r) => when(r.updated_at),
+      sortValue: (r) => r.updated_at,
+    },
+    {
+      id: 'actions', header: 'Actions', headerHidden: true, hideable: false, defaultWidth: 220,
+      render: (r) => <span className="usr-request-links"><RequestLinks r={r} /></span>,
+    },
+  ], [])
+
   return (
-    <Card title="Downloads">
-      <EmptyState fill={false} icon={<DownloadIcon />}>
-        {`Titles play from the server, and kownip keeps no copies on ${user.display_name}'s devices. There is nothing to list or remove here.`}
-      </EmptyState>
-    </Card>
+    <div className="ins-tab usr-requests">
+      <Kpis>
+        <Tile label="Requests" value={count(items.length)} note={closed || undefined} />
+        <Tile label="Waiting for approval" value={count(counts.waiting)} />
+        <Tile label="In progress" value={count(counts.progress)} note={counts.downloading > 0 ? `${count(counts.downloading)} downloading` : undefined} />
+        <Tile label="Added" value={count(counts.added)} />
+      </Kpis>
+      <Card
+        title="Requests"
+        about={`The titles ${user.display_name} asked kownip to download, the newest change first.`}
+        actions={<Link className="btn" to={REQUESTS_PATH}>Open Requests</Link>}
+      >
+        <DataTable
+          className="dt-flat"
+          label={`Requests of ${user.display_name}`}
+          rows={items}
+          columns={columns}
+          rowKey={(r) => r.id}
+          prefs={prefs}
+          initialSort={{ id: 'changed', dir: 'desc' }}
+          pageSize={rowsPerPage(size)}
+          page={page}
+          onPageChange={setPage}
+          pagerExtra={<PageSizeMenu noun="Requests" size={size} onChange={(next) => { setSize(next); setPage(0) }} />}
+        />
+      </Card>
+    </div>
   )
 }

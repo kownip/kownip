@@ -1,12 +1,13 @@
 import { ApiError, describeError, unreachableClass, unreachableText } from '@kow/shared'
 import type { SignInProvider, SignInProviderInput } from '../api/queries/signInProviders'
+import { SECURITY_SIGNIN } from '../components/navItems'
 
 export const DEFAULT_SCOPES = 'openid profile email'
 export const LABEL_MAX = 40
 
 /** The registry name of the public URL setting, for a link from search (`?setting=`). */
 export const PUBLIC_URL_SETTING = 'admin.settings.server.public_url'
-export const PUBLIC_URL_LINK = `/settings?area=signin&setting=${PUBLIC_URL_SETTING}`
+export const PUBLIC_URL_LINK = `${SECURITY_SIGNIN}?setting=${PUBLIC_URL_SETTING}`
 
 export type UnknownUsers = SignInProviderInput['unknown_users']
 

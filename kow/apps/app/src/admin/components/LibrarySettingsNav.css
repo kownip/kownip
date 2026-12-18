@@ -1,5 +1,5 @@
 :where(html[data-app="admin"]) {
-/* The list under a page in the side rail (Library, Requests, Releases, Download): its tabs, then Settings. */
+/* The list under a page in the side rail (Library, Requests, Downloads): its other pages, then Settings and its tabs. */
 .lib-sub, .lib-sub-tabs { list-style: none; margin: 0; padding: 0; }
 /* The settings tabs sit indented under Settings, their icons under its label (icon width plus gap). */
 .lib-sub-tabs { padding-left: 1.45em; font-size: var(--fs-sm); }
@@ -17,4 +17,6 @@
 /* Settings: a chevron at the end that turns down while its tabs are unfolded. */
 .lib-sub-chevron { width: 0.85em; height: 0.85em; flex: none; margin-left: auto; color: var(--faint); transition: rotate var(--dur-fast) var(--ease-soft); }
 .lib-sub-fold[aria-expanded="true"] .lib-sub-chevron { rotate: 90deg; color: inherit; }
+/* A count at the end of an item (open issues), in the side rail badge's colours. */
+.lib-sub-badge { min-width: 18px; height: 18px; margin-left: auto; padding: 0 5px; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 }

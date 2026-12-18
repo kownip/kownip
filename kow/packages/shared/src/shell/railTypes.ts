@@ -28,6 +28,9 @@ export interface ShellProps {
   exit?: { href: string; label: string; onSelect?: (source?: 'keyboard') => void }
   /** Escape activates the exit when no menu or dialog is open. */
   exitOnEscape?: boolean
+  /** With exitOnEscape, on a page below another (a job of Jobs, a downloader under Clients): Escape goes up to that
+      page instead of leaving the area. */
+  up?: () => void
   /** Pages are keyed by route so each fades in. Where several routes are one page (tabs in the path), this maps them to one key so the page stays and its tabs animate. */
   pageKey?: (pathname: string) => string
   /** Where the mark and name in the header go. */

@@ -134,7 +134,7 @@ function JobDetail({ job: j }: { job: UsenetJob }) {
         {j.finished_at && <div><dt>Finished</dt><dd>{shortDate(j.finished_at)}</dd></div>}
       </dl>
       {j.message && <p className={j.state === 'failed' ? 'dlr-message tone-negative' : 'dlr-message'}>{j.message}</p>}
-      {j.grab_id && <Link className="dlr-detail-link" to={grabDownloadsPath(j.grab_id)}>Show in Download</Link>}
+      {j.grab_id && <Link className="dlr-detail-link" to={grabDownloadsPath(j.grab_id)}>Show in Downloads</Link>}
     </div>
   )
 }

@@ -13,6 +13,17 @@ export type BlocklistEntry = S['BlocklistEntry']
 export type QueueEntry = S['QueueEntry']
 
 const deleteBlocked = (id: string) => api.delete('/api/v1/admin/blocklist/{id}', { path: { id } })
+/** The most ids moss takes in one bulk delete. */
+const BLOCKLIST_DELETE_MAX = 500
+/** Removes the entries, at most 500 ids a call. moss skips an id it does not know: the answer lists the removed ones. */
+async function deleteBlockedMany(ids: string[]) {
+  const deleted: string[] = []
+  for (let start = 0; start < ids.length; start += BLOCKLIST_DELETE_MAX) {
+    const part = await api.post('/api/v1/admin/blocklist/delete', { body: { ids: ids.slice(start, start + BLOCKLIST_DELETE_MAX) } })
+    deleted.push(...part.deleted)
+  }
+  return { deleted }
+}
 
 /** A grab that can still change on its own: moss follows it in the client and imports it. */
 const OPEN_GRAB = new Set<Grab['state']>(['grabbed', 'downloading', 'completed', 'importing'])
@@ -68,6 +79,7 @@ export const useHistory = () =>
   })
 
 export const useDeleteBlocked = () => useSaving(deleteBlocked, [acquisitionKeys.blocklist])
+export const useDeleteBlocklistEntries = () => useSaving(deleteBlockedMany, [acquisitionKeys.blocklist])
 
 export const useRemoveGrab = () =>
   useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, { blocklist: blocklist ? 'search' : 'none' }), [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs, acquisitionKeys.blocklist, acquisitionKeys.requests], downloadsChanged)

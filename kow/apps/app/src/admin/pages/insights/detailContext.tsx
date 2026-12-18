@@ -1,6 +1,8 @@
 import { createContext, useContext, type ReactNode } from 'react'
-import { Link as RouterLink, useNavigate, type To } from 'react-router'
+import { useNavigate, type To } from 'react-router'
 import type { InsightsTitleRef } from '../../api/queries/insights'
+import { Link } from '../../router'
+import { userPath } from '../user/userTabs'
 
 /** Where a title or a person opens its detail sheet: the same page, with `?title=<kind>:<id>` or `?person=<id>` in the
     address (the other filters stay). A page that mounts the sheets (`DetailHost`) provides these; on a page that does
@@ -14,11 +16,9 @@ const Links = createContext<DetailLinks | null>(null)
 export const DetailLinksProvider = Links.Provider
 export const useDetailLinks = () => useContext(Links)
 
-/** A person's name that opens their detail sheet. Outside a page with sheets it is plain text. */
+/** A person's name that opens their user page (Users → the person), not a sheet: a name is a way to the person. */
 export function PersonLink({ userId, children }: { userId: string; children: ReactNode }) {
-  const links = useDetailLinks()
-  if (!links) return <>{children}</>
-  return <RouterLink className="ins-link" to={links.person(userId)}>{children}</RouterLink>
+  return <Link className="ins-link" to={userPath(userId)}>{children}</Link>
 }
 
 /** Opens a person's sheet from a table row; undefined on a page with no sheets. */

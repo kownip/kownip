@@ -33,7 +33,8 @@
 .dt th:hover .resize, .dt th:focus-within .resize, body.dt-resizing .dt th .resize { pointer-events: auto; }
 /* Hovering the band shows where the handle is, before the pointer is pressed. */
 .dt th .resize:hover { background: rgba(255, 255, 255, 0.06); }
-.dt th:hover .resize::after, .dt th .resize:focus-visible:where([data-input-mode="keyboard"] *)::after, .dt th .resize:hover::after { opacity: 1; }
+/* The 1px rule shows only on the handle itself (hover, keyboard focus or a drag), never for a hover elsewhere in the header. */
+.dt th .resize:focus-visible:where([data-input-mode="keyboard"] *)::after, .dt th .resize:hover::after, .dt th .resize[data-active]::after { opacity: 1; }
 .dt th .resize:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -4px; --focus-ring-start: -10px; }
 body.dt-resizing { user-select: none; -webkit-user-select: none; }
 body.dt-resizing * { cursor: col-resize !important; }

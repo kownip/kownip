@@ -82,7 +82,7 @@ function renderApps() {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[adminPath('/apps')]}>
+        <MemoryRouter initialEntries={[adminPath('/security/apps')]}>
           <PagesMount />
         </MemoryRouter>
       </AuthProvider>

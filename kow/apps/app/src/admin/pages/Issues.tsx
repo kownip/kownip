@@ -9,6 +9,7 @@ import {
   type MenuEntry,
   useErrorToast,
   useNow,
+  useAcquisition,
   useToast, EmptyState
 } from '@kow/shared'
 import { useDeleteIssue, useIssues, useSetIssueStatus, type Issue, type IssueStatus } from '../api/queries/issues'
@@ -16,6 +17,8 @@ import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Toolbar, ToolGroup } from '../components/Toolbar'
+import { REQUESTS_PATH } from '../components/navItems'
+import { SectionGear, SectionNav } from '../components/SectionNav'
 import { IssueDrawer } from './IssueDrawer'
 import { when } from './librariesModel'
 import '../components/ListPage.css'
@@ -37,6 +40,8 @@ export function StatusPill({ status }: { status: IssueStatus }) {
 
 /** Errors users sent to the admin. The list is the newest first; a row opens the issue with its stored report. */
 export function Issues() {
+  // With acquisition, Issues is a page of Requests; without it, a page of its own.
+  const acquisition = useAcquisition()
   const now = useNow()
   const toast = useToast()
   const showError = useErrorToast()
@@ -139,7 +144,9 @@ export function Issues() {
     <div className="list-page page-head issues-page">
       <div className="kow-page-title">
         <h1>Issues</h1>
+        {acquisition && <SectionGear page={REQUESTS_PATH} />}
       </div>
+      {acquisition && <SectionNav page={REQUESTS_PATH} />}
 
       <Toolbar label="Issue actions" lead={<span className="count">{lead}</span>}>
         <ToolGroup>

@@ -99,6 +99,11 @@
   .page-head .tool-group { gap: 2px; }
   /* The table is a card list on a phone, so there are no columns to choose. */
   .page-head .menu-wrap:has(.table-settings-btn) { display: none; }
+  /* A toolbar in a settings section (Security's Apps and Access keys) belongs to its section, not to the title: it keeps
+     its own row, the count at the left and the tools at the right. */
+  .page-head .kow-set-body > .toolbar { display: flex; }
+  .page-head .kow-set-body > .toolbar .toolbar-tools { margin-left: auto; }
+  .page-head .kow-set-body > .toolbar .toolbar-lead { margin: 0; }
 }
 
 /* Narrow phones: the title steps down to the token's title size and the tools shrink a little, so

@@ -210,7 +210,8 @@ Components on top:
   1px `--glass-line` divider, 17px tall, separates two groups that both have
   content. Tooltips are the side rail's label, below the icon. On a phone the dividers,
   tips and the selection count go, and with `page-head` on the page root the tools
-  share the title's row.
+  share the title's row. A toolbar inside a settings section (`.kow-set-body`, Security's Apps and Access keys) keeps
+  its own row instead.
 - **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
   It adds no material of its own (no surface inside a surface); the separators
   use `--surface-line`.
@@ -373,10 +374,11 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   `100vw`/`100vh` limits and its corners. An information modal (`.td-details-panel`: a title's, an episode's or a season's
   information) keeps its share of the window instead (`--modal-w-title`, `--modal-h-title`), and only its contents zoom.
   The player is left out (it has its own scaling).
-- Content width: tables use the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
+- Content width: every admin page's body caps at `--admin-page-w` (1560px) and is centred (`SystemShell.css`), so a
+  table or a page of figures (Insights, the Dashboard) does not run across an ultrawide window. Inside that, tables use
+  the full width; forms and prose cap at 720px. A settings page (`.kow-set-page`: admin
   Settings, Playback and the other settings pages, Developer, Preferences) caps at `--set-page-w` (1200px) and is centred,
   so on a wide screen a control stays near its name.
-  A page of figures and charts (Insights, `.ins-page`) caps at `--data-page-w` (1560px) and is centred.
   A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
   padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
   Above the phone layout the title page's top section (Back, the breadcrumbs, the hero text and buttons) caps at
@@ -637,9 +639,9 @@ name, tag, desc, meta, error, control, stamp, extra) and `kow-page-*` (title, le
 - Breakpoints: sections stack at 1100px (Developer too, which used 860px); a row's control drops under its text at
   860px; at 760px the stamp moves onto the name row.
 
-## Added with the Download tables
+## Added with the Downloads tables
 
-`AcquisitionDownloads.css` (admin; the Download page's Queue, History, Blocklist and one request's downloads), on a `dt-flat`
+`AcquisitionDownloads.css` (admin; the Downloads page's Queue, History, Blocklist and one request's downloads), on a `dt-flat`
 DataTable with the `dl-table` class:
 
 - `--row-h-dense`: `48px`, a one-line table row, as in sonarr. Cells are padded `--space-2xs` by `--gap`, text at
@@ -675,7 +677,8 @@ DataTable with the `dl-table` class:
 
 ## Added with the Insights page layout
 
-- `--data-page-w` (1560px): the widest a page of figures and charts grows (Insights), centred on a wide screen.
+- `--admin-page-w` (1560px): the widest an admin page's body grows (all admin pages, `SystemShell.css`), centred on a
+  wide screen. It was `--data-page-w`, for Insights only.
 - `.btn.ghost` (`styles/controls.css`): a text button with no line at rest and `--muted` ink, `--text` and the
   `--raised` wash on hover. It sits beside an outlined `.btn` for the quieter action (Reset beside Refresh).
 - `LineTabs` (`admin/components/LineTabs.tsx`): text tabs at `--fs-md` on a `--surface-line` hairline, `--muted` ink,
@@ -698,7 +701,21 @@ DataTable with the `dl-table` class:
 - Running pill with a known total (`RunPill` in `pages/LibraryStatus.tsx`, styles in `ListPage.css`): `.pill-ring`, a
   14px determinate ring (`conic-gradient` of `--accent` over `--glass-line`, masked, from `--pill-p`), and `.pill-pct`
   in `--muted`. `.list-page .pill` has `max-inline-size: 100%`, so a pill never leaves its cell; the label ellipsises.
+- Card header hover (`.library-card-hl`, `LibraryCards.css`): one `--glass-row-hover` pane per row, behind the content,
+  clipped to the zone under the pointer with the row's `--radius-panel` (`clip-path: inset(... round ...)`). The clip
+  moves over `--dur-base` with `--ease-elastic`; the pane fades over `--dur-fast` with `--ease-soft`. No new tokens.
 - Card subtitle (`.library-card-progress-note`): `--muted` at `--fs-xs`, tabular numbers; the failed count is `--pill-negative-ink`.
 - Details: "Needs attention" is a `well` list (`.lib-attention`, `.lib-group` rows) with `StateRingIcon` rows and a
   `--pill-negative-ink` `StateTriangleIcon` row for failed files; the facts strip is `.lib-facts` (`--faint` labels,
   `--muted` sub lines at `--fs-xs`).
+
+## Added with the session tables' client marks
+
+- Brand marks (`packages/shared/src/icons/brands/`, `BrandMark` with a `BrandId`): browsers, platforms and apps
+  (Safari, Chrome, Firefox, Opera, Brave, Vivaldi, Apple, Android, Roku, LG, Infuse, Jellyfin), copied from Simple
+  Icons (simpleicons.org), one file per mark. They are the one exception to the stroke-icon rule: a filled shape in a
+  24px box (`BrandFrame`, `fill="currentColor"`), as Simple Icons draws it. Do not draw a brand mark by hand: a brand
+  that Simple Icons does not have, or has only as a wordmark too small to read at icon size (Edge, Samsung, Fire TV,
+  Plezy), gets a generic icon. Credit each mark's licence in `packages/shared/THIRD-PARTY.md`.
+- `ClientCell` (`admin/pages/insights/SessionCells.tsx`): the mark at one em in `--muted`, centred on the name's first
+  line (a `1lh` box), `--space-2xs` before the name.

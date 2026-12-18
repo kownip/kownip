@@ -2,17 +2,23 @@
 /* Line tabs (LineTabs.tsx): text tabs on a hairline, a line under the open tab. The bar scrolls sideways when the tabs
    do not fit, with no scrollbar; an edge that hides tabs fades out (a mask, not a fill). */
 .line-tabs {
-  position: relative; display: flex; gap: var(--space-2xs); min-width: 0; overflow-x: auto; scrollbar-width: none;
+  position: relative; display: flex; gap: var(--space-md); min-width: 0; overflow-x: auto; scrollbar-width: none;
   border-bottom: 1px solid var(--surface-line); user-select: none; -webkit-user-select: none;
 }
 .line-tabs::-webkit-scrollbar { display: none; }
+/* With an `end` control the hairline runs under the whole row, the tabs and the control. */
+.line-tabs-row { display: flex; align-items: center; gap: var(--gap); border-bottom: 1px solid var(--surface-line); }
+.line-tabs-row > .line-tabs { flex: 1 1 auto; min-inline-size: 0; border-bottom: 0; }
+.line-tabs-end { display: flex; flex: none; align-items: center; gap: var(--space-2xs); }
+/* On a page, a group's space separates the tab line from the open tab's content (Download, Releases, Logs). */
+.list-page > :is(.line-tabs, .line-tabs-row) { margin-bottom: var(--space-lg); }
 .line-tabs[data-edge-start] { -webkit-mask-image: linear-gradient(to right, #0000, #000 var(--space-lg)); mask-image: linear-gradient(to right, #0000, #000 var(--space-lg)); } /* taste-skill-ignore: mask fade, not a fill */
 .line-tabs[data-edge-end] { -webkit-mask-image: linear-gradient(to left, #0000, #000 var(--space-lg)); mask-image: linear-gradient(to left, #0000, #000 var(--space-lg)); } /* taste-skill-ignore: mask fade, not a fill */
 .line-tabs[data-edge-start][data-edge-end] { -webkit-mask-image: linear-gradient(to right, #0000, #000 var(--space-lg), #000 calc(100% - var(--space-lg)), #0000); mask-image: linear-gradient(to right, #0000, #000 var(--space-lg), #000 calc(100% - var(--space-lg)), #0000); } /* taste-skill-ignore: mask fade, not a fill */
 
 .line-tabs [role='tab'] {
-  position: relative; flex: none; height: calc(var(--control-height) + var(--space-2xs)); padding: 0 var(--space-2xs);
-  border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 500; white-space: nowrap; cursor: pointer;
+  position: relative; flex: none; height: calc(var(--control-height) + var(--gap)); padding: 0 var(--space-2xs);
+  border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-base); font-weight: 500; white-space: nowrap; cursor: pointer;
   transition: color var(--dur-base) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic);
 }
 .line-tabs [role='tab']:hover, .line-tabs [role='tab'][aria-selected='true'] { color: var(--text); }

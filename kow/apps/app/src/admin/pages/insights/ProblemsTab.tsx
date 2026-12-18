@@ -3,6 +3,7 @@ import { Pill, Segmented, Tile } from '@kow/shared'
 import { useInsightsProblems, type RefusalGroup } from '../../api/queries/insights'
 import { BarList, LineChart } from '../../components/charts'
 import { Rows } from '../../components/Rows'
+import { ISSUES_PATH } from '../../components/navItems'
 import { Link } from '../../router'
 import { endReasonText, refusalText } from './deliveryModel'
 import { Card, CardEmpty, Item, Kpis, MiniTable, Pair, TabBody, type TabProps } from './InsightsParts'
@@ -148,7 +149,7 @@ export function ProblemsTab({ filters, all }: TabProps) {
             <Card
               title="Recent issues"
               about="The 10 newest issues reported in this range. Open the Issues page to read a report and resolve it."
-              actions={data.recent.length > 0 ? <Link className="ins-more" to="/issues">All issues</Link> : undefined}
+              actions={data.recent.length > 0 ? <Link className="ins-more" to={ISSUES_PATH}>All issues</Link> : undefined}
             >
               {data.recent.length === 0 ? (
                 <CardEmpty>Nobody reported an issue in this range.</CardEmpty>
@@ -157,7 +158,7 @@ export function ProblemsTab({ filters, all }: TabProps) {
                   {data.recent.map((i) => (
                     <Item
                       key={i.id}
-                      name={<Link className="ins-link" to="/issues">{i.title}</Link>}
+                      name={<Link className="ins-link" to={ISSUES_PATH}>{i.title}</Link>}
                       desc={<><span className="ins-mono">{i.code}</span> · sent by {i.reporter}</>}
                       meta={<time dateTime={i.created_at}>{momentText(i.created_at)}</time>}
                       end={<Pill tone={i.status === 'open' ? 'warning' : 'positive'}>{i.status === 'open' ? 'Open' : 'Resolved'}</Pill>}

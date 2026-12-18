@@ -1,7 +1,8 @@
-/* The Download page: what is downloading now (the queue), and its other pages under one tab strip: History,
+/* The Downloads page: what is downloading now (the queue), and its other pages under one tab strip: History,
    Blocklist, Indexers and Clients (kownip's own downloaders, the other programs and the remote path mappings). */
 import { useSearchParams } from 'react-router'
-import { SettingsTabs, tabPanelId, usePhoneLayout, PageHeader } from '@kow/shared'
+import { usePhoneLayout, PageHeader } from '@kow/shared'
+import { LineTabs, lineTabIds } from '../components/LineTabs'
 import { DOWNLOAD_PATH, DOWNLOAD_VIEWS } from '../components/navItems'
 import { SectionNav } from '../components/SectionNav'
 import { Navigate, useNavigate } from '../router'
@@ -17,7 +18,7 @@ type View = 'queue' | 'history' | 'blocklist' | 'indexers' | 'clients'
 
 const PANELS = { history: HistoryPanel, blocklist: BlocklistPanel, indexers: IndexersPanel, clients: ClientsPanel }
 
-/** The Download page (the queue, no tabs, or some downloads a link names) and its other pages, one route each under one tab strip. Its pages are in
+/** The Downloads page (the queue, no tabs, or some downloads a link names) and its other pages, one route each under one tab strip. Its pages are in
     the side rail, and in the selector under the title on a phone. */
 export function Download({ view = 'queue' }: { view?: View }) {
   const phone = usePhoneLayout()
@@ -32,7 +33,7 @@ export function Download({ view = 'queue' }: { view?: View }) {
   const Panel = view === 'queue' ? null : PANELS[view]
   return (
     <div className="list-page page-head acquisition-page">
-      <PageHeader title="Download" {...pageLead(`download.${view}`)} />
+      <PageHeader title="Downloads" {...pageLead(`download.${view}`)} />
       <SectionNav page={DOWNLOAD_PATH} />
       {Panel === null ? (
         <section className="acq-view" aria-label={request || grab ? 'Downloads' : 'Queue'}>
@@ -41,9 +42,9 @@ export function Download({ view = 'queue' }: { view?: View }) {
       ) : (
         <>
           {!phone && (
-            <SettingsTabs label="Download pages" tabs={DOWNLOAD_VIEWS} tab={view} onChange={(id) => navigate(`${DOWNLOAD_PATH}/${id}`, { replace: true })} />
+            <LineTabs label="Downloads pages" prefix="dl" tabs={DOWNLOAD_VIEWS.map((v) => ({ id: v.id, label: v.label }))} value={view} onChange={(id) => navigate(`${DOWNLOAD_PATH}/${id}`, { replace: true })} />
           )}
-          <div role="tabpanel" id={tabPanelId(view)} aria-labelledby={`tab-${view}`} className="acq-view">
+          <div role="tabpanel" id={lineTabIds('dl', view).panel} aria-labelledby={phone ? undefined : lineTabIds('dl', view).tab} className="acq-view">
             <Panel />
           </div>
         </>

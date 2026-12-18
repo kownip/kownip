@@ -1,42 +1,44 @@
 /* The Live activity tab's words and rules: how an open session is named, searched, sorted and grouped, and how its
    figures are written. Pure functions, so the tab stays a layout. */
 import type { StreamSession } from '../../api/queries/liveActivity'
+import { episodeCode } from './historyModel'
+import { transcodeReasonText } from './deliveryModel'
 
 type Item = StreamSession['item']
 
 /** "Heat (1995)" for a movie; "Severance S01E02 · Hello, Ms. Cobel" for an episode. */
 export function sessionTitle(item: Item): string {
   if (item.kind === 'movie') return item.year ? `${item.title} (${item.year})` : item.title
-  const code = item.season !== undefined && item.episode !== undefined
-    ? `S${String(item.season).padStart(2, '0')}E${String(item.episode).padStart(2, '0')}`
-    : undefined
+  const code = itemCode(item)
   const show = item.series_title ?? item.title
   const head = code ? `${show} ${code}` : show
   return item.series_title && item.title ? `${head} · ${item.title}` : head
 }
 
+const itemCode = (item: Item) =>
+  item.season !== undefined && item.episode !== undefined ? episodeCode({ season: item.season, number: item.episode }) : undefined
+
+/** The two lines of a session's title in the table: the movie, or the show, with its year; then for an episode its
+    code and title ("S01E02 · Hello, Ms. Cobel"). */
+export function sessionLines(item: Item): { name: string; episode: string | null } {
+  if (item.kind === 'movie') return { name: sessionTitle(item), episode: null }
+  const show = item.series_title ?? item.title
+  const code = itemCode(item)
+  const episodeTitle = item.series_title ? item.title : ''
+  return {
+    name: item.year ? `${show} (${item.year})` : show,
+    episode: [code, episodeTitle].filter(Boolean).join(' · ') || null,
+  }
+}
+
 /** The movie, or the show an episode belongs to: what "Group by title" gathers sessions under. */
 export const groupTitle = (item: Item) => (item.kind === 'movie' ? sessionTitle(item) : (item.series_title ?? item.title))
 
-/** Why a transcode is needed, as a short phrase. */
-export const REASON_TEXT: Record<NonNullable<StreamSession['transcode_reason']>, string> = {
-  codec_unsupported: 'the player does not support the codec',
-  resolution: 'the picture is above the resolution the player asked for',
-  quality: 'a lower bitrate was asked for',
-  burn_subtitle: 'subtitles are burned into the picture',
-  codec_profile: 'the player does not support the video\'s codec profile',
-  codec_level: 'the player does not support the video\'s codec level',
-  bit_depth: 'the player does not support the video\'s bit depth',
-  hdr: 'the player cannot show HDR',
-  bitrate: 'the file is over the player\'s bitrate limit',
-  audio_channels: 'the audio has more channels than the player takes',
-}
-
-/** "Direct play", "Direct stream", or "Transcode" with its reason when moss named one. */
+/** "Direct play", "Direct stream", or "Transcode" with its reason (`transcodeReasonText`) when moss named one. */
 export function playbackText(s: StreamSession): { mode: string; reason?: string } {
   if (s.mode === 'direct') return { mode: 'Direct play' }
   if (s.mode === 'remux') return { mode: 'Direct stream' }
-  return { mode: 'Transcode', reason: s.transcode_reason ? REASON_TEXT[s.transcode_reason] : undefined }
+  return { mode: 'Transcode', reason: s.transcode_reason ? transcodeReasonText(s.transcode_reason) : undefined }
 }
 
 /** "4.2 Mb/s", "820 kb/s". */

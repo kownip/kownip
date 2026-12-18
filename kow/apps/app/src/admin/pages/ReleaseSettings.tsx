@@ -1,5 +1,7 @@
+/* The rules moss uses to pick a release (quality profiles, custom formats and file-size limits): three tabs of the
+   Requests settings view (RequestSettings.tsx). */
 import { useState } from 'react'
-import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, SettingsTabs, tabPanelId, usePhoneLayout, useToast, useErrorToast, ErrorPanel, PageHeader } from '@kow/shared'
+import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SettingsSection, SkeletonBar, Surface, useToast, useErrorToast, ErrorPanel } from '@kow/shared'
 import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/queries/qualities'
 import { useCustomFormats } from '../api/queries/formats'
 import { byName, cardChips, cardStatus, fromProfile } from './acquisitionModel'
@@ -9,13 +11,8 @@ import { ExportDialog } from '../components/FormatTransfer'
 import { ProfileModal } from '../components/ProfileModal'
 import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
-import { RELEASE_VIEWS, RELEASES_PATH } from '../components/navItems'
-import { SectionNav } from '../components/SectionNav'
-import { useNavigate } from '../router'
 import './pages.css'
 import './Acquisition.css'
-import { pageLead } from '../components/PageLead'
-
 
 const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
 
@@ -24,14 +21,19 @@ type Open = { id?: string; cloneId?: string } | null
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
 
-/** The rules moss uses to pick a release: quality profiles, custom formats and file-size limits. Three pages of
-    Releases, one tab strip. */
-export function ReleaseRules({ area }: { area: 'profiles' | 'formats' | 'sizes' }) {
+export type RuleArea = 'profiles' | 'formats' | 'sizes'
+
+/** Each tab's intro, beside its cards or its table. */
+const INTRO: Record<RuleArea, { title: string; about: string }> = {
+  profiles: { title: 'Quality profiles', about: 'A profile says which qualities kownip accepts and when a better file replaces the one you have.' },
+  formats: { title: 'Custom formats', about: 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.' },
+  sizes: { title: 'File sizes', about: 'Size limits refuse a release that is too small or too large for its quality.' },
+}
+
+/** One tab of the release rules: quality profiles, custom formats or file-size limits, with their dialogs. */
+export function ReleaseRules({ area }: { area: RuleArea }) {
   const toast = useToast()
   const showError = useErrorToast()
-  const navigate = useNavigate()
-  const phone = usePhoneLayout()
-  const chooseArea = (id: string) => navigate(`${RELEASES_PATH}/${id}`, { replace: true })
   const qualitiesQ = useQualities()
   const profilesQ = useQualityProfiles()
   const formatsQ = useCustomFormats()
@@ -73,14 +75,8 @@ export function ReleaseRules({ area }: { area: 'profiles' | 'formats' | 'sizes' 
   const retry = () => { void qualitiesQ.refetch(); void profilesQ.refetch() }
 
   return (
-    <div className="list-page page-head acquisition-page">
-      <PageHeader title="Releases" {...pageLead(`releases.${area}`)} />
-      <SectionNav page={RELEASES_PATH} />
-
-      {!phone && <SettingsTabs label="Release rules" tabs={RELEASE_VIEWS} tab={area} onChange={chooseArea} end={resetAllButton} />}
-      {phone && resetAllButton && <div className="acq-tools">{resetAllButton}</div>}
-
-      <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
+    <>
+      <SettingsSection title={INTRO[area].title} about={INTRO[area].about} note={resetAllButton}>
         {loading ? (
           <ul className="acq-cards" aria-label="Loading">
             {[0, 1, 2].map((card) => (
@@ -196,7 +192,7 @@ export function ReleaseRules({ area }: { area: 'profiles' | 'formats' | 'sizes' 
             <p className="acq-sizes-help">A title is the name of the quality in file names, for the {'{Quality Title}'} and {'{Quality Full}'} tokens.</p>
           </>
         )}
-      </div>
+      </SettingsSection>
 
       {open && (open.id === undefined || editing) && (open.cloneId === undefined || cloning) && (
         <ProfileModal
@@ -236,6 +232,6 @@ export function ReleaseRules({ area }: { area: 'profiles' | 'formats' | 'sizes' 
           onSaved={(message) => { setOpenFormat(null); toast(message) }}
         />
       )}
-    </div>
+    </>
   )
 }

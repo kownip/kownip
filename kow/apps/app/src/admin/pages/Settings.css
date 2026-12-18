@@ -3,6 +3,8 @@
    These rules are the admin portal's own pieces inside them. */
 .settings-page .kow-set-control .duration-input .kow-input { width: 88px; }
 .settings-page .kow-set-control .schedule-input .kow-input { width: 100%; text-align: left; }
+/* A menu of named choices (a profile, a library): wide enough for a name, never past the row. */
+.settings-page .kow-set-control .set-select { min-width: 220px; max-width: 320px; }
 .settings-page .set-readonly { max-width: 280px; color: var(--muted); font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; text-align: right; }
 /* A key field: the pill and its button, or the password field with Save and Cancel. */
 .settings-page .set-secret { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
@@ -53,6 +55,7 @@
   .settings-page .set-secret { flex-wrap: wrap; justify-content: flex-start; }
   .settings-page .set-secret .kow-input { flex: 1 1 100%; width: auto; }
   .settings-page .set-list { width: 100%; }
+  .settings-page .kow-set-control .set-select { flex: 1 1 100%; max-width: none; }
   .settings-page .kow-set-control:has(.set-reset) .kow-set-stamp { right: auto; left: 0; }
 }
 /* Phone: the stamp sits on the name row (shared), also beside a reset button. */

@@ -7,6 +7,7 @@ import { CopyButton } from '../components/CopyButton'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
 import { Link } from '../router'
 import { davUrl, isHttps, PUBLIC_URL_KEY, WEBDAV_KEY } from './otherAppsModel'
+import { PUBLIC_URL_LINK } from './signInProvidersModel'
 import { OptionRow } from './settingRows'
 import { useSettingSaver } from './useSettingSaver'
 import './OtherApps.css'
@@ -54,7 +55,7 @@ export function WebDav() {
           {!isHttps(url) && (
             <p className="oa-warning" role="note">
               This address does not use HTTPS, so the secret goes over the network as plain text. Use it only on a network you trust, or set
-              an HTTPS public URL in <Link to="/settings?setting=admin.settings.server.public_url">Settings</Link>.
+              an HTTPS public URL in <Link to={PUBLIC_URL_LINK}>Security → Sign-in</Link>.
             </p>
           )}
         </Surface>

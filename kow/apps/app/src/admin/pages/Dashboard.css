@@ -4,7 +4,7 @@
    (6 and 6, 6 and 6, 7 and 5, 12). The page is a size container, so the grid follows the page's width, not the window's:
    one column on a phone, two figures across and then three on a narrow page, the full layout from 1100px. Widgets are
    panels (the Insights card look); their heads are small bold titles with the range in them. */
-.dash-page { container: dash / inline-size; width: 100%; max-width: var(--data-page-w); margin-inline: auto; }
+.dash-page { container: dash / inline-size; }
 .dash-muted { color: var(--muted); }
 .dash-value { font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dash-mono { font-family: var(--mono); }

@@ -265,6 +265,66 @@ test('a shift-click with no anchor starts the range for the next shift-click', a
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
 })
 
+test('on a wide screen the row has three zones: the chevron unfolds, the middle opens the library, the menu strip opens the menu', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  const card = rowOf('Films').closest('li')!
+  expect(card).toHaveAttribute('data-zones')
+  // One highlight per row; CSS moves it between the zones.
+  expect(card.querySelectorAll('.library-card-header > .library-card-hl')).toHaveLength(1)
+
+  // Left zone: the toggle unfolds and folds.
+  expect(rowOf('Films')).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(rowOf('Films'))
+  expect(rowOf('Films')).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByRole('group', { name: 'Films details' })).toBeInTheDocument()
+  expect(screen.getByTestId('where')).toHaveTextContent(/\/library$/)
+  fireEvent.click(rowOf('Films'))
+  expect(rowOf('Films')).toHaveAttribute('aria-expanded', 'false')
+
+  // A double-click does not edit on a wide screen (Edit library is in the menu).
+  fireEvent.doubleClick(rowOf('Films'))
+  expect(screen.queryByRole('dialog', { name: 'Edit library' })).toBeNull()
+
+  // Right zone: the menu trigger opens the menu.
+  fireEvent.click(within(card).getByRole('button', { name: 'Actions for Films' }))
+  expect(screen.getByRole('menuitem', { name: 'Edit library' })).toBeInTheDocument()
+  fireEvent.keyDown(document.activeElement ?? document.body, { key: 'Escape' })
+
+  // Middle zone: the name link, named by the library and described by its facts, opens the library.
+  const link = within(card).getByRole('link', { name: 'Films' })
+  expect(link).toHaveAccessibleDescription(/1,284 movies/)
+  fireEvent.click(link)
+  expect(screen.getByTestId('where')).toHaveTextContent('/library/a')
+})
+
+test('in select mode the whole row selects: no zones and no link', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  enterSelectMode()
+  const card = rowOf('Films').closest('li')!
+  expect(card).not.toHaveAttribute('data-zones')
+  expect(within(card).queryByRole('link')).toBeNull()
+  fireEvent.click(rowOf('Films'))
+  expect(selectedIds()).toEqual(['Films'])
+  expect(screen.getByTestId('where')).toHaveTextContent(/\/library$/)
+})
+
+test('on a phone a tap on the row opens the details sheet', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  const card = rowOf('Films').closest('li')!
+  expect(card).not.toHaveAttribute('data-zones')
+  expect(within(card).queryByRole('link')).toBeNull()
+  fireEvent.click(rowOf('Films'))
+  const sheet = await screen.findByRole('dialog', { name: 'Films' })
+  expect(within(sheet).getByRole('group', { name: 'Films details' })).toBeInTheDocument()
+})
+
 test('the toolbar has one live region for the selection and announces clearing it', async () => {
   standard()
   renderLibraries()

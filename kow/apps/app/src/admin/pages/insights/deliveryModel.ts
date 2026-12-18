@@ -1,6 +1,7 @@
 /* The words for how a session was delivered and how it ended: the three play methods, the reasons a session closed, the
    refusal codes, and what a transcode did. moss sends these as codes; a code that is not listed is shown as it is. */
 import type { InsightsCount, InsightsDevices, InsightsHistoryItem } from '../../api/queries/insights'
+import type { StreamSession } from '../../api/queries/liveActivity'
 import { count, shareOf } from './insightsModel'
 
 export type PlayMethod = InsightsHistoryItem['play_method']
@@ -47,6 +48,25 @@ export function endReasonText(reason: string): string {
   if (reason === '') return 'Still open'
   return END_REASON_LABEL[reason as EndReason] ?? reason
 }
+
+export type TranscodeReason = NonNullable<StreamSession['transcode_reason']>
+
+const TRANSCODE_REASON_LABEL: Record<TranscodeReason, string> = {
+  codec_unsupported: 'Codec not supported',
+  resolution: 'Resolution above what the player asked for',
+  quality: 'Lower bitrate asked for',
+  burn_subtitle: 'Subtitles burned into the picture',
+  codec_profile: 'Codec profile not supported',
+  codec_level: 'Codec level not supported',
+  bit_depth: 'Bit depth not supported',
+  hdr: 'HDR not supported',
+  bitrate: "Over the player's bitrate limit",
+  audio_channels: 'More audio channels than the player takes',
+}
+
+/** Why a session was transcoded (or its audio converted), as a short phrase: "Codec not supported" is a codec the
+    player does not support. Live and the play history use the same words. A code that is not listed is shown as it is. */
+export const transcodeReasonText = (code: string) => TRANSCODE_REASON_LABEL[code as TranscodeReason] ?? code
 
 const REFUSAL_LABEL: Record<string, string> = {
   cannot_play: 'The client cannot play the file',

@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { bucketNames, customRange, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
+import { bucketNames, customRange, dayAndTime, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
 
 test('durations read as hours and minutes', () => {
   expect(formatDuration(0)).toBe('0 min')
@@ -71,3 +71,13 @@ test('an hour bucket is named by its clock time in the range time zone', () => {
   expect(names.short('2026-12-01T19:00:00Z')).toBe('14:00')
   expect(names.long('2026-12-01T19:00:00Z')).toMatch(/Dec 1, 2026, 14:00–15:00$/)
 })
+
+test('a moment in a table cell is its day (Today, Yesterday or the date) over its time, in the zone', () => {
+  const now = new Date('2026-12-16T22:30:00Z')
+  expect(dayAndTime('2026-12-16T20:51:00Z', 'UTC', now)).toEqual({ day: 'Today', time: '20:51' })
+  expect(dayAndTime('2026-12-15T08:05:00Z', 'UTC', now)).toEqual({ day: 'Yesterday', time: '08:05' })
+  expect(dayAndTime('2026-12-13T20:00:00Z', 'UTC', now).day).toMatch(/Dec 13.*2026/)
+  // 22:30 UTC is already the 17th in Tokyo, so the 16th there is Yesterday
+  expect(dayAndTime('2026-12-16T05:00:00Z', 'Asia/Tokyo', now)).toEqual({ day: 'Yesterday', time: '14:00' })
+})
+

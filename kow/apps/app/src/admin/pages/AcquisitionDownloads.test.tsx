@@ -21,7 +21,7 @@ const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; search?: Record<string, unknown>; indexerTest?: Record<string, unknown> } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; indexerTest?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true, secret_problem: null as string | null,
@@ -37,18 +37,21 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   const clients = [clientBase, ...extraClients.map((extra) => ({ ...clientBase, ...extra }))]
   let mappings: { id: string; host: string; remote_path: string; local_path: string; created_at: string; updated_at: string }[] = []
   let requests = [{
-    id: 'r1', user_id: 'u2', requested_by: 'Alice', metadata_id: 'm1', title: 'The Movie', year: 2021, kind: 'movie', library_id: 'l1', profile_id: 'p1', season: null, episodes: [],
+    id: 'r1', user_id: 'u2', requested_by: 'Alice', metadata_id: 'm1', title: 'The Movie', year: 2021, kind: 'movie', library_id: 'l1', title_id: null as string | null, profile_id: 'p1', season: null, episodes: [],
     state: 'pending', reason: null, grab_id: null as string | null, approved_by: null, searched_at: null, created_at: T, updated_at: T,
     job_id: null as string | null, episodes_total: null as number | null, episodes_covered: null as number | null,
   }]
   // `requestsOnly`: the extra requests in place of r1, each on r1's fields.
   const extras = extraRequests.map((extra) => ({ ...requests[0]!, ...extra }))
   requests = opts.requestsOnly ? extras : [...requests, ...extras]
-  let blocked = [{ id: 'b1', release_title: 'Bad.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g0', reason: 'CRC failed', created_at: T }]
+  let blocked = [
+    { id: 'b1', release_title: 'Bad.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g0', reason: 'CRC failed', info_url: 'https://feed.example/details/b1' as string | null, created_at: T },
+    { id: 'b2', release_title: 'Other.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g3', reason: 'Bad file', info_url: null, created_at: T },
+  ]
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
     id, client_id: 'c1', client_name: 'SAB', client_item_id: `nzo_${id}`, protocol: 'usenet', indexer_id: 'i1', release_title: title, guid: id,
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
+    info_hash: null, info_url: null as string | null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
   })
   let queue = [{
     ...grab('q1', 'Busy.Release', 'downloading', null),
@@ -57,17 +60,11 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   }]
   if (extraQueue.length) queue = [...queue, ...(extraQueue as typeof queue)]
   let defaults: { library_id: string; profile_id: string }[] = []
+  let serverDefaults: { profile_id: string | null; movies_library_id: string | null; shows_library_id: string | null } = { profile_id: 'p1', movies_library_id: null, shows_library_id: null }
   let config = [{
     key: 'KOWNIP_ACQUISITION_REQUIRE_APPROVAL', type: 'enum', value: 'true', source: 'default', default: 'true', writable: true,
     restart_required: false, options: ['true', 'false'], description: 'Requests need approval',
   }]
-  const release = (title: string, accepted: boolean, rank: number | null) => ({
-    indexer_id: 'i1', indexer_name: 'Feed', protocol: 'usenet', title, guid: title, download_url: `https://feed.example/get/${title}`,
-    magnet_url: null, info_url: null, published: T, age_minutes: 2880, size: 4_000_000_000, grabs: 3, seeders: null, peers: null,
-    info_hash: null, categories: [2000], flags: [], quality: accepted ? 'webdl-1080p' : 'cam', score: 0, accepted, rank,
-    rejections: accepted ? [] : [{ code: 'quality_not_allowed', text: 'CAM is not allowed in the profile.' }],
-  })
-
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     const path = url.split('?')[0]!
     const method = init?.method ?? 'GET'
@@ -113,14 +110,6 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       mappings = [...mappings, made]
       return json(201, made)
     }
-    if (path === '/api/v1/admin/release-searches') {
-      return json(200, {
-        indexers_asked: 2, indexer_errors: [], releases: [release('The.Movie.2021.1080p.WEB-DL-GRP', true, 1), release('The.Movie.2021.CAM', false, null)],
-        indexers_skipped: [{ indexer_id: 'i9', indexer_name: 'Other', reason: 'query_limit', message: 'the request limit set for the indexer is used up', until: null }],
-        indexers_cached: body.refresh ? [] : [{ indexer_id: 'i1', indexer_name: 'Feed', fetched_at: T }],
-        ...opts.search,
-      })
-    }
     if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, custom_formats: [], languages: [], target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
     if (path === '/api/v1/admin/grabs' && url.includes('request=r1')) {
       return json(200, { items: [{ ...grab('g4', 'First.Try', 'failed', 'CRC failed'), request_id: 'r1' }, { ...grab('q1', 'Busy.Release', 'downloading', null), request_id: 'r1', created_at: '2026-01-02T00:00:00Z' }], next_cursor: null })
@@ -130,14 +119,19 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     if (path === '/api/v1/admin/grabs') {
       const page = url.includes('cursor=c2')
         ? { items: [grab('g2', 'Older.Release', 'failed', 'CRC failed')], next_cursor: null }
-        : { items: [grab('g1', 'Done.Release', 'imported', null)], next_cursor: 'c2' }
+        : { items: [{ ...grab('g1', 'Done.Release', 'imported', null), info_url: 'https://feed.example/details/g1' }], next_cursor: 'c2' }
       return json(200, page)
     }
     if (path === '/api/v1/admin/download-queue') return json(200, { items: queue })
     if (path === '/api/v1/admin/grabs/q2/import' && method === 'POST') return new Response(null, { status: 202 })
     if (/^\/api\/v1\/admin\/grabs\/[^/]+\/(pause|resume)$/.test(path) && method === 'POST') return new Response(null, { status: 204 })
     if (path === '/api/v1/admin/grabs/q1' && method === 'DELETE') { queue = []; return new Response(null, { status: 204 }) }
-    if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'l1', name: 'Films' }] })
+    if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'l1', name: 'Films', kind: 'movies' }] })
+    if (path === '/api/v1/admin/acquisition-defaults' && method === 'GET') return json(200, serverDefaults)
+    if (path === '/api/v1/admin/acquisition-defaults' && method === 'PUT') {
+      serverDefaults = { ...serverDefaults, ...body }
+      return json(200, serverDefaults)
+    }
     if (path === '/api/v1/admin/library-profiles') return json(200, { items: defaults })
     if (path === '/api/v1/admin/libraries/l1/quality-profile' && method === 'PUT') {
       defaults = [{ library_id: 'l1', profile_id: String(body.profile_id) }]
@@ -149,7 +143,13 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       return json(200, { items: config })
     }
     if (path === '/api/v1/admin/blocklist') return json(200, { items: blocked })
-    if (path === '/api/v1/admin/blocklist/b1') { blocked = []; return new Response(null, { status: 204 }) }
+    if (path === '/api/v1/admin/blocklist/b1') { blocked = blocked.filter((b) => b.id !== 'b1'); return new Response(null, { status: 204 }) }
+    if (path === '/api/v1/admin/blocklist/delete' && method === 'POST') {
+      const ids = body.ids as string[]
+      const deleted = blocked.filter((b) => ids.includes(b.id)).map((b) => b.id)
+      blocked = blocked.filter((b) => !ids.includes(b.id))
+      return json(200, { deleted })
+    }
     // moss filters by `state` (a comma list) and caps the page at `limit`; `total` counts the whole filter. Pending
     // alone is the oldest first, every other list the newest change first.
     if (path === '/api/v1/requests') {
@@ -223,13 +223,9 @@ test('an indexer with an unreadable key shows a warning on its card and in its f
   await waitFor(() => expect(screen.queryByText("The saved key can't be read. Enter it again.")).toBeNull())
 })
 
-test('a refused address shows a plain message in the indexer test and in a search', async () => {
+test('a refused address shows a plain message in the indexer test', async () => {
   server = fakeServer([], [], [], {
     indexerTest: { ok: false, caps: null, error: { code: 'address_refused', message: 'refused 10.0.0.5' } },
-    search: {
-      indexer_errors: [{ indexer_id: 'i1', indexer_name: 'Feed', code: 'address_refused', message: 'refused 10.0.0.5' }],
-      indexers_skipped: [{ indexer_id: 'i2', indexer_name: 'Locked', reason: 'secret_unreadable', message: 'raw', until: null }],
-    },
   })
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download/indexers')
@@ -238,15 +234,6 @@ test('a refused address shows a plain message in the indexer test and in a searc
   fireEvent.click(panel.getByRole('button', { name: 'Test' }))
   expect(await panel.findByText('The test failed. kownip refused this address because it is on your own network or a reserved range.')).toBeTruthy()
   expect(panel.queryByText(/10\.0\.0\.5/)).toBeNull()
-  cleanup()
-  renderPage('/releases')
-  const form = await screen.findByRole('form', { name: 'Search for releases' })
-  fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'The Movie' } })
-  fireEvent.change(within(form).getByLabelText('Year'), { target: { value: '2021' } })
-  await waitFor(() => expect((within(form).getByRole('button', { name: 'Search' }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(within(form).getByRole('button', { name: 'Search' }))
-  expect(await screen.findByText(/Feed: This indexer's address now points to your own network, so kownip stopped using it\. Open the indexer and test it/)).toBeTruthy()
-  expect(screen.getByText(/Locked was not asked: The saved key can't be read\. Enter it again\./)).toBeTruthy()
 })
 
 test('shows a paused indexer, resumes it, and saves its limits', async () => {
@@ -406,46 +393,51 @@ test('an external client keeps its tags when it is saved again', async () => {
   expect(sent('PUT', '/api/v1/admin/download-clients/c3')[0]!.body).toMatchObject({ tags: ['anime'] })
 })
 
-test('searches, shows each verdict and grabs a release', async () => {
-  const timeout = vi.spyOn(AbortSignal, 'timeout')
-  renderPage('/releases')
-  const form = await screen.findByRole('form', { name: 'Search for releases' })
-  fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'The Movie' } })
-  fireEvent.change(within(form).getByLabelText('Year'), { target: { value: '2021' } })
-  await waitFor(() => expect((within(form).getByRole('button', { name: 'Search' }) as HTMLButtonElement).disabled).toBe(false))
-  fireEvent.click(within(form).getByRole('button', { name: 'Search' }))
-  expect(await screen.findByText('1 accepted of 2 releases from 2 indexers.')).toBeTruthy()
-  expect(screen.getByText(/Other was not asked: the request limit set for the indexer is used up\./)).toBeTruthy()
-  expect(screen.getByText(/Saved results from Feed/)).toBeTruthy()
-  expect(sent('POST', '/api/v1/admin/release-searches')[0]!.body).toMatchObject({ kind: 'movie', title: 'The Movie', year: 2021, profile_id: 'p1' })
-  expect(timeout).toHaveBeenCalledWith(180_000)
-  timeout.mockRestore()
-  expect(screen.getByText('Rank 1')).toBeTruthy()
-  expect(screen.getByText('CAM is not allowed in the profile.')).toBeTruthy()
-  fireEvent.click(screen.getByRole('button', { name: 'Grab The.Movie.2021.1080p.WEB-DL-GRP' }))
-  await waitFor(() => expect(sent('POST', '/api/v1/admin/grabs')).toHaveLength(1))
-  expect(sent('POST', '/api/v1/admin/grabs')[0]!.body).toMatchObject({
-    title: 'The.Movie.2021.1080p.WEB-DL-GRP', protocol: 'usenet', download_url: 'https://feed.example/get/The.Movie.2021.1080p.WEB-DL-GRP', quality: 'webdl-1080p',
-  })
-
-  // Saved results can be skipped.
-  fireEvent.click(screen.getByRole('button', { name: 'Ask again' }))
-  await waitFor(() => expect(sent('POST', '/api/v1/admin/release-searches')).toHaveLength(2))
-  expect(sent('POST', '/api/v1/admin/release-searches')[1]!.body).toMatchObject({ refresh: true })
-  await waitFor(() => expect(screen.queryByText(/Saved results from Feed/)).toBeNull())
-})
-
-test('the Download page is the queue, with no tabs or page buttons; its other pages share one tab strip', async () => {
+test('the Downloads page is the queue, with no tabs or page buttons; its other pages share one tab strip', async () => {
   renderPage('/download')
   expect(await screen.findByRole('table', { name: 'Queue' })).toBeTruthy()
   expect(screen.queryByRole('tab')).toBeNull()
   expect(screen.queryByRole('button', { name: 'History' })).toBeNull()
   cleanup()
   renderPage('/download/history')
-  expect(await screen.findByText('Done.Release')).toBeTruthy()
+  expect((await screen.findAllByText('Done.Release')).length).toBeGreaterThan(0)
   expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['History', 'Blocklist', 'Indexers', 'Clients'])
   fireEvent.click(screen.getByRole('tab', { name: 'Blocklist' }))
   expect(await screen.findByRole('button', { name: 'Remove Bad.Release from the blocklist' })).toBeTruthy()
+})
+
+test('a release with an indexer page links to it in History, its details and the Blocklist; one without is plain text', async () => {
+  renderPage('/download/history')
+  const history = await screen.findByRole('table', { name: 'History' })
+  const link = await within(history).findByRole('link', { name: 'Open Done.Release on Feed' })
+  expect(link).toHaveAttribute('href', 'https://feed.example/details/g1')
+  expect(link).toHaveAttribute('target', '_blank')
+  expect(link).toHaveAttribute('rel', 'noopener noreferrer')
+  fireEvent.click(within(history).getByRole('button', { name: 'Details of Done.Release' }))
+  const details = await screen.findByRole('dialog', { name: 'Download Details' })
+  expect(within(details).getByRole('link', { name: 'Open Done.Release on Feed' })).toHaveTextContent('feed.example')
+  cleanup()
+  renderPage('/download/blocklist')
+  const blocklist = await screen.findByRole('table', { name: 'Blocklist' })
+  expect(await within(blocklist).findByRole('link', { name: 'Open Bad.Release on Feed' })).toHaveAttribute('href', 'https://feed.example/details/b1')
+  expect(within(blocklist).getByText('Other.Release').tagName).toBe('SPAN')
+  expect(within(blocklist).getAllByRole('link')).toHaveLength(1)
+})
+
+test('the Blocklist removes the selected entries in one call, after a confirm', async () => {
+  renderPage('/download/blocklist')
+  const table = await screen.findByRole('table', { name: 'Blocklist' })
+  await within(table).findByText('Other.Release')
+  fireEvent.click(screen.getByRole('button', { name: 'Select mode' }))
+  fireEvent.click(within(table).getByText('Other.Release').closest('tr')!)
+  fireEvent.click(within(table).getByRole('link', { name: 'Open Bad.Release on Feed' }).closest('td')!)
+  fireEvent.click(screen.getByRole('button', { name: 'Remove 2 entries from the blocklist' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Remove 2 entries from the blocklist?' })
+  expect(sent('POST', '/api/v1/admin/blocklist/delete')).toHaveLength(0)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove' }))
+  expect(await screen.findByText('No release is blocked.')).toBeTruthy()
+  expect(sent('POST', '/api/v1/admin/blocklist/delete')).toHaveLength(1)
+  expect([...(sent('POST', '/api/v1/admin/blocklist/delete')[0]!.body.ids as string[])].sort()).toEqual(['b1', 'b2'])
 })
 
 test('the queue shows live progress, and a download can be removed and blocked', async () => {
@@ -529,6 +521,19 @@ describe('the Requests page', () => {
     expect(added.querySelector('img')!.getAttribute('src')).toMatch(/\/images\/requests\/r4\/poster\?w=640$/) // 110px
   })
 
+  test('the request table links a title that a library holds to its page; one that no library holds is text', async () => {
+    useServer([
+      { id: 'r2', title: 'Ashfall', state: 'wanted', title_id: 'm2' },
+      { id: 'r3', title: 'Quay', state: 'wanted' },
+    ], true)
+    renderPage('/requests?state=wanted,grabbed')
+    const table = await screen.findByRole('table', { name: 'In progress' })
+    expect(await within(table).findByRole('link', { name: 'Ashfall (2021)' })).toHaveAttribute('href', '/title/m2')
+    expect(within(table).queryByRole('link', { name: 'Quay (2021)' })).toBeNull()
+    expect(within(table).getByText('Quay (2021)')).toBeTruthy()
+    expect(server.calls.filter((c) => c.path.startsWith('/api/v1/metadata/'))).toEqual([])
+  })
+
   test('nothing waiting while a request is in progress: Waiting is one quiet line', async () => {
     useServer([{ id: 'r2', title: 'Ashfall', state: 'wanted' }], true)
     renderPage('/requests')
@@ -538,28 +543,46 @@ describe('the Requests page', () => {
     expect(screen.queryByText('All caught up')).toBeNull()
   })
 
-  test('the request settings stay their own page', async () => {
+  test('the request settings stay their own page, on its General tab', async () => {
     renderPage('/requests/settings')
-    expect(await screen.findByRole('switch', { name: 'Requests need approval' })).toBeTruthy()
+    expect(await settingRow('Requests need approval')).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
     expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull()
   })
 })
 
-test('the request settings change approval and a library default profile', async () => {
-  renderPage('/requests/settings')
-  const approval = await screen.findByRole('switch', { name: 'Requests need approval' })
+/** The row of the General tab's setting named `name`. */
+const settingRow = async (name: string) => (await screen.findByText(name, { selector: '.kow-set-name' })).closest('li') as HTMLElement
+
+/** Opens the menu of a row's control and picks `choice`. */
+const choose = async (row: HTMLElement, choice: string) => {
+  fireEvent.click(within(row).getByRole('button'))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: choice }))
+}
+
+test('the request settings change approval, the defaults and a library default profile, each row with its stamp', async () => {
+  renderPage('/requests/settings/general')
+  const approval = within(await settingRow('Requests need approval')).getByRole('switch')
   expect(approval).toHaveAttribute('aria-checked', 'true')
   fireEvent.click(approval)
   await waitFor(() => expect(sent('PATCH', '/api/v1/admin/config')).toHaveLength(1))
   expect(sent('PATCH', '/api/v1/admin/config')[0]!.body).toEqual({ KOWNIP_ACQUISITION_REQUIRE_APPROVAL: 'false' })
-  await waitFor(() => expect(screen.getByRole('switch', { name: 'Requests need approval' })).toHaveAttribute('aria-checked', 'false'))
+  await waitFor(() => expect(within(approval.closest('li')!).getByRole('switch')).toHaveAttribute('aria-checked', 'false'))
+  expect(await within(approval.closest('li')!).findByText('Saved')).toBeTruthy()
 
-  expect(await screen.findByRole('combobox', { name: 'Default library for films' })).toBeTruthy()
-  const select = await screen.findByRole('combobox', { name: 'Films' })
-  await waitFor(() => expect(within(select).getByRole('option', { name: 'HD' })).toBeTruthy())
-  fireEvent.change(select, { target: { value: 'p1' } })
+  const films = await settingRow('Library for films')
+  await waitFor(() => expect(within(films).getByRole('button', { name: 'Default library for films: None' })).not.toBeDisabled())
+  await choose(films, 'Films')
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/acquisition-defaults')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/acquisition-defaults')[0]!.body).toEqual({ movies_library_id: 'l1' })
+  expect(await within(films).findByText('Saved')).toBeTruthy()
+
+  const library = await settingRow('Films')
+  await waitFor(() => expect(within(library).getByRole('button', { name: 'Profile for Films: The default (HD)' })).not.toBeDisabled())
+  await choose(library, 'HD')
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')).toHaveLength(1))
   expect(sent('PUT', '/api/v1/admin/libraries/l1/quality-profile')[0]!.body).toEqual({ profile_id: 'p1' })
+  await waitFor(() => expect(within(library).getByRole('button', { name: 'Profile for Films: HD' })).toBeTruthy())
 })
 
 test('queueStatus: the stage names of the title page, moss\'s import state first', async () => {

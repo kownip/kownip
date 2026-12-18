@@ -2,7 +2,7 @@
    one user. Its secret is shown once, when it is made. A revoked key stays listed, greyed. */
 import { useId, useMemo, useState } from 'react'
 import {
-  ApiError, ConfirmDialog, Drawer, EmptyState, ErrorPanel, Menu, PageHeader, useNow, usePhoneLayout, useToast, AddIcon, DotsIcon, RefreshIcon,
+  ApiError, ConfirmDialog, Drawer, EmptyState, ErrorPanel, Menu, SettingsSection, useNow, usePhoneLayout, useToast, AddIcon, DotsIcon, RefreshIcon,
   describeError, type MenuEntry,
 } from '@kow/shared'
 import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey, type AccessKey, type AccessKeyCreated } from '../api/queries/otherApps'
@@ -11,9 +11,6 @@ import { CopyButton } from '../components/CopyButton'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Field, FormGroup, FormNotice } from '../components/ModalForm'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
-import { APPS_PATH } from '../components/navItems'
-import { pageLead } from '../components/PageLead'
-import { SectionNav } from '../components/SectionNav'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { ago } from '../../title/acquisition'
@@ -109,8 +106,7 @@ function KeySecret({ created, onClose }: { created: AccessKeyCreated; onClose: (
   )
 }
 
-/** The Access keys page. The toolbar is a direct child of the page: the phone header puts its tools on the title's row
-    (page-head in Toolbar.css). */
+/** The Access keys tab of the Security page: the keys in one section with its toolbar and table. */
 export function AccessKeys() {
   const toast = useToast()
   const now = useNow(60_000)
@@ -160,49 +156,48 @@ export function AccessKeys() {
   }
 
   return (
-    <div className="list-page page-head">
-      <PageHeader title="Apps" {...pageLead('apps.keys')} />
-      <SectionNav page={APPS_PATH} />
+    <>
+      <SettingsSection title="Access keys" about="Make one key for each app. The secret shows once, when you make the key. A revoked key stops working at once.">
+        <Toolbar label="Access key actions" lead={<span className="count">{lead}</span>}>
+          <ToolGroup>
+            <button type="button" className="icon-btn add-btn" aria-label="New access key" onClick={() => setCreating(true)}>
+              <AddIcon />
+              <Tip>New access key</Tip>
+            </button>
+          </ToolGroup>
+          <ToolDivider />
+          <ToolGroup>
+            <button type="button" className="icon-btn" aria-label="Refresh access keys" onClick={() => void keysQ.refetch()}>
+              <RefreshIcon />
+              <Tip end>Refresh access keys</Tip>
+            </button>
+          </ToolGroup>
+        </Toolbar>
 
-      <Toolbar label="Access key actions" lead={<span className="count">{lead}</span>}>
-        <ToolGroup>
-          <button type="button" className="icon-btn add-btn" aria-label="New access key" onClick={() => setCreating(true)}>
-            <AddIcon />
-            <Tip>New access key</Tip>
-          </button>
-        </ToolGroup>
-        <ToolDivider />
-        <ToolGroup>
-          <button type="button" className="icon-btn" aria-label="Refresh access keys" onClick={() => void keysQ.refetch()}>
-            <RefreshIcon />
-            <Tip end>Refresh access keys</Tip>
-          </button>
-        </ToolGroup>
-      </Toolbar>
-
-      {keysQ.isError ? (
-        <section aria-label="Access keys">
-          <ErrorPanel error={keysQ.error} title="Couldn't load the access keys" onRetry={() => void keysQ.refetch()} />
-        </section>
-      ) : !keysQ.isPending && keys.length === 0 ? (
-        <section aria-label="Access keys">
-          <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setCreating(true)}>Make a key</button>}>
-            No access keys yet. Make one for each app that reads the library.
-          </EmptyState>
-        </section>
-      ) : (
-        <DataTable
-          className="keys-table dt-flat"
-          label="Access keys"
-          rows={keys}
-          columns={columns}
-          rowKey={(k) => k.id}
-          initialSort={{ id: 'created', dir: 'desc' }}
-          prefs={prefs}
-          loading={keysQ.isPending}
-          rowClassName={(k) => (k.revoked_at ? 'is-revoked' : undefined)}
-        />
-      )}
+        {keysQ.isError ? (
+          <section aria-label="Access keys">
+            <ErrorPanel error={keysQ.error} title="Couldn't load the access keys" onRetry={() => void keysQ.refetch()} />
+          </section>
+        ) : !keysQ.isPending && keys.length === 0 ? (
+          <section aria-label="Access keys">
+            <EmptyState className="empty" action={<button className="btn" type="button" onClick={() => setCreating(true)}>Make a key</button>}>
+              No access keys yet. Make one for each app that reads the library.
+            </EmptyState>
+          </section>
+        ) : (
+          <DataTable
+            className="keys-table dt-flat"
+            label="Access keys"
+            rows={keys}
+            columns={columns}
+            rowKey={(k) => k.id}
+            initialSort={{ id: 'created', dir: 'desc' }}
+            prefs={prefs}
+            loading={keysQ.isPending}
+            rowClassName={(k) => (k.revoked_at ? 'is-revoked' : undefined)}
+          />
+        )}
+      </SettingsSection>
 
       {creating && (
         <CreateKey
@@ -228,6 +223,6 @@ export function AccessKeys() {
           {revokeError && <p className="form-error" role="alert">{revokeError}</p>}
         </ConfirmDialog>
       )}
-    </div>
+    </>
   )
 }

@@ -2,20 +2,20 @@
 import type { ReactNode } from 'react'
 import { PageHeaderLead } from '@kow/shared'
 
-/** Every admin page's (and view's) description and its phone summary. A summary is one short sentence that says what
+/** Every admin page's (and view's) description and its phone summary. A description is at most two lines on a wide
+    screen (MAX_LEAD characters; a test checks it), so every page's head has the same size. A summary is one short sentence that says what
     the page is for. A page with a description must have one here (a test checks it). */
+/** The longest description: two lines of the page lead (`.kow-page-lead`, 62ch wide). */
+export const MAX_LEAD = 130
+
 export const PAGE_LEADS = {
   'download.queue': { description: 'What the download clients are fetching now. kownip adds a download to the library when it is done.', summary: 'What the download clients are fetching now.' },
   'download.history': { description: 'Downloads that were imported, failed or removed.', summary: 'Finished downloads and what happened to them.' },
   'download.blocklist': { description: 'Releases that failed. kownip does not grab them again.', summary: 'Releases that kownip does not grab again.' },
   'download.indexers': { description: 'An indexer lists releases. kownip asks every enabled indexer when it searches.', summary: 'The sites that list releases.' },
-  'download.clients': { description: "A download client gets the release that kownip picks: one of kownip's own downloaders, or another program. kownip follows the download and adds the files to the library when it is done.", summary: 'The downloaders and programs that get the releases.' },
-  'releases.search': { description: 'Search the indexers yourself. Every release shows if it is accepted and why not. The rules are in Profiles, Formats and Sizes.', summary: 'Search the indexers for releases.' },
+  'download.clients': { description: "kownip sends each release it picks to a download client: one of its own downloaders or another program.", summary: 'The downloaders and programs that get the releases.' },
   requests: { description: 'The titles that users asked for. kownip searches for a request when it is approved, and again later while nothing is found.', summary: 'The titles that users asked for.' },
-  'requests.settings': { description: "Whether a request waits for an administrator, and the quality profile each library's requests use.", summary: 'How requests are approved, and the quality they get.' },
-  'releases.profiles': { description: 'A profile says which qualities kownip accepts and when a better file replaces the one you have.', summary: 'Which qualities kownip accepts.' },
-  'releases.formats': { description: 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.', summary: 'Tests that score a release by its name and facts.' },
-  'releases.sizes': { description: 'Size limits reject a release that is too small or too large for its quality.', summary: 'The smallest and largest size for each quality.' },
+  'requests.settings': { description: 'How requests are approved, what they use when they name nothing, and the rules that pick a release.', summary: 'How requests are approved and which releases they get.' },
   settings: { description: 'A change applies at once and never interrupts a job that is already running.', summary: 'A change here applies at once.' },
   logs: { description: 'What kownip writes to its log, newest first, and the log files it keeps.', summary: 'What kownip writes to its log, newest first.' },
   dashboard: { description: 'Live sessions, library health and server activity in one view.', summary: 'Sessions, library health and server activity.' },
@@ -23,12 +23,14 @@ export const PAGE_LEADS = {
   history: { description: 'Every playback session in the range, newest first.', summary: 'Every playback session, newest first.' },
   library: { description: 'The libraries on this server: their folders, counts and scans.', summary: 'The libraries on this server.' },
   'library.settings': { description: 'How kownip reads, names and describes the files of every library.', summary: 'How kownip reads and names the library files.' },
-  'library.sharing': { description: 'Other apps can read the library four ways: a folder of .strm files, a WebDAV share, a folder on the server, or as a Jellyfin server for Jellyfin apps such as Infuse and Plezy. Each one shows only the libraries that its user may see: an access key\'s user, or the person who signs in to the Jellyfin app.', summary: 'How other apps read the library.' },
+  'library.sharing': { description: 'Other apps read the library through .strm files, WebDAV, a server folder or the Jellyfin API. Each sees only its user\'s libraries.', summary: 'How other apps read the library.' },
   users: { description: 'The people who can sign in, and what each one can do.', summary: 'The people who can sign in.' },
-  apps: { description: 'The apps that can sign in with kownip, and their keys.', summary: 'The apps that can sign in with kownip.' },
-  'apps.keys': { description: 'An access key lets another app read the library as one user. The app sees the libraries that user may see.', summary: 'Keys that let other apps read the library.' },
+  security: { description: 'How people sign in to kownip, and to other apps with their kownip account. A change applies at once.', summary: 'How people sign in to kownip.' },
+  'security.apps': { description: 'The apps that people sign in to with their kownip account, and the key that signs their tokens.', summary: 'The apps that can sign in with kownip.' },
+  'security.keys': { description: 'An access key lets another app read the library as one user. The app sees the libraries that user may see.', summary: 'Keys that let other apps read the library.' },
   playback: { description: 'What the server does when a title plays: transcoding and streams.', summary: 'What the server does when a title plays.' },
   jobs: { description: 'The work the server does in the background, and what it did.', summary: 'The work the server does in the background.' },
+  'jobs.scheduled': { description: 'The work kownip starts by itself on a timer: when each one ran, and when it runs next.', summary: 'The work kownip starts on a timer.' },
   'jobs.settings': { description: 'How many background tasks run at once, and how long finished jobs and their logs are kept.', summary: 'How many tasks run at once and how long jobs are kept.' },
   issues: { description: 'Problems the server found, and what to do about them.', summary: 'Problems the server found.' },
 } as const satisfies Record<string, { description: string; summary: string }>

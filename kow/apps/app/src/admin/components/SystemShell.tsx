@@ -13,26 +13,43 @@ import { PhoneBarButtons, PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { PlaybackSettingsNav } from './PlaybackSettingsNav'
 import { SettingsNav } from './SettingsNav'
+import './SystemShell.css'
 import {
-  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH, RELEASE_VIEWS, RELEASES_PATH,
-  REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
+  DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOB_VIEWS, JOBS_PATH, JOBS_SETTINGS, SECURITY_PATH, SECURITY_TABS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH,
+  REQUEST_SETTINGS_TABS, REQUEST_VIEWS, REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
 } from './navItems'
 
+/** The counts a page's sub items show. */
+interface SubCounts { openIssues: number }
+
+/** Requests' other page (Issues) carries the open issues as its badge. */
+const requestViews = ({ openIssues }: SubCounts) =>
+  REQUEST_VIEWS.map((view) => (view.id === 'issues' && openIssues > 0 ? { ...view, badge: openIssues, badgeLabel: `${openIssues} open` } : view))
+
 /** The pages that list their other pages and settings under them in the side rail. */
-const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
+const SUB_NAVS: { page: string; sub: (counts: SubCounts) => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
-  { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} /> },
-  { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} views={RELEASE_VIEWS} /> },
+  { page: REQUESTS_PATH, sub: (counts) => <SettingsNav page={REQUESTS_PATH} views={requestViews(counts)} settings={REQUESTS_SETTINGS} tabs={REQUEST_SETTINGS_TABS} /> },
   { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
-  { page: APPS_PATH, sub: () => <SettingsNav page={APPS_PATH} views={APPS_VIEWS} /> },
-  { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} /> },
+  // Security is a settings page with nothing else: its tabs are its pages.
+  { page: SECURITY_PATH, sub: () => <SettingsNav page={SECURITY_PATH} views={SECURITY_TABS} /> },
+  { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} views={JOB_VIEWS} settings={JOBS_SETTINGS} /> },
   { page: PLAYBACK_PATH, sub: () => <PlaybackSettingsNav /> },
 ]
 
 const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)
 
+/** The Requests item's badge: the requests that wait for approval and, while its pages are folded (Issues hidden), the
+    open issues too, summed, as the side rail shows one count on an item. */
+function requestsBadge(waiting: number, openIssues: number, folded: boolean) {
+  const issues = folded ? openIssues : 0
+  if (waiting + issues === 0) return undefined
+  const parts = [waiting > 0 && `${waiting} waiting`, issues > 0 && `${issues} open ${issues === 1 ? 'issue' : 'issues'}`].filter(Boolean)
+  return { badge: waiting + issues, badgeLabel: parts.join(', ') }
+}
+
 /** The destinations. Pages with their own settings unfold their subnavigation while you are on them, and
-    fold them when you leave. */
+    fold them when you leave. `pathname` is the page whose list is unfolded ('' for none). */
 const groupsFor = (nav: NavItem[][], pathname: string, openIssues: number, waitingRequests: number, waitingAccounts: number): ShellItem[][] =>
   nav.map((group) =>
     group.map((item) => ({
@@ -43,16 +60,13 @@ const groupsFor = (nav: NavItem[][], pathname: string, openIssues: number, waiti
         badge: openIssues,
         badgeLabel: `${openIssues} open`,
       }),
-      ...(item.badge === 'requests' && waitingRequests > 0 && {
-        badge: waitingRequests,
-        badgeLabel: `${waitingRequests} waiting`,
-      }),
+      ...(item.badge === 'requests' && requestsBadge(waitingRequests, openIssues, !isIn(pathname, item.to))),
       ...(item.badge === 'approvals' && waitingAccounts > 0 && {
         badge: waitingAccounts,
         badgeLabel: `${waitingAccounts} waiting for approval`,
       }),
       ...SUB_NAVS.filter((nav) => nav.page === item.to).map((nav) => ({
-        sub: nav.sub(),
+        sub: nav.sub({ openIssues }),
         folded: !isIn(pathname, nav.page),
         leaveSub: true,
       }))[0],
@@ -60,12 +74,11 @@ const groupsFor = (nav: NavItem[][], pathname: string, openIssues: number, waiti
   )
 const MORE = adminPath(MORE_PATH)
 /** A settings view's tabs are routes, but one page: moving between them slides the tab strip's capsule instead of remounting. */
-const settingsPrefixes = [LIBRARY_SETTINGS].map(adminPath)
-/** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers, Clients and Downloader; Profiles,
-    Formats and Sizes): kept as one page for the same reason. */
+const settingsPrefixes = [LIBRARY_SETTINGS, REQUESTS_SETTINGS, SECURITY_PATH].map(adminPath)
+/** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers and Clients): kept as one page for
+    the same reason. */
 const tabGroups = [
   DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`)),
-  RELEASE_VIEWS.map((view) => adminPath(`${RELEASES_PATH}/${view.id}`)),
 ]
 /** The pages under the Segments tab (a series, a title, a file) are pages of their own, not tabs. */
 const inSegments = (pathname: string) => pathname.startsWith(`${SEGMENTS_PATH}/`)
@@ -97,9 +110,13 @@ function Frame() {
   // its own views or settings) Back goes to that list; deeper in (a job of Jobs, a file under Segments) Back goes up to the page.
   const phone = usePhoneLayout()
   const page = nav.flat().find((item) => isIn(pathname, item.to))
-  const ownView = !!page && (pathname === page.to || (SECTION_PAGES[page.to] ?? []).some((p) => p.to !== page.to && isIn(pathname, p.to)) || tabGroups.some((group) => group.includes(adminPath(pathname))))
+  // A page below one of the section's own pages (a downloader under Download → Clients) goes back to that page.
+  const parent = page ? (SECTION_PAGES[page.to] ?? []).find((p) => !p.settings && p.to !== page.to && pathname.startsWith(`${p.to}/`)) : undefined
+  const ownView = !!page && !parent && (pathname === page.to || (SECTION_PAGES[page.to] ?? []).some((p) => p.to !== page.to && isIn(pathname, p.to)) || tabGroups.some((group) => group.includes(adminPath(pathname))))
   const back = inSegments(pathname)
     ? { label: 'Back to Segments', go: () => navigate(SEGMENTS_PATH) }
+    : parent
+    ? { label: `Back to ${parent.label}`, go: () => navigate(parent.to) }
     : page && !ownView
     ? { label: `Back to ${page.label}`, go: () => navigate(page.to) }
     : { label: 'Back to System', go: () => void appNavigate(MORE_SYSTEM) }
@@ -112,6 +129,8 @@ function Frame() {
         else void slideTo(appNavigate, target, 'fade')
       } }}
       exitOnEscape
+      // Escape steps up from a page below another, as the phone's Back does; from a page itself it leaves the portal.
+      up={inSegments(pathname) || parent || (page && !ownView) ? back.go : undefined}
       pageKey={pageKey}
       brandHref="#/"
       brandLabel={originLabel()}

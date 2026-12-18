@@ -128,7 +128,7 @@ const rowOf = (name: string) => within(table()).getByText(name).closest('tr')!
 const rowNamed = (name: string) => screen.getByText(name, { selector: '.kow-set-name' }).closest('li')!
 
 async function openCreate() {
-  renderAt('/apps/keys')
+  renderAt('/security/keys')
   await screen.findByText('Jellyfin')
   fireEvent.click(screen.getByRole('button', { name: 'New access key' }))
   return screen.findByRole('form', { name: 'New access key' })
@@ -147,7 +147,7 @@ test('shows invalid_name on the name field', async () => {
 })
 
 test('revokes a key after a confirm; the key stays listed, greyed', async () => {
-  renderAt('/apps/keys')
+  renderAt('/security/keys')
   await screen.findByText('Jellyfin')
   fireEvent.click(within(rowOf('Jellyfin')).getByRole('button', { name: 'Actions for Jellyfin' }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Revoke' }))

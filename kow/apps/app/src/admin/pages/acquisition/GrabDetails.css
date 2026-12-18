@@ -1,0 +1,15 @@
+:where(html[data-app="admin"]) {
+/* A download's details (GrabDetails): plain rows of a name and its value, no boxes or rules. The names are
+   right-aligned in their own column, so each value starts at the same place. */
+.dl-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--space-2xs) var(--space-md); margin: 0; }
+.dl-fact { display: contents; }
+.dl-fact dt { align-self: center; color: var(--muted); font-size: var(--fs-sm); text-align: end; }
+/* A value may be badges (the result, the quality, the formats, the languages) with a note after them. */
+.dl-fact dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); min-height: 24px; margin: 0; color: var(--text); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.dl-fact dd .pill { line-height: 22px; }
+.dl-fact-note { color: var(--muted); }
+.dl-fact code { font-family: var(--mono); font-size: var(--fs-xs); }
+/* The indexer's page: a link out, so it is underlined at rest. */
+.dl-fact dd a { text-decoration: underline; text-underline-offset: 3px; }
+.dl-fact dd a:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
+}

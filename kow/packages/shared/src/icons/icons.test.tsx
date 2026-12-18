@@ -18,7 +18,7 @@ function glyph(name: string): ComponentType {
 /** The two frames are not glyphs themselves; the exception list is deliberately short and explicit. */
 const FRAMES = new Set(['Icon', 'Shape'])
 const SHAPES = new Set(['StateCanceledIcon', 'StateCheckIcon', 'StateDotIcon', 'StateRingIcon', 'StateRunningIcon', 'StateTriangleIcon'])
-const SPECIAL = new Set(['NavIcon', 'KownipLogo', 'KownipWordmark', 'KownipMark', 'KownipName', 'ErrorIcon', 'CheckboxMarkIcon'])
+const SPECIAL = new Set(['BrandMark', 'NavIcon', 'KownipLogo', 'KownipWordmark', 'KownipMark', 'KownipName', 'ErrorIcon', 'CheckboxMarkIcon'])
 
 const STROKE_ICONS = Object.entries(exported)
   .filter(([name, value]) => typeof value === 'function' && !FRAMES.has(name) && !SHAPES.has(name) && !SPECIAL.has(name))
@@ -57,6 +57,24 @@ describe('the solid glyphs', () => {
       const svg = draw(filled ? <PlayIcon filled /> : <PlayIcon />)
       expect(svg).toHaveAttribute('fill', fill)
       expect(svg).toHaveAttribute('stroke', stroke)
+    }
+  })
+})
+
+describe('the brand marks', () => {
+  /** A brand mark is the one filled glyph family: the 24px box Simple Icons draws in, filled with the text colour. */
+  test('every brand mark is an aria-hidden svg in the 24px box, filled with the text colour, that draws a path', () => {
+    const BrandMark = glyph('BrandMark') as ComponentType<{ brand: icons.BrandId }>
+    expect(icons.BRAND_IDS.length).toBeGreaterThan(5)
+    for (const brand of icons.BRAND_IDS) {
+      const svg = draw(<BrandMark brand={brand} />)
+      expect(svg).toHaveAttribute('data-brand', brand)
+      expect(svg).toHaveAttribute('aria-hidden', 'true')
+      expect(svg).toHaveAttribute('viewBox', '0 0 24 24')
+      expect(svg).toHaveAttribute('fill', 'currentColor')
+      expect(svg.getAttribute('stroke'), `${brand} has a stroke`).toBeNull()
+      expect(svg.querySelector('path')?.getAttribute('d'), `${brand} draws nothing`).toBeTruthy()
+      cleanup()
     }
   })
 })

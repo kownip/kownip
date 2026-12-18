@@ -23,6 +23,13 @@ export function playedText(item: Pick<InsightsHistoryItem, 'title' | 'episode'>)
   return { name: item.title ? item.title.title : 'Removed title', episode: item.episode ? episodeText(item.episode) : null }
 }
 
+/** The episode of a history row on its show's title page in the app (`/title/<show>?episode=<episode>`), as the
+    Download queue links one. Null for a movie, or when the show or the episode no longer exists. */
+export function episodeHref(item: Pick<InsightsHistoryItem, 'title' | 'episode'>): string | null {
+  if (!item.episode || item.title?.kind !== 'series') return null
+  return `/title/${encodeURIComponent(item.title.id)}?episode=${encodeURIComponent(item.episode.id)}`
+}
+
 /** How long a session lasted, from its start to its end, or to its last request while it is open or never closed. */
 export function sessionMs(item: Pick<InsightsHistoryItem, 'started_at' | 'last_seen_at' | 'ended_at'>): number {
   const end = Date.parse(item.ended_at ?? item.last_seen_at)

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PagesMount } from '../testMount'
@@ -56,11 +56,11 @@ const standard = (extra: Record<string, () => Response> = {}) =>
     ...extra,
   })
 
-function renderJobs() {
+function renderJobs(path = '/jobs') {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
     <QueryClientProvider client={client}>
-      <MemoryRouter initialEntries={[adminPath('/jobs')]}>
+      <MemoryRouter initialEntries={[adminPath(path)]}>
         <PagesMount />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -136,21 +136,29 @@ test('the queue card shows the scheduler at a glance and links to the queue page
   expect(card.querySelectorAll('.worker-capacity-track > [data-busy]')).toHaveLength(3)
 })
 
-test('the Scheduled section lists the timers, and Run now reads the jobs list again', async () => {
-  let jobsCalls = 0
-  standard({
-    'GET /api/v1/jobs': () => { jobsCalls++; return json({ items: JOBS }) },
-    'GET /api/v1/admin/schedules': () => json({ items: [
-      { id: 'wanted.rss', label: 'RSS sync', scope: 'server', schedule: '6h0m0s', cadence_s: 21600, last_run: null, next_run: null, runs_as_task: true },
-    ] }),
+const RSS_SCHEDULE = { id: 'wanted.rss', label: 'RSS sync', scope: 'server', schedule: '6h0m0s', cadence_s: 21600, last_run: null, next_run: null, runs_as_task: true }
+
+test('the Scheduled page lists the timers under the Jobs title, and Run now starts a job and links to it', async () => {
+  const fetchMock = standard({
+    'GET /api/v1/admin/schedules': () => json({ items: [RSS_SCHEDULE] }),
     'POST /api/v1/admin/schedules/wanted.rss/run': () => json({ jobs: [{ job_id: 'j-run', promoted: true }] }, 202),
   })
-  renderJobs()
+  renderJobs('/jobs/scheduled')
+  expect(screen.getByRole('heading', { level: 1, name: 'Jobs' })).toBeInTheDocument()
+  expect(screen.queryByRole('tablist')).toBeNull()
   const section = await screen.findByRole('region', { name: 'Scheduled' })
   expect(await within(section).findByText('RSS sync')).toBeInTheDocument()
-  await within(table()).findByText('Scan · Films')
-  const before = jobsCalls
+  expect(screen.queryByRole('table', { name: 'Jobs' })).toBeNull()
   fireEvent.click(within(section).getByRole('button', { name: 'Run now: RSS sync' }))
   expect(await within(section).findByRole('link', { name: 'Open job' })).toHaveAttribute('href', '/admin/jobs/j-run')
-  await waitFor(() => expect(jobsCalls).toBeGreaterThan(before))
+  expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => String(url))).toEqual(['/api/v1/admin/schedules/wanted.rss/run'])
+})
+
+test('the Jobs page shows the jobs and not the timers', async () => {
+  const fetchMock = standard({ 'GET /api/v1/admin/schedules': () => json({ items: [RSS_SCHEDULE] }) })
+  renderJobs()
+  await within(table()).findByText('Scan · Films')
+  expect(screen.queryByRole('region', { name: 'Scheduled' })).toBeNull()
+  expect(screen.queryByText('RSS sync')).toBeNull()
+  expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/admin/schedules'))).toBe(false)
 })

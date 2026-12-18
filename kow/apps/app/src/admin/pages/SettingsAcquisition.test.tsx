@@ -92,7 +92,8 @@ test('a link to a request setting opens the request settings while acquisition i
   running = true
   saved = 'true'
   mount('/settings?setting=admin.settings.acquisition.require_approval')
-  expect(await screen.findByRole('switch', { name: 'Requests need approval' })).toBeInTheDocument()
+  await waitFor(() => expect(document.querySelector('[data-setting="KOWNIP_ACQUISITION_REQUIRE_APPROVAL"] [role="switch"]')).toBeTruthy())
+  expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test.each([true, false])('the settings about titles and episodes that the server does not hold show only with acquisition (%s)', async (on) => {

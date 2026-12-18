@@ -51,9 +51,13 @@
   .mform .form-row--stacked .form-row-body > input:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
 
   /* On/off settings: one inset list, a hairline between rows, the switch at the right of each row. */
-  .mform-toggles { display: grid; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+  /* The list's line is inside its 1px padding, so a row's hover fill never covers it. A row's fill is square, except
+     where the row meets the list's corners: there it follows them, so the fill reaches every edge of the row. */
+  .mform-toggles { display: grid; padding: 1px; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
   .mform-toggle + .mform-toggle { box-shadow: 0 -1px 0 var(--surface-line); }
-  .mform-toggle .kow-switch { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: var(--space-md); width: 100%; height: auto; min-height: var(--setting-row-h); padding: 12px 16px; color: var(--text); font-size: var(--fs-md); border-radius: var(--radius-nested); }
+  .mform-toggle .kow-switch { display: flex; flex-direction: row-reverse; justify-content: space-between; gap: var(--space-md); width: 100%; height: auto; min-height: var(--setting-row-h); padding: 12px 16px; color: var(--text); font-size: var(--fs-md); border-radius: 0; }
+  .mform-toggle:first-child .kow-switch { border-start-start-radius: calc(var(--radius-nested) - 1px); border-start-end-radius: calc(var(--radius-nested) - 1px); }
+  .mform-toggle:last-child .kow-switch { border-end-start-radius: calc(var(--radius-nested) - 1px); border-end-end-radius: calc(var(--radius-nested) - 1px); }
   .mform-toggle .kow-switch:hover:not(:disabled) { color: var(--text); background: var(--glass-row-hover); }
   /* Values that cannot change here (FactList): the same inset list, the name at the left, the value after it. */
   .mform-facts { display: grid; margin: 0; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }

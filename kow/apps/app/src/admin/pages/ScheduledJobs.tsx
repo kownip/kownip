@@ -1,8 +1,14 @@
+/* The Scheduled page (`/jobs/scheduled`), a page of Jobs: the timers kownip runs by itself. */
 import { useState } from 'react'
-import { ErrorPanel, Surface, describeError } from '@kow/shared'
+import { ErrorPanel, PageHeader, Surface, describeError, useNow } from '@kow/shared'
 import { Link } from '../router'
 import { useRunSchedule, useSchedules, type Schedule, type ScheduleRun } from '../api/queries/jobs'
+import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
+import { pageLead } from '../components/PageLead'
+import { SectionGear, SectionNav } from '../components/SectionNav'
+import { SettingsToggle } from '../components/SettingsToggle'
 import { howOften, lastRunText, nextRunText, runSummary } from './scheduledModel'
+import './pages.css'
 import './ScheduledJobs.css'
 
 type Outcome = { run: ScheduleRun } | { error: string }
@@ -49,13 +55,29 @@ function ScheduleRow({ schedule, now }: { schedule: Schedule; now: Date }) {
   )
 }
 
+/** The Scheduled page: the Jobs title, its lead, then the timers. */
+export function ScheduledJobs() {
+  const now = useNow(1000)
+  return (
+    <div className="list-page page-head">
+      <PageHeader
+        title="Jobs"
+        {...pageLead('jobs.scheduled')}
+        actions={<SettingsToggle open={false} page={JOBS_PATH} settings={JOBS_SETTINGS} title="Jobs settings" />}
+        phoneActions={<SectionGear page={JOBS_PATH} />}
+      />
+      <SectionNav page={JOBS_PATH} />
+      <ScheduleList now={now} />
+    </div>
+  )
+}
+
 /** The timers kownip runs by itself, with when each ran and runs next, and "Run now" for the ones that make a job. */
-export function ScheduledJobs({ now }: { now: Date }) {
+function ScheduleList({ now }: { now: Date }) {
   const schedulesQ = useSchedules()
   const items = schedulesQ.data?.items
   return (
-    <section className="scheduled-jobs" aria-labelledby="scheduled-heading">
-      <h2 id="scheduled-heading">Scheduled</h2>
+    <section className="scheduled-jobs" aria-label="Scheduled">
       {schedulesQ.isError && !items ? (
         <ErrorPanel error={schedulesQ.error} title="Couldn't load the schedules" onRetry={() => void schedulesQ.refetch()} />
       ) : !items ? (

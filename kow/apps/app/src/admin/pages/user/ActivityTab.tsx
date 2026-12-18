@@ -1,18 +1,18 @@
 import { useMemo, useState } from 'react'
 import { ErrorPanel, Pill, Select, SkeletonBar, useNow } from '@kow/shared'
-import { useInsightsHistory, useInsightsPerson, type InsightsHistoryItem } from '../../api/queries/insights'
+import { useInsightsHistory, useInsightsPerson } from '../../api/queries/insights'
 import { useUserAddresses } from '../../api/queries/users'
-import { DataTable, type DataTableColumn } from '../../components/DataTable'
+import { DataTable } from '../../components/DataTable'
 import { Pagination } from '../../components/Pagination'
 import { Rows } from '../../components/Rows'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { Link } from '../../router'
-import { CLIENT_UNKNOWN, HISTORY_PAGE_SIZE, playedText } from '../insights/historyModel'
-import { endReasonText, methodText } from '../insights/deliveryModel'
+import { CLIENT_UNKNOWN, HISTORY_PAGE_SIZE } from '../insights/historyModel'
 import { choice } from '../insights/InsightsFilterBar'
-import { Card, CardEmpty, Item, Pair, TitleLink } from '../insights/InsightsParts'
+import { Card, CardEmpty, Item, Pair } from '../insights/InsightsParts'
+import { historyColumns } from '../insights/SessionCells'
 import {
-  RANGE_MENU_LABEL, browserZone, filtersOf, formatDuration, formatShare, momentText, plural, type RangeId,
+  RANGE_MENU_LABEL, browserZone, filtersOf, formatShare, momentText, plural, type RangeId,
 } from '../insights/insightsModel'
 import type { UserTabProps } from './userTabs'
 import './ActivityTab.css'
@@ -43,57 +43,7 @@ export function ActivityTab({ user }: UserTabProps) {
   const addresses = useUserAddresses(user.id)
   const prefs = useTablePrefs(TABLE_STORE, [])
 
-  const columns = useMemo<DataTableColumn<InsightsHistoryItem>[]>(() => [
-    {
-      id: 'title', header: 'Title', hideable: false, minWidth: 180,
-      render: (s) => {
-        const played = playedText(s)
-        return (
-          <span className="ins-live-playback">
-            <span>{s.title ? <TitleLink title={s.title} /> : <span className="ins-muted">{played.name}</span>}</span>
-            {played.episode && <span className="ins-muted">{played.episode}</span>}
-          </span>
-        )
-      },
-    },
-    {
-      id: 'started', header: 'Started', numeric: true, defaultWidth: 180, cellClassName: 'dim',
-      render: (s) => <time dateTime={s.started_at}>{momentText(s.started_at, tz)}</time>,
-    },
-    {
-      id: 'watch', header: 'Watch time', numeric: true, defaultWidth: 100,
-      headerTitle: 'How far the picture moved forward in this session',
-      render: (s) => formatDuration(s.watch_ms),
-    },
-    {
-      id: 'method', header: 'Method', defaultWidth: 130,
-      render: (s) => (
-        <span className="ins-live-playback">
-          <span>{methodText(s.play_method)}</span>
-          {s.transcode_reason && <span className="ins-muted">{`Because ${s.transcode_reason}`}</span>}
-        </span>
-      ),
-    },
-    {
-      id: 'client', header: 'Client', defaultWidth: 190,
-      render: (s) => (
-        <span className="ins-live-playback">
-          <span>{s.client_name || CLIENT_UNKNOWN}</span>
-          {s.client_version && <span className="ins-muted">{`Version ${s.client_version}`}</span>}
-        </span>
-      ),
-    },
-    {
-      id: 'result', header: 'Completion', defaultWidth: 150,
-      headerTitle: 'If the person finished the title, and why the session closed',
-      render: (s) => (
-        <span className="ins-live-playback">
-          <span>{s.ended_at === null ? <Pill tone="positive">Watching now</Pill> : s.completed ? <Pill>Finished</Pill> : 'Not finished'}</span>
-          {s.ended_at !== null && <span className="ins-muted">{endReasonText(s.end_reason)}</span>}
-        </span>
-      ),
-    },
-  ], [tz])
+  const columns = useMemo(() => historyColumns({ tz, now, person: false }), [tz, now])
 
   const rangeMenu = (
     <>
@@ -127,12 +77,13 @@ export function ActivityTab({ user }: UserTabProps) {
               <>
                 <p className="ins-count" role="status">{`${plural(history.data.items.length, 'session', 'sessions')} on this page`}</p>
                 <DataTable
-                  className="ins-table dt-flat"
+                  className="ins-table ins-sessions dt-flat"
                   label="Playback sessions, newest first"
                   rows={history.data.items}
                   columns={columns}
                   rowKey={(s) => s.session_id}
                   prefs={prefs}
+                  fit
                 />
               </>
             )}

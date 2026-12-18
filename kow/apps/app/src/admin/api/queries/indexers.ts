@@ -1,26 +1,22 @@
-/* Indexers and the release search of the portal (moss `docs/downloaders.md`). */
+/* The indexers of the portal (moss `docs/downloaders.md`). */
 import { api, type components } from '@kow/shared'
-import { SEARCH_TIMEOUT_MS, createGrab, type FoundRelease } from '../../../queries/releases'
-import { useQuery, useMutation } from '@tanstack/react-query'
-import { downloadsChanged, markOld } from '../../../changed'
+import { useQuery } from '@tanstack/react-query'
+import { markOld } from '../../../changed'
 import { titleAcquisitionKeys } from '../../../queries/downloads'
 import { useSaving } from '../useSaving'
 import { acquisitionKeys } from './acquisitionKeys'
 
 type S = components['schemas']
-export type { FoundRelease }
 export type Indexer = S['Indexer']
 export type IndexerInput = S['IndexerInput']
 export type IndexerTestResult = S['IndexerTestResult']
 export type IndexerStatus = S['IndexerStatus']
-export type ReleaseSearchInput = S['ReleaseSearchInput']
 
 const saveIndexer = (body: IndexerInput, id?: string) =>
   id ? api.put('/api/v1/admin/indexers/{id}', { path: { id }, body }) : api.post('/api/v1/admin/indexers', { body })
 const deleteIndexer = (id: string) => api.delete('/api/v1/admin/indexers/{id}', { path: { id } })
 const resumeIndexer = (id: string) => api.post('/api/v1/admin/indexers/{id}/resume', { path: { id } })
 const testIndexer = (body: IndexerInput) => api.post('/api/v1/admin/indexer-tests', { body })
-const searchReleases = (body: ReleaseSearchInput) => api.post('/api/v1/admin/release-searches', { body, timeoutMs: SEARCH_TIMEOUT_MS })
 
 export const useIndexers = () => useQuery({ queryKey: acquisitionKeys.indexers, queryFn: () => api.get('/api/v1/admin/indexers') })
 
@@ -32,8 +28,6 @@ export const useSaveIndexer = () =>
 export const useDeleteIndexer = () => useSaving(deleteIndexer, [acquisitionKeys.indexers])
 export const useTestIndexer = () => useSaving(testIndexer, [acquisitionKeys.indexers])
 export const useResumeIndexer = () => useSaving(resumeIndexer, [acquisitionKeys.indexers])
-export const useSearchReleases = () => useMutation({ mutationFn: searchReleases })
-export const useGrab = () => useSaving(createGrab, [acquisitionKeys.grabs], downloadsChanged)
 const time = (iso: string) => new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 
 const at = (iso: string) => {
