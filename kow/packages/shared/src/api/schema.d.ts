@@ -1775,6 +1775,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/blocklist/delete": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Remove several blocklist entries
+         * @description Removes every listed entry in one statement; their releases may be
+         *     grabbed again. `ids` holds 1 to 500 entry ids; repeats are ignored.
+         *     An id that names no entry (already removed, for example) is
+         *     skipped, not an error: `deleted` lists the entries that were
+         *     removed. An empty list, or one of more than 500 ids, is 400
+         *     `invalid_request` (`details.field` is `ids`).
+         */
+        post: operations["deleteBlocklistEntries"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/requests": {
         parameters: {
             query?: never;
@@ -13719,6 +13744,7 @@ export interface components {
             guid: string;
             download_url: string | null;
             magnet_url: string | null;
+            /** @description The release's page on its indexer (the feed item's `comments`). Only an http or https URL; null otherwise. */
             info_url: string | null;
             /** Format: date-time */
             published: string | null;
@@ -13770,6 +13796,12 @@ export interface components {
             /** @description Torrents only. */
             magnet_url?: string;
             info_hash?: string;
+            /**
+             * @description The release's page on its indexer (`FoundRelease.info_url`),
+             *     kept on the grab. A value that is not an http or https URL is
+             *     dropped (the grab is still made, with a null `info_url`).
+             */
+            info_url?: string;
             size?: number;
             quality?: string;
             target?: components["schemas"]["GrabTarget"];
@@ -13799,6 +13831,8 @@ export interface components {
             release_title: string;
             guid: string;
             info_hash: string | null;
+            /** @description The release's page on its indexer. Null when the indexer gave none, or for a grab made before kownip kept it. */
+            info_url: string | null;
             size: number | null;
             /** @description A quality key. */
             quality: string | null;
@@ -13977,6 +14011,8 @@ export interface components {
             id: string;
             release_title: string;
             info_hash: string | null;
+            /** @description The release's page on its indexer (the failed grab's `info_url`). Null when the indexer gave none, or for an entry made before kownip kept it. */
+            info_url: string | null;
             /** @enum {string} */
             protocol: "usenet" | "torrent";
             indexer_id: string | null;
@@ -14126,8 +14162,6 @@ export interface components {
         TitleRequestCreated: components["schemas"]["TitleRequest"] & {
             /** @description The records for the other seasons when the request named several; absent for one. */
             also_created?: components["schemas"]["TitleRequest"][];
-            /** @description The library's film or series id (the title page) when the title is in the library; a request approved at once adds it. Null for a `pending` request of a title the library does not have. */
-            title_id: string | null;
             /** @description The later step (details, split, series type, monitor, search) runs after this answer. */
             searching: boolean;
         };
@@ -14243,6 +14277,14 @@ export interface components {
             /** @enum {string} */
             kind: "movie" | "episode";
             library_id: string;
+            /**
+             * @description The id of the film or series in the request's library that holds
+             *     the title (the title page's id, as `/api/v1/titles/{id}/acquisition`
+             *     takes it). Null while that library does not have the title: a
+             *     `pending` request of a title new to the library (approving it adds
+             *     the title), or a title removed from the library since.
+             */
+            title_id: string | null;
             profile_id: string;
             /**
              * @description The season. Null for a film, and for a series request with no
@@ -17984,6 +18026,38 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    deleteBlocklistEntries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    ids: string[];
+                };
+            };
+        };
+        responses: {
+            /** @description The entries that were removed. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description The ids of the removed entries. Ids that named no entry are not in it. */
+                        deleted: string[];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     listRequests: {
         parameters: {
             query?: {
@@ -18204,8 +18278,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TitleRequest"] & {
-                        /** @description The library's film or series id; null when the title could not be added. */
-                        title_id: string | null;
                         /** @description The later step runs. */
                         searching: boolean;
                     };

@@ -26,7 +26,8 @@
 //!   a client (see [`grabs`]).
 //! - `GET`, `DELETE /api/v1/admin/grabs/{id}`, `POST .../pause`, `POST .../resume`,
 //!   `GET /api/v1/admin/download-queue` (see `queue.rs`).
-//! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`.
+//! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`,
+//!   `POST /api/v1/admin/blocklist/delete`.
 //! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
 //!   judge the releases with a quality profile (see [`searches`]).
 //! - `GET`, `POST /api/v1/admin/remote-path-mappings`; `PUT`, `DELETE
@@ -629,6 +630,11 @@ impl Handler {
                 "DELETE /api/v1/admin/blocklist/{id}",
                 Level::Admin,
                 blocked::delete_blocked,
+            )
+            .add(
+                "POST /api/v1/admin/blocklist/delete",
+                Level::Admin,
+                blocked::delete_blocked_many,
             );
     }
 

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{indexer_problem, protocol_key, Handler, Problem};
 use moss_acquisition::search::{Error as SearchError, Found, SearchInput, Searcher};
-use moss_download::indexer::Query;
+use moss_download::indexer::{page_url, Query};
 use moss_platform::api::{self, Expected, Failure, Got, Invalid};
 use moss_platform::timestamp::Timestamp;
 
@@ -64,7 +64,9 @@ struct ReleaseBody<'a> {
     guid: &'a str,
     download_url: Option<&'a str>,
     magnet_url: Option<&'a str>,
-    info_url: Option<&'a str>,
+    /// Checked again here: the result cache may hold items read before
+    /// the feed parser dropped links that are not http or https.
+    info_url: Option<String>,
     published: Option<Timestamp>,
     age_minutes: Option<u64>,
     size: Option<u64>,
@@ -128,7 +130,7 @@ fn release_body(f: &Found) -> ReleaseBody<'_> {
         guid: &f.item.guid,
         download_url: f.item.download_url.as_deref(),
         magnet_url: f.item.magnet_url.as_deref(),
-        info_url: f.item.info_url.as_deref(),
+        info_url: f.item.info_url.as_deref().and_then(page_url),
         published: f.item.published,
         age_minutes: f.release.age_minutes,
         size: f.item.size,

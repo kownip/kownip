@@ -259,6 +259,7 @@ fn grab_request(s: &Setup) -> GrabRequest {
         download_url: Some(format!("{}/get/nzb", s.indexer.fake.url())),
         magnet_url: None,
         info_hash: None,
+        info_url: None,
         size: Some(4 * GIB),
         quality: Some("webdl-1080p".into()),
         target: None,

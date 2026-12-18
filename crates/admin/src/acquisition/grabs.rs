@@ -14,6 +14,7 @@ use super::{client_problem, Handler};
 use moss_acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest};
 use moss_acquisition::import::Target;
 use moss_acquisition::search::MatchedFormat;
+use moss_download::indexer::page_url;
 use moss_platform::api::{self, Expected, Failure, Got, Invalid};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Protocol, LANGUAGES};
@@ -36,6 +37,9 @@ pub(super) struct GrabBody {
     magnet_url: Option<String>,
     #[serde(default)]
     info_hash: Option<String>,
+    /// The release's page on its indexer (`FoundRelease.info_url`).
+    #[serde(default)]
+    info_url: Option<String>,
     #[serde(default)]
     size: Option<u64>,
     #[serde(default)]
@@ -138,6 +142,7 @@ pub(crate) struct GrabView<'a> {
     release_title: &'a str,
     guid: &'a str,
     info_hash: Option<&'a str>,
+    info_url: Option<&'a str>,
     size: Option<u64>,
     quality: Option<&'a str>,
     /// The quality's display name, beside its key.
@@ -164,6 +169,7 @@ pub(crate) fn grab_view<'a>(g: &'a GrabRecord, names: &'a ClientNames) -> GrabVi
         release_title: &g.release_title,
         guid: &g.guid,
         info_hash: g.info_hash.as_deref(),
+        info_url: g.info_url.as_deref(),
         size: g.size,
         quality: g.quality.as_deref(),
         quality_name: g
@@ -336,6 +342,9 @@ impl GrabBody {
             download_url,
             magnet_url,
             info_hash: opt(self.info_hash).map(|h| h.to_ascii_lowercase()),
+            // A link that is not http or https is dropped, not refused: it
+            // only labels the grab.
+            info_url: self.info_url.as_deref().and_then(page_url),
             size: self.size,
             quality: opt(self.quality),
             custom_formats,

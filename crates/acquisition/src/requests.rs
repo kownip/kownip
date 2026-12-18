@@ -1070,6 +1070,41 @@ impl RequestStore {
             .collect()
     }
 
+    /// The library title (`movies.id` or `series.id`, the title page's id)
+    /// of each of the requests `ids` whose title is in the request's library,
+    /// by request id, in one read. The rule is [`Titles::library_title`]'s:
+    /// the row of the request's library with the request's `metadata_id`
+    /// (the lowest id when there are several). A request whose title no
+    /// such row holds is left out.
+    pub async fn title_ids(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, String>, db::Error> {
+        if ids.is_empty() {
+            return Ok(std::collections::HashMap::new());
+        }
+        let sql = format!(
+            "SELECT r.id, CASE WHEN r.kind = 'movie' \
+             THEN (SELECT MIN(m.id) FROM movies m \
+                   WHERE m.metadata_id = r.metadata_id AND m.library_id = r.library_id) \
+             ELSE (SELECT MIN(s.id) FROM series s \
+                   WHERE s.metadata_id = r.metadata_id AND s.library_id = r.library_id) \
+             END AS title_id FROM requests r WHERE r.id IN ({})",
+            vec!["?"; ids.len()].join(", ")
+        );
+        let mut q = self.db.query(&sql);
+        for id in ids {
+            q = q.bind(id.to_string());
+        }
+        let mut out = std::collections::HashMap::new();
+        for row in q.fetch_all(&self.db).await? {
+            if let Some(title) = row.get::<Option<String>>("title_id")? {
+                out.insert(row.get("id")?, title);
+            }
+        }
+        Ok(out)
+    }
+
     /// The open request that holds `grab_id`, if any: the request the grab
     /// names (`grabs.request_id`), else the request whose latest grab it is
     /// (`requests.grab_id`, for grabs made before the column).
@@ -1644,9 +1679,6 @@ pub struct Created {
     pub follow: Vec<String>,
     /// The records made or widened (any state).
     pub changed: Vec<String>,
-    /// The library title's id (`movies.id` or `series.id`), when the title
-    /// is in the library.
-    pub title_id: Option<String>,
     /// Whether this request added the title to the library.
     pub title_added: bool,
     /// Whether a later step runs (search, and the split of a request with
@@ -2764,14 +2796,10 @@ impl Requests {
                 tracing::warn!(title = %new.metadata_id, error = %e, "requests: cannot queue the title's art");
             }
         }
-        let mut title_id = in_library.map(|t| t.id);
         let mut title_added = false;
         if wanted {
             match self.add_to_library(&new.metadata_id, &library_id).await {
-                Ok(Some((t, added))) => {
-                    title_id = Some(t.id);
-                    title_added = added;
-                }
+                Ok(Some((_, added))) => title_added = added,
                 Ok(None) => {}
                 Err(e) => {
                     tracing::warn!(title = %new.metadata_id, error = %e,
@@ -2787,7 +2815,6 @@ impl Requests {
             records,
             follow,
             changed,
-            title_id,
             title_added,
         })
     }
@@ -3218,12 +3245,12 @@ impl Requests {
 
     /// Approves a pending request: it becomes `wanted`, its title is
     /// added to the library and what it asks for is monitored. Returns the
-    /// record, the library title's id and whether the title was added.
+    /// record and whether the title was added.
     async fn approve_store(
         &self,
         admin: &Actor,
         id: &str,
-    ) -> Result<(RequestRecord, Option<String>, bool), RequestError> {
+    ) -> Result<(RequestRecord, bool), RequestError> {
         let mut r = self.get(id).await?;
         if r.state != state::PENDING {
             return Err(RequestError::WrongState(r.state));
@@ -3232,12 +3259,9 @@ impl Requests {
         r.approved_by = Some(admin.id.clone());
         r.updated_at = Timestamp::now();
         self.store.save(&r).await.map_err(store_err)?;
-        let (mut title_id, mut added) = (None, false);
+        let mut added = false;
         match self.add_to_library(&r.metadata_id, &r.library_id).await {
-            Ok(Some((t, made))) => {
-                title_id = Some(t.id);
-                added = made;
-            }
+            Ok(Some((_, made))) => added = made,
             Ok(None) => {}
             Err(e) => {
                 tracing::warn!(request = %r.id, error = %e, "requests: cannot add the title to the library");
@@ -3259,13 +3283,13 @@ impl Requests {
             }
         }
         self.monitor(&r).await;
-        Ok((r, title_id, added))
+        Ok((r, added))
     }
 
     /// Approves a pending request and runs its later step (see
     /// [`Self::follow_up`]) before it returns. Returns the record.
     pub async fn approve(&self, admin: &Actor, id: &str) -> Result<RequestRecord, RequestError> {
-        let (r, _, added) = self.approve_store(admin, id).await?;
+        let (r, added) = self.approve_store(admin, id).await?;
         let out = self
             .follow_up(std::slice::from_ref(&r.id), added, false)
             .await;
@@ -3278,23 +3302,15 @@ impl Requests {
     }
 
     /// Approves a pending request and starts its later step in the
-    /// background. Returns the record (`wanted`), the library title's id
-    /// and the later step's task.
+    /// background. Returns the record (`wanted`) and the later step's task.
     pub async fn approve_now(
         self: &Arc<Self>,
         admin: &Actor,
         id: &str,
-    ) -> Result<
-        (
-            RequestRecord,
-            Option<String>,
-            Option<tokio::task::JoinHandle<()>>,
-        ),
-        RequestError,
-    > {
-        let (r, title_id, added) = self.approve_store(admin, id).await?;
+    ) -> Result<(RequestRecord, Option<tokio::task::JoinHandle<()>>), RequestError> {
+        let (r, added) = self.approve_store(admin, id).await?;
         let task = self.spawn_follow_up(vec![r.id.clone()], added);
-        Ok((r, title_id, task))
+        Ok((r, task))
     }
 
     /// Declines a pending request.

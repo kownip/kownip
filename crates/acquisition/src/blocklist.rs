@@ -1,5 +1,6 @@
 //! The blocklist: releases that failed and must not be grabbed again.
 
+use moss_download::indexer::page_url;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Blocked, Protocol};
@@ -19,6 +20,9 @@ pub struct BlockEntry {
     pub protocol: String,
     /// The indexer that listed it.
     pub indexer_id: Option<String>,
+    /// The release's page on its indexer, an http or https URL; `None` when
+    /// the indexer gave none, or for an entry from before entries kept it.
+    pub info_url: Option<String>,
     /// The grab that failed; `None` for an entry added by hand.
     pub grab_id: Option<String>,
     /// Why it is blocked.
@@ -50,6 +54,7 @@ fn scan(row: &Row) -> Result<BlockEntry, db::Error> {
         info_hash: row.get("info_hash")?,
         protocol: row.get("protocol")?,
         indexer_id: row.get("indexer_id")?,
+        info_url: row.get("info_url")?,
         grab_id: row.get("grab_id")?,
         reason: row.get("reason")?,
         created_at: Timestamp(row.get("created_at")?),
@@ -57,13 +62,15 @@ fn scan(row: &Row) -> Result<BlockEntry, db::Error> {
 }
 
 const INSERT: &str = "INSERT INTO blocklist (id, release_title, info_hash, protocol, indexer_id, \
-                      grab_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+                      info_url, grab_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
+#[allow(clippy::too_many_arguments)]
 fn new_entry(
     release_title: &str,
     info_hash: Option<&str>,
     protocol: Protocol,
     indexer_id: Option<&str>,
+    info_url: Option<&str>,
     grab_id: Option<&str>,
     reason: &str,
     now: Timestamp,
@@ -74,6 +81,7 @@ fn new_entry(
         info_hash: info_hash.map(str::to_ascii_lowercase),
         protocol: protocol_key(protocol).to_string(),
         indexer_id: indexer_id.map(str::to_string),
+        info_url: info_url.and_then(page_url),
         grab_id: grab_id.map(str::to_string),
         reason: reason.to_string(),
         created_at: now,
@@ -87,6 +95,7 @@ fn bind_entry(query: db::Query, entry: &BlockEntry) -> db::Query {
         .bind(entry.info_hash.clone())
         .bind(entry.protocol.as_str())
         .bind(entry.indexer_id.clone())
+        .bind(entry.info_url.clone())
         .bind(entry.grab_id.clone())
         .bind(entry.reason.as_str())
         .bind(entry.created_at.0)
@@ -98,7 +107,9 @@ impl Blocklist {
         Blocklist { db }
     }
 
-    /// Adds an entry and returns it.
+    /// Adds an entry and returns it. `info_url` is the release's page on
+    /// its indexer (a failed grab's own); one that is not http or https is
+    /// stored as NULL.
     #[allow(clippy::too_many_arguments)]
     pub async fn add(
         &self,
@@ -106,6 +117,7 @@ impl Blocklist {
         info_hash: Option<&str>,
         protocol: Protocol,
         indexer_id: Option<&str>,
+        info_url: Option<&str>,
         grab_id: Option<&str>,
         reason: &str,
         now: Timestamp,
@@ -115,6 +127,7 @@ impl Blocklist {
             info_hash,
             protocol,
             indexer_id,
+            info_url,
             grab_id,
             reason,
             now,
@@ -133,6 +146,7 @@ impl Blocklist {
         info_hash: Option<&str>,
         protocol: Protocol,
         indexer_id: Option<&str>,
+        info_url: Option<&str>,
         grab_id: Option<&str>,
         reason: &str,
         now: Timestamp,
@@ -142,6 +156,7 @@ impl Blocklist {
             info_hash,
             protocol,
             indexer_id,
+            info_url,
             grab_id,
             reason,
             now,
@@ -155,8 +170,8 @@ impl Blocklist {
         let rows = self
             .db
             .query(
-                "SELECT id, release_title, info_hash, protocol, indexer_id, grab_id, reason, \
-                 created_at FROM blocklist ORDER BY created_at DESC, id",
+                "SELECT id, release_title, info_hash, protocol, indexer_id, info_url, grab_id, \
+                 reason, created_at FROM blocklist ORDER BY created_at DESC, id",
             )
             .fetch_all(&self.db)
             .await?;
@@ -177,5 +192,27 @@ impl Blocklist {
             .execute(&self.db)
             .await?;
         Ok(n > 0)
+    }
+
+    /// Removes the entries `ids` names in one statement, and returns the ids
+    /// of those that were there. An id with no entry is skipped.
+    pub async fn remove_many(&self, ids: &[String]) -> Result<Vec<String>, db::Error> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let sql = format!(
+            "DELETE FROM blocklist WHERE id IN ({}) RETURNING id",
+            vec!["?"; ids.len()].join(", ")
+        );
+        let mut query = self.db.query(&sql);
+        for id in ids {
+            query = query.bind(id.as_str());
+        }
+        let rows = query.fetch_all(&self.db).await?;
+        let mut removed = Vec::with_capacity(rows.len());
+        for row in &rows {
+            removed.push(row.get::<String>("id")?);
+        }
+        Ok(removed)
     }
 }

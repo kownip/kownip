@@ -189,7 +189,7 @@ fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
     let title = child_text(node, "title")?;
     let mut release = IndexerRelease {
         title,
-        info_url: child_text(node, "comments"),
+        info_url: child_text(node, "comments").and_then(|c| super::page_url(&c)),
         published: child_text(node, "pubDate").and_then(|d| Timestamp::parse_rfc2822(&d)),
         size: child_text(node, "size").and_then(|s| s.parse().ok()),
         ..IndexerRelease::default()

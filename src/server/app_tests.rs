@@ -532,6 +532,7 @@ async fn routes() {
         "DELETE /api/v1/admin/libraries/{id}/quality-profile",
         "GET /api/v1/admin/blocklist",
         "DELETE /api/v1/admin/blocklist/{id}",
+        "POST /api/v1/admin/blocklist/delete",
         "POST /api/v1/requests",
         "GET /api/v1/requests/options",
         "GET /api/v1/requests",

@@ -17,6 +17,7 @@ use super::health::{Health, HitKind};
 use super::search::MatchedFormat;
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
+use moss_download::indexer::page_url;
 use moss_download::{Grab, GrabSource};
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
@@ -107,6 +108,9 @@ pub struct GrabRequest {
     pub magnet_url: Option<String>,
     /// The info hash the indexer gave.
     pub info_hash: Option<String>,
+    /// The release's page on its indexer. Only an http or https URL is
+    /// kept ([`moss_download::indexer::page_url`]).
+    pub info_url: Option<String>,
     /// The size the indexer gave.
     pub size: Option<u64>,
     /// The quality key read from the name.
@@ -140,6 +144,9 @@ pub struct GrabRecord {
     pub guid: String,
     /// The torrent info hash.
     pub info_hash: Option<String>,
+    /// The release's page on its indexer, an http or https URL. `None` when
+    /// the indexer gave none, or for a grab from before grabs kept it.
+    pub info_url: Option<String>,
     /// The size in bytes.
     pub size: Option<u64>,
     /// The quality key.
@@ -264,7 +271,7 @@ pub struct GrabStore {
 
 const COLUMNS: &str = "id, client_id, client_name, client_item_id, protocol, indexer_id, \
      release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at, \
-     request_id, custom_formats, languages, category";
+     request_id, custom_formats, languages, category, info_url";
 
 /// A JSON column of a grab row, read into `T`.
 fn json_column<T: serde::de::DeserializeOwned>(column: &str, text: &str) -> Result<T, db::Error> {
@@ -301,6 +308,7 @@ fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
         updated_at: Timestamp(row.get("updated_at")?),
         request_id: row.get("request_id")?,
         category: row.get("category")?,
+        info_url: row.get("info_url")?,
     })
 }
 
@@ -316,11 +324,12 @@ impl GrabStore {
     }
 
     /// Records a grab (with the request that made it, so the request can
-    /// find every grab it holds).
+    /// find every grab it holds). An `info_url` that is not http or https
+    /// is stored as NULL.
     pub async fn insert(&self, g: &GrabRecord) -> Result<(), db::Error> {
         let sql = format!(
             "INSERT INTO grabs ({COLUMNS}) \
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
         );
         self.db
             .query(&sql)
@@ -344,6 +353,7 @@ impl GrabStore {
             .bind(serde_json::to_string(&g.custom_formats).expect("formats are JSON"))
             .bind(serde_json::to_string(&g.languages).expect("languages are JSON"))
             .bind(g.category.clone())
+            .bind(g.info_url.as_deref().and_then(page_url))
             .execute(&self.db)
             .await?;
         self.db.announce(vec![Change::grab(g.id.as_str())]);
@@ -1089,6 +1099,7 @@ impl Grabber {
             release_title: req.title.clone(),
             guid: req.guid.clone(),
             info_hash,
+            info_url: req.info_url.as_deref().and_then(page_url),
             size: req.size,
             quality: req.quality.clone(),
             custom_formats: req.custom_formats.clone(),

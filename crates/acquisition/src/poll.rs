@@ -492,6 +492,7 @@ impl Poller {
                 grab.info_hash.as_deref(),
                 grab.protocol,
                 grab.indexer_id.as_deref(),
+                grab.info_url.as_deref(),
                 Some(&grab.id),
                 reason,
                 Timestamp::now(),

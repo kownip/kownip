@@ -464,6 +464,7 @@ mod grabs {
             download_url: path.map(|p| format!("{}{p}", g.fake.url())),
             magnet_url: None,
             info_hash: None,
+            info_url: None,
             size: Some(4 * GIB),
             quality: Some("webdl-1080p".into()),
             target: None,
@@ -1173,6 +1174,7 @@ mod imports {
             release_title: title.into(),
             guid: title.into(),
             info_hash: None,
+            info_url: None,
             size: None,
             quality: None,
             target: Some(serde_json::to_value(movie_target()).unwrap()),
@@ -1234,12 +1236,15 @@ mod imports {
         let grabs = GrabStore::new(i.db.db().clone());
         for g in [
             grab("g_done", Some("c0"), "n_done", MOVIE_RELEASE),
-            grab(
-                "g_fail",
-                Some("c0"),
-                "n_fail",
-                "The.Movie.2021.720p.WEB-DL-BAD",
-            ),
+            GrabRecord {
+                info_url: Some("https://indexer.example/details/bad".into()),
+                ..grab(
+                    "g_fail",
+                    Some("c0"),
+                    "n_fail",
+                    "The.Movie.2021.720p.WEB-DL-BAD",
+                )
+            },
             grab("g_busy", Some("c0"), "n_busy", "Busy"),
             grab("g_gone", Some("c0"), "n_gone", "Gone"),
             grab("g_orphan", None, "n_x", "Orphan"),
@@ -1279,6 +1284,11 @@ mod imports {
         assert_eq!(blocked[0].release_title, "The.Movie.2021.720p.WEB-DL-BAD");
         assert_eq!(blocked[0].grab_id.as_deref(), Some("g_fail"));
         assert_eq!(blocked[0].reason, "CRC failed");
+        assert_eq!(
+            blocked[0].info_url.as_deref(),
+            Some("https://indexer.example/details/bad"),
+            "the entry keeps the failed grab's page"
+        );
 
         let deletes: Vec<String> = fake
             .seen()

@@ -119,6 +119,7 @@ async fn grab_and_poll_with(prefix: &str, verify: Option<Verify>, missing: &[usi
             release_title: TITLE.into(),
             guid: TITLE.into(),
             info_hash: None,
+            info_url: None,
             size: None,
             quality: None,
             target: Some(
@@ -372,6 +373,7 @@ async fn end_to_end_on_demand_grab_keeps_the_post_list_and_reads_byte_exact() {
             release_title: TITLE.into(),
             guid: TITLE.into(),
             info_hash: None,
+            info_url: None,
             size: None,
             quality: None,
             target: Some(

@@ -229,6 +229,7 @@ fn grab(id: &str, client: &str, protocol: Protocol, state: &str) -> GrabRecord {
         release_title: "Release".into(),
         guid: id.into(),
         info_hash: None,
+        info_url: None,
         size: None,
         quality: None,
         target: None,

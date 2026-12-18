@@ -264,6 +264,7 @@ impl Env {
             release_title: "The.Movie.2021.1080p.WEB-DL-GRP".into(),
             guid: format!("guid-{id}"),
             info_hash: None,
+            info_url: None,
             size: Some(4000),
             quality: Some("webdl-1080p".into()),
             target,

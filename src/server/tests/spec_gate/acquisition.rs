@@ -468,5 +468,24 @@ pub(super) async fn grabs() -> Report {
         .to_string();
     g.send(delete("/api/v1/admin/blocklist/{id}").p("id", &entry), 204)
         .await;
+    let added = moss_acquisition::blocklist::Blocklist::new(g.env.app.db.clone())
+        .add(
+            "Batman.1989.1080p.WEB-DL-GRP",
+            None,
+            moss_release::Protocol::Usenet,
+            None,
+            Some("https://indexer.example/details/batman"),
+            None,
+            "added by hand",
+            Timestamp::now(),
+        )
+        .await
+        .expect("a blocklist entry");
+    let bulk = "/api/v1/admin/blocklist/delete";
+    let gone = g
+        .send(post(bulk).json(json!({"ids": [added.id, entry]})), 200)
+        .await;
+    assert_eq!(gone.json["deleted"], json!([added.id]), "{}", gone.json);
+    g.send(post(bulk).json(json!({"ids": []})), 400).await;
     s.w.g.report()
 }

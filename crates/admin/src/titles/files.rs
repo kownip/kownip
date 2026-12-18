@@ -629,6 +629,7 @@ pub(super) async fn mark_failed(
         grab.info_hash.as_deref(),
         grab.protocol,
         grab.indexer_id.as_deref(),
+        grab.info_url.as_deref(),
         Some(&grab.id),
         MARKED_FAILED,
         now,

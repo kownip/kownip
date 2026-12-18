@@ -59,6 +59,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0010_remove_fast_start",
         "42cbb5946f6c4ee671087a52a8bedabb263d450d27fd8b821ad79adf3df1f385",
     ),
+    (
+        "0011_release_info_url",
+        "33910d86d97b4ab6d8b60a4a24d33539cba51c512076e3f896299d095c686bb3",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -1372,4 +1376,72 @@ async fn removing_fast_start_strips_its_settings_and_jobs_and_keeps_the_rest() {
     assert_eq!(ids("SELECT id FROM jobs").await, ["j-scan"]);
     assert_eq!(ids("SELECT id FROM tasks").await, ["t-scan"]);
     assert_eq!(ids("SELECT job_id AS id FROM job_logs").await, ["j-scan"]);
+}
+
+/// `0011_release_info_url` adds the indexer page link to grabs and blocklist
+/// entries. Every row stays as it was, with no link: it is not guessed from
+/// the guid.
+#[tokio::test]
+async fn the_release_info_url_keeps_every_grab_and_blocklist_row() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_with(db, through("0010_remove_fast_start"))
+        .await
+        .unwrap();
+    for statement in [
+        "INSERT INTO grabs (id, client_name, client_item_id, protocol, indexer_id, release_title, \
+         guid, state, created_at, updated_at, category) VALUES \
+         ('g1', 'SAB', 'nzo1', 'usenet', 'ix', 'A.Film', 'https://indexer.example/details/1', \
+         'imported', 1, 2, 'kownip'), \
+         ('g2', 'qBit', 'abc', 'torrent', NULL, 'A.Show.S01', 'guid2', 'failed', 3, 4, NULL)",
+        "INSERT INTO blocklist (id, release_title, info_hash, protocol, indexer_id, grab_id, \
+         reason, created_at) VALUES \
+         ('b1', 'A.Show.S01', 'abc', 'torrent', NULL, 'g2', 'the download failed', 5), \
+         ('b2', 'Other', NULL, 'usenet', 'ix', NULL, 'added by hand', 6)",
+    ] {
+        exec(db, statement).await;
+    }
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    // Each row as `column=value` pairs, NULL as `-`.
+    let rows = |query: &'static str, columns: &'static [&'static str]| async move {
+        db.fetch_all(query)
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| {
+                columns
+                    .iter()
+                    .map(|c| {
+                        let v: Option<String> = r.get(c).unwrap();
+                        format!("{c}={}", v.as_deref().unwrap_or("-"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" ")
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        rows(
+            "SELECT id, guid, state, category, info_url FROM grabs ORDER BY id",
+            &["id", "guid", "state", "category", "info_url"],
+        )
+        .await,
+        [
+            "id=g1 guid=https://indexer.example/details/1 state=imported category=kownip info_url=-",
+            "id=g2 guid=guid2 state=failed category=- info_url=-",
+        ]
+    );
+    assert_eq!(
+        rows(
+            "SELECT id, grab_id, reason, info_url FROM blocklist ORDER BY id",
+            &["id", "grab_id", "reason", "info_url"],
+        )
+        .await,
+        [
+            "id=b1 grab_id=g2 reason=the download failed info_url=-",
+            "id=b2 grab_id=- reason=added by hand info_url=-",
+        ]
+    );
 }

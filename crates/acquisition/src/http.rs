@@ -136,6 +136,9 @@ struct RequestView<'a> {
     year: Option<u16>,
     kind: &'a str,
     library_id: &'a str,
+    /// The film or series of the request's library that holds the title
+    /// (the title page's id); `None` while the library has none.
+    title_id: Option<String>,
     profile_id: &'a str,
     season: Option<u32>,
     episodes: &'a [u32],
@@ -176,6 +179,8 @@ struct Names {
     titles: std::collections::HashMap<String, (String, Option<u16>)>,
     users: std::collections::HashMap<String, String>,
     coverage: std::collections::HashMap<String, Coverage>,
+    /// The library title of each request, by request id.
+    title_ids: std::collections::HashMap<String, String>,
     /// The art kinds stored for each title, by metadata id.
     art: std::collections::HashMap<String, Vec<String>>,
 }
@@ -198,6 +203,7 @@ fn view<'a>(r: &'a RequestRecord, names: &Names, searching: bool) -> RequestView
         year: title.and_then(|t| t.1),
         kind: &r.kind,
         library_id: &r.library_id,
+        title_id: names.title_ids.get(&r.id).cloned(),
         profile_id: &r.profile_id,
         season: r.season,
         episodes: &r.episodes,
@@ -515,6 +521,7 @@ impl Handler {
     /// The names shown with `records`.
     async fn names(&self, records: &[RequestRecord]) -> Result<Names, Failure> {
         let ids: Vec<&str> = records.iter().map(|r| r.metadata_id.as_str()).collect();
+        let request_ids: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();
         Ok(Names {
             titles: self.requests.title_names(&ids).await,
             users: self
@@ -524,6 +531,12 @@ impl Handler {
                 .await
                 .map_err(Failure::internal)?,
             coverage: self.coverage(records).await,
+            title_ids: self
+                .requests
+                .store()
+                .title_ids(&request_ids)
+                .await
+                .map_err(Failure::internal)?,
             art: self
                 .requests
                 .title_art(&ids)
@@ -842,7 +855,6 @@ async fn create(
             .collect();
         out["also_created"] = serde_json::to_value(also).map_err(Failure::internal)?;
     }
-    out["title_id"] = json!(made.title_id);
     out["searching"] = json!(made.searching);
     // 200 when open requests already covered everything asked.
     let status = if made.changed_any() {
@@ -1247,7 +1259,7 @@ async fn approve(
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
     let actor = actor(user);
-    let (r, title_id, task) = h
+    let (r, task) = h
         .requests
         .approve_now(&actor, &id)
         .await
@@ -1255,7 +1267,6 @@ async fn approve(
     let names = h.names(std::slice::from_ref(&r)).await?;
     let mut out = serde_json::to_value(view(&r, &names, h.requests.is_searching(&r.id)))
         .map_err(Failure::internal)?;
-    out["title_id"] = json!(title_id);
     out["searching"] = json!(task.is_some());
     Ok(api::write_json(StatusCode::OK, &out))
 }

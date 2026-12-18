@@ -557,6 +557,7 @@ async fn failed_grab(env: &mut Env) -> String {
             None,
             grab.protocol,
             grab.indexer_id.as_deref(),
+            grab.info_url.as_deref(),
             Some(&grab.id),
             "CRC failed",
             Timestamp::now(),

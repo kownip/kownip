@@ -496,10 +496,40 @@ async fn grabs_are_sent_listed_and_refused() {
         grab["quality_name"], "WEBDL-1080p",
         "the name beside the key"
     );
+    assert_eq!(grab["info_url"], Value::Null, "the release gave no page");
 
     let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["items"][0]["id"], grab["id"]);
+    assert_eq!(list["items"][0]["info_url"], Value::Null);
+
+    // The release's page on its indexer is kept with the grab; a link that
+    // is not http or https is dropped, and the grab is still made.
+    for (guid, info_url, kept) in [
+        (
+            "g-page",
+            "https://indexer.example/details/1#comments",
+            json!("https://indexer.example/details/1#comments"),
+        ),
+        ("g-script", "javascript:alert(document.cookie)", Value::Null),
+    ] {
+        let mut with_page = release("/get/1");
+        with_page["guid"] = json!(guid);
+        with_page["info_url"] = json!(info_url);
+        let (status, grab) = call(&app, Method::POST, uri, Some(with_page), ADMIN).await;
+        assert_eq!(status, StatusCode::CREATED, "{grab}");
+        assert_eq!(grab["info_url"], kept, "{info_url}");
+        let (status, got) = call(
+            &app,
+            Method::GET,
+            &format!("{uri}/{}", grab["id"].as_str().unwrap()),
+            None,
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{got}");
+        assert_eq!(got["info_url"], kept, "{info_url}");
+    }
     assert_eq!(grab["custom_formats"], json!([]));
     assert_eq!(grab["languages"], json!([]));
 
@@ -631,7 +661,8 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     .await;
     let indexer_id = fake_indexer(&app, &fake).await;
     let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
-                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url()),
+                         "info_url": "https://indexer.example/details/g1"});
     let (status, grab) = call(
         &app,
         Method::POST,
@@ -656,6 +687,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["id"], grab["id"]);
     assert_eq!(entry["client_error"], Value::Null);
     assert_eq!(entry["live"]["status"], "downloading");
+    assert_eq!(entry["info_url"], "https://indexer.example/details/g1");
     assert_eq!(entry["live"]["total_bytes"], 2048u64 * 1024 * 1024);
     assert_eq!(entry["live"]["remaining_bytes"], 1024u64 * 1024 * 1024);
     assert_eq!(entry["live"]["eta_seconds"], 60);
@@ -715,6 +747,10 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     let (_, blocked) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
     assert_eq!(blocked["items"][0]["release_title"], "Release");
     assert_eq!(blocked["items"][0]["reason"], "removed by an administrator");
+    assert_eq!(
+        blocked["items"][0]["info_url"], "https://indexer.example/details/g1",
+        "the entry keeps the grab's page"
+    );
     let (_, history) = call(
         &app,
         Method::GET,
@@ -970,6 +1006,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
                 release_title: format!("Release.{id}"),
                 guid: format!("guid-{id}"),
                 info_hash: None,
+                info_url: None,
                 size: None,
                 quality: None,
                 target: None,
@@ -1087,6 +1124,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
                 release_title: format!("Release.{id}"),
                 guid: format!("guid-{id}"),
                 info_hash: None,
+                info_url: None,
                 size: None,
                 quality: None,
                 target: None,
@@ -1238,6 +1276,7 @@ async fn the_grab_history_pages_and_filters() {
                 release_title: format!("Release.{n}"),
                 guid: format!("guid-{n}"),
                 info_hash: None,
+                info_url: None,
                 size: None,
                 quality: None,
                 target: None,
@@ -2076,4 +2115,92 @@ async fn the_acquisition_defaults_are_stored_by_id() {
     let (_, got) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(got["movies_library_id"], "m1");
     assert_eq!(got["profile_id"], "p2");
+}
+
+#[tokio::test]
+async fn several_blocklist_entries_are_removed_in_one_call() {
+    let (app, db) = app().await;
+    let blocklist = moss_acquisition::blocklist::Blocklist::new(db.db().clone());
+    let mut ids = Vec::new();
+    for title in ["One", "Two", "Three"] {
+        let entry = blocklist
+            .add(
+                title,
+                None,
+                moss_release::Protocol::Usenet,
+                None,
+                None,
+                None,
+                "added by hand",
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        ids.push(entry.id);
+    }
+    let uri = "/api/v1/admin/blocklist/delete";
+
+    // The listed entries go, an unknown id and a repeat are skipped.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"ids": [ids[0], "nope", ids[2], ids[0]]})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let mut deleted: Vec<String> = serde_json::from_value(body["deleted"].clone()).unwrap();
+    deleted.sort();
+    let mut want = vec![ids[0].clone(), ids[2].clone()];
+    want.sort();
+    assert_eq!(deleted, want);
+    let (_, left) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
+    let left: Vec<&str> = left["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(left, [ids[1].as_str()]);
+
+    // Only unknown ids: nothing goes, and that is not an error.
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"ids": ["nope"]})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["deleted"], json!([]));
+
+    // An empty list, a list of blanks, a missing list and one over 500 ids
+    // are refused, and nothing goes.
+    let too_many: Vec<String> = (0..501).map(|n| format!("id{n}")).collect();
+    for body in [
+        json!({"ids": []}),
+        json!({"ids": ["", "  "]}),
+        json!({}),
+        json!({"ids": too_many}),
+    ] {
+        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}: {answer}");
+        assert_eq!(code(&answer), "invalid_request", "{body}");
+        assert_eq!(answer["error"]["details"]["field"], "ids", "{body}");
+    }
+    assert_eq!(blocklist.list().await.unwrap().len(), 1);
+
+    // Administrators only.
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        uri,
+        Some(json!({"ids": [ids[1]]})),
+        Some(false),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(blocklist.list().await.unwrap().len(), 1);
 }
