@@ -240,8 +240,6 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   requests stay in state `available`. A series delete should move them to a state that says the title is gone (or
   remove them). Gate: a delete test that checks the request state; spec if a new state shows.
 
-- **vod-test's Chrome expectation table is pinned to an old Chrome.** `test_expectation_table_records_the_browser_it_was_measured_on` fails since the Mac's Chrome is 159.0.8154.110 and the table pins .59; re-measure the table on purpose, don't just bump the version.
-
 ## Download sources and subtitle fetching
 
 Parked 2026-11-19: the first work is release choice and automation (`../TODO.md`), which touches nothing outside moss.
@@ -263,18 +261,10 @@ implementation items. The first four need the release choice work first, because
 
 ## Usenet engine
 
-- **U9. Password-protected posts.** Parked 2026-12-08: the import passes no password (`engine_usenet.rs`,
-  `planner::import`), so these posts fail and are blocklisted, and moss tries another release. Build it on the
-  in-house planner (`TODO.md` U4), not on InfiniDysk; `src/usenet/archive/crypt.rs` already derives the keys. Read the
-  password from the NZB's `<meta type="password">` or the `name{{pw}}.nzb` file name, pass it to the planner, and store
-  it on `usenet_downloads` so a later re-import works without the NZB. Never log it. Gate: encrypted RAR and 7z
-  fixtures import and read byte-exact with the password from each place; a missing or wrong password still fails and
-  blocklists; the stored password survives the job's removal; `make check`.
 - **U10. Raw NZBs as a dev test corpus.** Parked 2026-12-08: the job file holds the NZB, and goes with the job after import.
   An opt-in, dev-only setting (off by default) that saves each grabbed NZB to a folder outside any repo, to compare the
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
-- **MKV with many tracks fails to parse.** A Dr. Strangelove release fails with `mkv_metadata_parse: track count exceeded` (seen on kn-dev 2026-12-17, U17 run). Find the limit and whether it is a real format limit.
 
 ## Quality profiles: follow-ups from item 2
 
@@ -433,10 +423,6 @@ category, the on-demand switch, a link to each service's token page). Add it to 
 - **Series and film rows that do not merge (left from CT1, 2026-12-10).** One row per (library, metadata id) is enforced,
   but (1) a TMDB row and a TVDB row for the same show do not merge, and (2) a scan already running can make a merged
   movie row again (it merges on the next link). Gate: a test per case; `make check`.
-
-- **Unmonitor on delete.** Deleting a film's or episode's files through moss keeps the title monitored, so the Wanted job can download it again (U19 only cancels the request). Radarr and Sonarr offer "unmonitor deleted". Decide: unmonitor on delete, a setting, or a choice in the delete dialog.
-
-- **A file gone from disk leaves its request `available`.** A scan marks the file removed and later purges the row; the request stays `available`. Not an admin decision and can be temporary, so not `cancelled`; proposed: back to `wanted` when the row is purged.
 
 ## HTTPS without bringing a certificate
 
