@@ -27,6 +27,7 @@ use tokio::time::{sleep_until, Instant, Sleep};
 
 pub use blocking::BlockingReader;
 pub use cache::{Cache, CacheStats};
+use cache::{Cursor, Place};
 pub use gaps::Gaps;
 
 use crate::layout::{Layout, Segment};
@@ -369,6 +370,8 @@ pub struct SegmentReader {
     opts: ReaderOpts,
     budget: Budget,
     cache: Option<Arc<Cache>>,
+    /// Where the reader stands, for the cache to keep what it has still to read.
+    cursor: Option<Cursor>,
     /// Segments from here on are fetched only when read: the caller's range ends before.
     end: usize,
     /// The caller's range ends before the file does, so it is read whole: the window
@@ -383,6 +386,8 @@ pub struct SegmentReader {
     next: usize,
     /// Segments read or skipped since the window last reset.
     consumed: usize,
+    /// Where the reader's run of in-order reads began: the window last reset there.
+    run: u64,
     /// Segments the reader has moved onto to read them, over its whole life.
     read: u64,
     current: Option<(usize, Fetched)>,
@@ -415,6 +420,7 @@ impl SegmentReader {
             opts,
             budget,
             cache: None,
+            cursor: None,
             end,
             bounded: false,
             acquired: None,
@@ -423,6 +429,7 @@ impl SegmentReader {
             head: usize::MAX,
             next: usize::MAX,
             consumed: 0,
+            run: 0,
             read: 0,
             current: None,
             previous: None,
@@ -457,7 +464,23 @@ impl SegmentReader {
     }
 
     pub(crate) fn set_cache(&mut self, cache: Arc<Cache>) {
+        self.cursor = Some(cache.cursor(file_key(&self.layout), self.pos, self.pos));
         self.cache = Some(cache);
+    }
+
+    /// Moves the read position after a read, telling the cache how far the reader is
+    /// expected to read on: to the end of its window, or as far again as it has read in
+    /// order, whichever is further.
+    fn set_pos(&mut self, pos: u64) {
+        self.pos = pos;
+        if let Some(cursor) = &self.cursor {
+            let window = match self.next {
+                usize::MAX => pos,
+                next => self.layout.start(next.min(self.layout.segments().len())),
+            };
+            let read = pos.saturating_sub(self.run);
+            cursor.moved(pos, window.max(pos.saturating_add(read)));
+        }
     }
 
     pub(crate) fn set_report(&mut self, report: Report) {
@@ -489,6 +512,7 @@ impl SegmentReader {
     pub fn release_ahead(&mut self) {
         self.abort_all();
         (self.head, self.next, self.consumed) = (usize::MAX, usize::MAX, 0);
+        self.run = self.pos;
     }
 
     #[must_use]
@@ -521,6 +545,7 @@ impl SegmentReader {
             client: Arc::clone(&self.client),
             layout: Arc::clone(&self.layout),
             cache: self.cache.clone(),
+            file: self.cursor.as_ref().map(|cursor| Arc::clone(cursor.file())),
             workload: self.opts.priority,
             strict: self.opts.strict,
         }
@@ -531,6 +556,7 @@ impl SegmentReader {
         if index < self.head || index > self.next {
             self.abort_all();
             (self.head, self.next, self.consumed) = (index, index, 0);
+            self.run = self.layout.start(index);
             self.start_prewarm(index);
         } else if index > self.head {
             self.consumed = self.consumed.saturating_add(index - self.head);
@@ -879,7 +905,7 @@ impl SegmentReader {
             .expect("offset lies within a segment held in memory");
         let n = buf.remaining().min(data.len() - offset);
         buf.put_slice(&data[offset..offset + n]);
-        self.pos += n as u64;
+        self.set_pos(self.pos + n as u64);
         Poll::Ready(Ok(()))
     }
 
@@ -936,7 +962,9 @@ impl SegmentReader {
             served.bytes.extend_from_slice(&partial.data[kept..end]);
         }
         buf.put_slice(&partial.data[offset..end]);
-        self.pos += (end - offset) as u64;
+        let pos = self.pos + (end - offset) as u64;
+        drop(served);
+        self.set_pos(pos);
         true
     }
 }
@@ -1017,8 +1045,20 @@ struct Spec {
     client: Arc<Client>,
     layout: Arc<Layout>,
     cache: Option<Arc<Cache>>,
+    /// The file's [`file_key`], when it reads through the cache.
+    file: Option<Arc<str>>,
     workload: Workload,
     strict: bool,
+}
+
+/// Names the file `layout` posts, the same for every reader of it (also over a post
+/// list loaded again): its first article, size and article count.
+fn file_key(layout: &Layout) -> Arc<str> {
+    let first = layout
+        .segments()
+        .first()
+        .map_or("", |segment| segment.message_id.as_str());
+    format!("{first}:{}:{}", layout.len(), layout.segments().len()).into()
 }
 
 /// How [`fetch`] asks providers.
@@ -1043,11 +1083,13 @@ struct Hole {
     gaps: Option<Arc<Gaps>>,
 }
 
-/// One copy of a segment's article, by message-id.
+/// One copy of a segment's article, by message-id, read at `place`.
+#[allow(clippy::too_many_arguments)]
 async fn body(
     spec: &Spec,
     message_id: &str,
     begin: Option<u64>,
+    place: Option<Place>,
     mode: Mode,
     stage: Option<Arc<watch::Sender<Stage>>>,
     progress: Option<Progress>,
@@ -1067,12 +1109,17 @@ async fn body(
                     message_id,
                     workload,
                     begin,
+                    place,
                     stage.clone(),
                     progress.clone(),
                 )
                 .await
         }
-        (Mode::Hedge, Some(cache)) => cache.hedge(&spec.client, message_id, workload, begin).await,
+        (Mode::Hedge, Some(cache)) => {
+            cache
+                .hedge(&spec.client, message_id, workload, begin, place)
+                .await
+        }
         (Mode::Hedge, None) => spec
             .client
             .provider_hedge(message_id, workload, opts())
@@ -1128,10 +1175,26 @@ async fn fetch(
     let ids = std::iter::once(&segment.message_id)
         .chain(&segment.alternates)
         .filter(|id| !id.is_empty());
+    let place = spec.file.as_ref().map(|file| Place {
+        file: Arc::clone(file),
+        start: hole.at,
+        end: hole.at + segment.size,
+    });
     let mut misfit = None;
     let mut last = Arc::new(Error::NotFound);
     for id in ids {
-        match body(spec, id, begin, mode, stage.clone(), progress.clone()).await {
+        let place = place.clone();
+        match body(
+            spec,
+            id,
+            begin,
+            place,
+            mode,
+            stage.clone(),
+            progress.clone(),
+        )
+        .await
+        {
             Ok(data) if data.len() == size => return Ok((data, false)),
             Ok(data) => misfit = Some((id, data)),
             Err(error) if is_unusable(&error) => last = error,

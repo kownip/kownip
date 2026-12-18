@@ -3582,7 +3582,6 @@ dependencies = [
  "md-5",
  "moss-par2",
  "quick-xml 0.42.0",
- "quick_cache",
  "rcgen",
  "regex",
  "rustls",

@@ -31,6 +31,7 @@ fi
 models=(
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmission.cfg"
     "SegmentCache:docs/tla/SegmentCache.tla:docs/tla/SegmentCache.cfg"
+    "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEviction.cfg"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobs.cfg"
     "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSync.cfg"
     "UsenetHealthFirstCheck:docs/tla/UsenetHealthFirstCheck.tla:docs/tla/UsenetHealthFirstCheck.cfg"
@@ -77,6 +78,8 @@ done
 # Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>". The last field is
 # `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
+    "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionBlind.cfg:FetchedOnce"
+    "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionNoReach.cfg:FetchedOnce"
     # `halt_and_wait` before 72ae7bd6 (finding 10): waited on the job map, refused nothing.
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsHaltJobMap.cfg:RemovedJobNeverResurrectsOnDisk"
     # `stop` before 4c41ca01 (finding 8): returned without waiting for the engine's tasks.
@@ -119,7 +122,7 @@ for entry in "${must_fail[@]}"; do
 done
 
 if [[ $matched -eq 0 ]]; then
-    echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, UsenetDownloaderJobs, UsenetRuntimeSync, UsenetHealthFirstCheck, UsenetDownloadControls)" >&2
+    echo "verify-usenet: unknown model '$filter' (expected one of: UsenetPoolAdmission, SegmentCache, SegmentCacheEviction, UsenetDownloaderJobs, UsenetRuntimeSync, UsenetHealthFirstCheck, UsenetDownloadControls)" >&2
     exit 2
 fi
 

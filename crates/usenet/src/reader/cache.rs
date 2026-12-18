@@ -1,22 +1,30 @@
 // Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk crates/stream/src/cache.rs at aef7af05. See LICENSES/infinidysk-MIT.txt.
 //! Segment cache shared by every reader: decoded bodies by message-id in memory, and one
 //! fetch in flight per article that concurrent readers join instead of repeating.
+//!
+//! Readers of one file (a remux and a transcode's ffmpeg, a probe and the playback after
+//! it) read the same articles one after the other, some way apart. The memory keeps an
+//! article while an open reader of its file is on its way to it: each reader registers
+//! where it stands and how far it is expected to read on ([`Cursor`]). When the memory is
+//! full it lets go first of the articles no reader is on its way to, the least recently
+//! used first, and only then of the article the readers reach last. A frequency-based
+//! policy loses here: every article is read once by each reader, so the first reader's
+//! articles all look cold and went long before the second reader came for them.
+//!
+//! A reader is expected to read on only as far as it has scheduled, or as far as it has
+//! already read in order (the evidence its read-ahead grows on): a reader that read a
+//! header or an index and stopped would otherwise claim the whole file after it, and the
+//! articles the others just read, which they may step back into, would go first.
 
 use std::collections::HashMap;
-use std::hash::RandomState;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use bytes::Bytes;
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
-use quick_cache::sync::DefaultLifecycle;
-use quick_cache::{OptionsBuilder, Weighter};
 use tokio::sync::watch;
 
 use crate::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
-
-/// Typical article size, to size the cache's index up front.
-const TYPICAL_SEGMENT: u64 = 700 * 1024;
 
 pub(super) type Body = Result<Bytes, Arc<Error>>;
 type Flight = Shared<BoxFuture<'static, Body>>;
@@ -27,31 +35,85 @@ pub(super) enum FlightLookup {
     Start(Flight),
 }
 
-#[derive(Clone)]
-struct ByLength;
-
-impl Weighter<Arc<str>, Bytes> for ByLength {
-    fn weight(&self, _: &Arc<str>, data: &Bytes) -> u64 {
-        (data.len() as u64).max(1)
-    }
+/// Where an article sits: the file its reader reads ([`Cursor`]'s key) and its bytes there.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Place {
+    pub(super) file: Arc<str>,
+    pub(super) start: u64,
+    pub(super) end: u64,
 }
-
-type Memory = quick_cache::sync::Cache<
-    Arc<str>,
-    Bytes,
-    ByLength,
-    RandomState,
-    DefaultLifecycle<Arc<str>, Bytes>,
->;
 
 /// Decoded bodies shared by readers, bounded by bytes.
 pub struct Cache {
-    memory: Memory,
+    memory: Mutex<Memory>,
+    cursors: Mutex<Cursors>,
     inflight: Mutex<Inflight>,
     memory_hits: AtomicU64,
     joined: AtomicU64,
     misses: AtomicU64,
     bytes_served: AtomicU64,
+}
+
+/// The bodies kept, and their bytes against the bound.
+struct Memory {
+    kept: HashMap<Arc<str>, Kept>,
+    weight: u64,
+    capacity: u64,
+    /// Counts uses, for least recently used.
+    tick: u64,
+}
+
+struct Kept {
+    data: Bytes,
+    /// `None` for a body kept without a reader (a drained fetch): no reader waits for it.
+    place: Option<Place>,
+    used: u64,
+}
+
+/// Where every open reader stands, by id.
+#[derive(Default)]
+struct Cursors {
+    next: u64,
+    open: HashMap<u64, (Arc<str>, Arc<Span>)>,
+}
+
+/// The bytes `pos..until` of its file a reader is expected to read.
+#[derive(Default)]
+struct Span {
+    pos: AtomicU64,
+    until: AtomicU64,
+}
+
+/// A reader's place in its file, which the memory keeps the articles ahead of. Dropping it
+/// tells the memory that this reader reads no more.
+pub(super) struct Cursor {
+    cache: Arc<Cache>,
+    id: u64,
+    file: Arc<str>,
+    span: Arc<Span>,
+}
+
+impl Cursor {
+    pub(super) fn file(&self) -> &Arc<str> {
+        &self.file
+    }
+
+    /// The reader now stands at byte `pos` of its file and is expected to read on to `until`.
+    pub(super) fn moved(&self, pos: u64, until: u64) {
+        self.span.pos.store(pos, Ordering::Relaxed);
+        self.span.until.store(until, Ordering::Relaxed);
+    }
+}
+
+impl Drop for Cursor {
+    fn drop(&mut self) {
+        self.cache
+            .cursors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .open
+            .remove(&self.id);
+    }
 }
 
 #[derive(Default)]
@@ -83,24 +145,96 @@ pub struct CacheStats {
     pub bytes_served: u64,
 }
 
+impl Memory {
+    fn get(&mut self, message_id: &str) -> Option<Bytes> {
+        self.tick += 1;
+        let tick = self.tick;
+        self.kept.get_mut(message_id).map(|kept| {
+            kept.used = tick;
+            kept.data.clone()
+        })
+    }
+
+    /// Lets go of one body: the least recently used that no reader will read, else the
+    /// one the readers reach last (the least recently used of those as far ahead).
+    fn evict(&mut self, readers: &Readers) {
+        let victim = self
+            .kept
+            .iter()
+            .min_by_key(|(_, kept)| {
+                match kept
+                    .place
+                    .as_ref()
+                    .and_then(|place| next_read(place, readers))
+                {
+                    None => (false, 0, kept.used),
+                    Some(distance) => (true, u64::MAX - distance, kept.used),
+                }
+            })
+            .map(|(key, _)| Arc::clone(key));
+        if let Some(key) = victim {
+            if let Some(kept) = self.kept.remove(&key) {
+                self.weight -= weight(&kept.data);
+            }
+        }
+    }
+
+    fn fit(&mut self, room: u64, cursors: &Mutex<Cursors>) {
+        if self.weight + room <= self.capacity {
+            return;
+        }
+        let readers = cursors
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .positions();
+        while self.weight + room > self.capacity && !self.kept.is_empty() {
+            self.evict(&readers);
+        }
+    }
+}
+
+impl Cursors {
+    /// What the open readers are expected to read, `(pos, until)` by file.
+    fn positions(&self) -> Readers {
+        let mut by_file: Readers = HashMap::new();
+        for (file, span) in self.open.values() {
+            by_file.entry(Arc::clone(file)).or_default().push((
+                span.pos.load(Ordering::Relaxed),
+                span.until.load(Ordering::Relaxed),
+            ));
+        }
+        by_file
+    }
+}
+
+type Readers = HashMap<Arc<str>, Vec<(u64, u64)>>;
+
+/// Bytes from the nearest open reader of `place`'s file on its way to the article to the
+/// article; `None` when no reader is (every one has read past it, or stops before it).
+fn next_read(place: &Place, readers: &Readers) -> Option<u64> {
+    readers
+        .get(&place.file)?
+        .iter()
+        .filter(|&&(pos, until)| pos < place.end && place.start < until)
+        .map(|&(pos, _)| place.start.saturating_sub(pos))
+        .min()
+}
+
+fn weight(data: &Bytes) -> u64 {
+    (data.len() as u64).max(1)
+}
+
 impl Cache {
     #[must_use]
     pub fn new(capacity: u64) -> Self {
-        let options = OptionsBuilder::new()
-            .shards(4)
-            .estimated_items_capacity(
-                usize::try_from(capacity / TYPICAL_SEGMENT).unwrap_or(usize::MAX) + 16,
-            )
-            .weight_capacity(capacity)
-            .build()
-            .expect("both required options are set");
         Self {
-            memory: Memory::with_options(
-                options,
-                ByLength,
-                RandomState::new(),
-                DefaultLifecycle::default(),
-            ),
+            memory: Mutex::new(Memory {
+                kept: HashMap::new(),
+                weight: 0,
+                capacity,
+                tick: 0,
+            }),
+            cursors: Mutex::default(),
             inflight: Mutex::default(),
             memory_hits: AtomicU64::new(0),
             joined: AtomicU64::new(0),
@@ -109,22 +243,86 @@ impl Cache {
         }
     }
 
-    /// Changes the byte bound; a smaller one evicts at once.
-    pub fn set_capacity(&self, capacity: u64) {
-        self.memory.set_capacity(capacity);
+    fn memory(&self) -> std::sync::MutexGuard<'_, Memory> {
+        self.memory.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Keeps a decoded body for later readers.
+    /// Whether the memory holds `message_id`, without using it.
+    #[cfg(test)]
+    pub(super) fn holds(&self, message_id: &str) -> bool {
+        self.memory().kept.contains_key(message_id)
+    }
+
+    /// Whether the memory holds `message_id`, using it as a read does.
+    #[cfg(test)]
+    pub(super) fn touch(&self, message_id: &str) -> bool {
+        self.memory().get(message_id).is_some()
+    }
+
+    /// Registers a reader of `file` expected to read bytes `pos..until`, until the cursor
+    /// is dropped.
+    pub(super) fn cursor(self: &Arc<Self>, file: Arc<str>, pos: u64, until: u64) -> Cursor {
+        let span = Arc::new(Span {
+            pos: AtomicU64::new(pos),
+            until: AtomicU64::new(until),
+        });
+        let mut cursors = self.cursors.lock().unwrap_or_else(PoisonError::into_inner);
+        let id = cursors.next;
+        cursors.next += 1;
+        cursors
+            .open
+            .insert(id, (Arc::clone(&file), Arc::clone(&span)));
+        Cursor {
+            cache: Arc::clone(self),
+            id,
+            file,
+            span,
+        }
+    }
+
+    /// Changes the byte bound; a smaller one evicts at once.
+    pub fn set_capacity(&self, capacity: u64) {
+        let mut memory = self.memory();
+        memory.capacity = capacity;
+        memory.fit(0, &self.cursors);
+    }
+
+    /// Keeps a decoded body for later readers, as one no open reader waits for.
     pub fn insert(&self, message_id: &str, data: Bytes) {
-        self.memory.insert(message_id.into(), data);
+        self.keep(message_id, data, None);
+    }
+
+    /// Keeps a decoded body read at `place`. A body larger than the whole bound is not kept.
+    pub(super) fn keep(&self, message_id: &str, data: Bytes, place: Option<Place>) {
+        let mut memory = self.memory();
+        let mut place = place;
+        if let Some(old) = memory.kept.remove(message_id) {
+            memory.weight -= weight(&old.data);
+            place = place.or(old.place);
+        }
+        let room = weight(&data);
+        if room > memory.capacity {
+            return;
+        }
+        memory.fit(room, &self.cursors);
+        memory.tick += 1;
+        let used = memory.tick;
+        memory.weight += room;
+        memory
+            .kept
+            .insert(message_id.into(), Kept { data, place, used });
     }
 
     #[must_use]
     pub fn stats(&self) -> CacheStats {
+        let (memory_bytes, memory_capacity, memory_items) = {
+            let memory = self.memory();
+            (memory.weight, memory.capacity, memory.kept.len() as u64)
+        };
         CacheStats {
-            memory_bytes: self.memory.weight(),
-            memory_capacity: self.memory.capacity(),
-            memory_items: self.memory.len() as u64,
+            memory_bytes,
+            memory_capacity,
+            memory_items,
             memory_hits: self.memory_hits.load(Ordering::Relaxed),
             joined: self.joined.load(Ordering::Relaxed),
             misses: self.misses.load(Ordering::Relaxed),
@@ -132,28 +330,39 @@ impl Cache {
         }
     }
 
-    /// The article's body from memory, another reader's fetch in flight, or providers.
+    /// The article's body from memory, another reader's fetch in flight, or providers;
+    /// a fetched body is kept as read at `place`.
     /// Only a fetch this call starts sends to `progress`; a joined one forwards the
     /// leader's stages to `stage`.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn body(
         self: &Arc<Self>,
         client: &Arc<Client>,
         message_id: &str,
         workload: Workload,
         begin: Option<u64>,
+        place: Option<Place>,
         stage: Option<Arc<watch::Sender<Stage>>>,
         progress: Option<Progress>,
     ) -> Body {
-        if let Some(data) = self.memory.get(message_id) {
+        let hit = self.memory().get(message_id);
+        if let Some(data) = hit {
             self.served(&self.memory_hits, &data);
             return Ok(data);
         }
-        let (flight, mut leader) =
-            match self.flight(client, message_id, workload, begin, stage.clone(), progress) {
-                FlightLookup::Hit(data) => return Ok(data),
-                FlightLookup::Start(flight) => return flight.await,
-                FlightLookup::Join(flight, leader) => (flight, leader),
-            };
+        let (flight, mut leader) = match self.flight(
+            client,
+            message_id,
+            workload,
+            begin,
+            place,
+            stage.clone(),
+            progress,
+        ) {
+            FlightLookup::Hit(data) => return Ok(data),
+            FlightLookup::Start(flight) => return flight.await,
+            FlightLookup::Join(flight, leader) => (flight, leader),
+        };
         let forward = async {
             if let Some(stage) = &stage {
                 loop {
@@ -180,6 +389,7 @@ impl Cache {
         message_id: &str,
         workload: Workload,
         begin: Option<u64>,
+        place: Option<Place>,
     ) -> Body {
         self.misses.fetch_add(1, Ordering::Relaxed);
         let opts = BodyOpts {
@@ -188,7 +398,7 @@ impl Cache {
         };
         let body = client.provider_hedge(message_id, workload, opts).await;
         let data = body.map_err(Arc::new)?.data;
-        self.insert(message_id, data.clone());
+        self.keep(message_id, data.clone(), place);
         Ok(data)
     }
 
@@ -199,15 +409,18 @@ impl Cache {
     }
 
     /// The fetch in flight for `message_id`, a memory hit when another fetch
-    /// landed after the unlocked check in `body`, or a newly started fetch.
+    /// landed after the unlocked check in `body`, or a newly started fetch, whose
+    /// body is kept as read at `place`.
     /// A fetch is joined only when it started at least as urgent as `workload`:
     /// playback never waits behind a health check's admission.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn flight(
         self: &Arc<Self>,
         client: &Arc<Client>,
         message_id: &str,
         workload: Workload,
         begin: Option<u64>,
+        place: Option<Place>,
         stage: Option<Arc<watch::Sender<Stage>>>,
         progress: Option<Progress>,
     ) -> FlightLookup {
@@ -222,7 +435,8 @@ impl Cache {
         }
         // Re-check memory under `inflight.lock()`: another fetch may have inserted
         // the body and dropped `Landing` after the unlocked check in `body()`.
-        if let Some(data) = self.memory.get(message_id) {
+        let hit = self.memory().get(message_id);
+        if let Some(data) = hit {
             self.served(&self.memory_hits, &data);
             return FlightLookup::Hit(data);
         }
@@ -250,7 +464,7 @@ impl Cache {
                 .map_err(Arc::new)
                 .map(|body| body.data);
             if let Ok(data) = &body {
-                cache.insert(&landing.key, data.clone());
+                cache.keep(&landing.key, data.clone(), place);
             }
             drop(landing);
             body

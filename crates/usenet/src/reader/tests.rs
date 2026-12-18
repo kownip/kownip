@@ -252,6 +252,7 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
         None,
         None,
         None,
+        None,
     ) {
         FlightLookup::Hit(got) => assert_eq!(got, expected),
         FlightLookup::Join(..) => panic!("unexpected in-flight join"),
@@ -273,7 +274,7 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
         let id = article.message_id.clone();
         async move {
             cache
-                .body(&client, &id, Workload::Stream, None, None, None)
+                .body(&client, &id, Workload::Stream, None, None, None, None)
                 .await
                 .unwrap()
         }
@@ -286,11 +287,13 @@ async fn flight_rechecks_memory_under_inflight_lock_without_duplicate_fetch() {
         None,
         None,
         None,
+        None,
     );
     let f3 = cache.body(
         &client,
         &article.message_id,
         Workload::Stream,
+        None,
         None,
         None,
         None,
@@ -403,4 +406,209 @@ async fn playback_read_ahead_grows_with_what_the_reader_read() {
     reader.read_exact(&mut rest).await.unwrap();
     assert_eq!(reader.ahead(), opts.max_ahead, "a reader that reads on");
     assert_eq!(reader.next - reader.head, opts.max_ahead);
+}
+
+/// A file of `articles` articles posted as `prefix`, and its layout.
+fn posted(
+    prefix: &str,
+    seed: u64,
+    articles: usize,
+) -> (Vec<u8>, Vec<testkit::Article>, Arc<Layout>) {
+    let data = Corpus::generate(seed, articles, ARTICLE_SIZE).data;
+    let posted = testkit::post(prefix, prefix, &data, ARTICLE_SIZE);
+    let layout = testkit::layout(&posted, data.len(), ARTICLE_SIZE);
+    (data, posted, layout)
+}
+
+/// Reads article `index` of `data` with `reader`, from wherever it stands.
+async fn read_article(reader: &mut SegmentReader, data: &[u8], index: usize) {
+    let at = index * ARTICLE_SIZE;
+    reader.seek(SeekFrom::Start(at as u64)).await.unwrap();
+    let mut buf = vec![0; ARTICLE_SIZE];
+    reader.read_exact(&mut buf).await.unwrap();
+    assert!(buf == data[at..at + ARTICLE_SIZE], "article {index}");
+}
+
+/// Provider requests for `articles[range]`.
+fn fetched(
+    server: &LoopbackServer,
+    articles: &[testkit::Article],
+    range: std::ops::Range<usize>,
+) -> usize {
+    articles[range]
+        .iter()
+        .map(|article| server.body_commands_for(&article.message_id))
+        .sum()
+}
+
+/// What the cache holds for a remux and a transcode reading one film: a 16-article gap
+/// between them, each with an 8-article read-ahead, in a cache of 64 articles.
+const GAP: usize = 16;
+const CACHE_ARTICLES: usize = 64;
+
+/// Two readers of one file `GAP` articles apart (a remux and a transcode's ffmpeg reading
+/// the same film), the leader at `range`, the other following: a step each, in turn.
+/// `step` runs after each, for a reader of another file.
+async fn play_two(
+    lead: &mut SegmentReader,
+    trail: &mut SegmentReader,
+    data: &[u8],
+    range: std::ops::Range<usize>,
+    mut step: impl FnMut(usize) -> futures_util::future::BoxFuture<'static, ()>,
+) {
+    for at in range.start..range.end + GAP {
+        if at < range.end {
+            read_article(lead, data, at).await;
+        }
+        if at >= range.start + GAP {
+            read_article(trail, data, at - GAP).await;
+        }
+        step(at).await;
+    }
+}
+
+/// Two readers of one file, the second `GAP` articles behind, play it through: eight
+/// times the cache, with a third reader on another file at the same time. Each article
+/// is fetched once, and the memory stays within its bound. Before, the cache admitted
+/// new bodies to a probation area of 3% of its size once full, and every article from
+/// there on was fetched twice: the second reader came back for what the first had read.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_readers_of_one_file_fetch_each_article_once_over_a_long_play() {
+    const ARTICLES: usize = 8 * CACHE_ARTICLES;
+    let (film, film_posted, film_layout) = posted("film", 31, ARTICLES);
+    let (other, other_posted, other_layout) = posted("other", 32, ARTICLES);
+    let server = LoopbackServer::start(film_posted.iter().chain(&other_posted).cloned())
+        .await
+        .unwrap();
+    let client = testkit::client(&[&server], 4);
+    let capacity = (CACHE_ARTICLES * ARTICLE_SIZE) as u64;
+    let cache = Arc::new(Cache::new(capacity));
+    let open = |layout: &Arc<Layout>| {
+        SegmentReader::new(
+            Arc::clone(&client),
+            Arc::clone(layout),
+            playback(8),
+            budget(),
+        )
+        .with_cache(Arc::clone(&cache))
+    };
+    let (mut remux, mut transcode) = (open(&film_layout), open(&film_layout));
+    let alone = Arc::new(tokio::sync::Mutex::new(open(&other_layout)));
+    let other = Arc::new(other);
+
+    play_two(&mut transcode, &mut remux, &film, 0..ARTICLES, |at| {
+        let (alone, other) = (Arc::clone(&alone), Arc::clone(&other));
+        Box::pin(async move {
+            if at < ARTICLES {
+                read_article(&mut *alone.lock().await, &other, at).await;
+            }
+        })
+    })
+    .await;
+
+    let twice = fetched(&server, &film_posted, 0..ARTICLES);
+    assert!(
+        twice <= ARTICLES + ARTICLES / 20,
+        "the two readers fetched {twice} articles for a film of {ARTICLES}"
+    );
+    assert_eq!(fetched(&server, &other_posted, 0..ARTICLES), ARTICLES);
+    let stats = cache.stats();
+    assert!(
+        stats.memory_bytes <= capacity,
+        "the cache holds {} bytes, over its bound of {capacity}",
+        stats.memory_bytes
+    );
+}
+
+/// After both readers of a file seek far ahead with the cache full of what they read
+/// before, they share again what they read after the seek: each article once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn readers_that_seek_together_fetch_each_article_once_after_the_seek() {
+    const ARTICLES: usize = 8 * CACHE_ARTICLES;
+    const BEFORE: std::ops::Range<usize> = 0..3 * CACHE_ARTICLES;
+    const AFTER: std::ops::Range<usize> = 5 * CACHE_ARTICLES..7 * CACHE_ARTICLES;
+    let (film, film_posted, film_layout) = posted("film", 33, ARTICLES);
+    let server = LoopbackServer::start(film_posted.clone()).await.unwrap();
+    let client = testkit::client(&[&server], 4);
+    let cache = Arc::new(Cache::new((CACHE_ARTICLES * ARTICLE_SIZE) as u64));
+    let open = || {
+        SegmentReader::new(
+            Arc::clone(&client),
+            Arc::clone(&film_layout),
+            playback(8),
+            budget(),
+        )
+        .with_cache(Arc::clone(&cache))
+    };
+    let (mut remux, mut transcode) = (open(), open());
+    let none = |_: usize| -> futures_util::future::BoxFuture<'static, ()> { Box::pin(async {}) };
+
+    play_two(&mut transcode, &mut remux, &film, BEFORE, none).await;
+    assert_eq!(
+        cache.stats().memory_bytes,
+        (CACHE_ARTICLES * ARTICLE_SIZE) as u64,
+        "the cache is full at the seek"
+    );
+    play_two(&mut transcode, &mut remux, &film, AFTER, none).await;
+
+    let after = fetched(&server, &film_posted, AFTER);
+    let len = AFTER.len();
+    assert!(
+        after <= len + len / 20,
+        "the readers fetched {after} articles for the {len} after the seek"
+    );
+}
+
+/// When the memory is full it lets go first of what no open reader will read, the least
+/// recently used first, then of what the readers reach last; never over its bound.
+#[test]
+fn the_cache_lets_go_of_what_no_reader_will_read_first() {
+    const SIZE: u64 = 10;
+    let cache = Arc::new(Cache::new(4 * SIZE));
+    let file: Arc<str> = "film".into();
+    let place = |index: u64| {
+        Some(super::Place {
+            file: Arc::clone(&file),
+            start: index * SIZE,
+            end: (index + 1) * SIZE,
+        })
+    };
+    let body = || bytes::Bytes::from(vec![0; SIZE as usize]);
+    let trail = cache.cursor(Arc::clone(&file), 2 * SIZE, u64::MAX);
+    let _lead = cache.cursor(Arc::clone(&file), 6 * SIZE, u64::MAX);
+    // Read the first article and stopped: not expected to read on.
+    let _stopped = cache.cursor(Arc::clone(&file), SIZE, SIZE);
+
+    // Passed by both readers: 0 and 1. Ahead of the trailing reader: 3, then 7 ahead of
+    // the leader. A body kept with no reader: "drained".
+    cache.keep("a0", body(), place(0));
+    cache.keep("drained", body(), None);
+    cache.keep("a1", body(), place(1));
+    cache.keep("a3", body(), place(3));
+    assert!(cache.touch("a0"), "used again: now more recent than a1");
+    cache.keep("a7", body(), place(7));
+    assert!(
+        !cache.holds("drained"),
+        "least recently used of what no reader reads"
+    );
+    cache.keep("a8", body(), place(8));
+    assert!(
+        !cache.holds("a1") && cache.holds("a0"),
+        "not kept for the reader that stopped before it"
+    );
+    cache.keep("a9", body(), place(9));
+    assert!(!cache.holds("a0"), "nothing left that no reader reads");
+    cache.keep("a4", body(), place(4));
+    assert!(!cache.holds("a9"), "the readers reach it last");
+    assert!(["a3", "a4", "a7", "a8"].iter().all(|id| cache.holds(id)));
+
+    // The trailing reader closes: what only it would have read goes first.
+    drop(trail);
+    cache.keep("a10", body(), place(10));
+    assert!(
+        !cache.holds("a3") && cache.holds("a4"),
+        "behind the leader, used last"
+    );
+    let stats = cache.stats();
+    assert_eq!((stats.memory_items, stats.memory_bytes), (4, 4 * SIZE));
 }

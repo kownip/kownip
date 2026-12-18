@@ -366,6 +366,13 @@ impl UsenetRuntimes {
         self
     }
 
+    /// Bounds the memory of decoded articles every downloader shares to `bytes`, so a
+    /// test plays a small film well past it.
+    #[cfg(any(test, feature = "testing"))]
+    pub fn set_segment_cache_capacity(&self, bytes: u64) {
+        self.shared.cache.set_capacity(bytes);
+    }
+
     /// Root folder for jobs and patches.
     pub fn folder(&self) -> &Path {
         &self.shared.folder
