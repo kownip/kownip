@@ -368,7 +368,7 @@ impl Partial {
 
 /// [`AsyncRead`] + [`AsyncSeek`] over a [`Layout`]. Keeps up to
 /// [`ReaderOpts::max_ahead`] segments in flight ahead of the read position; a seek
-/// inside that window keeps them.
+/// inside that window, or a short step back from it, keeps them.
 pub struct SegmentReader {
     client: Arc<Client>,
     layout: Arc<Layout>,
@@ -389,10 +389,12 @@ pub struct SegmentReader {
     pending: VecDeque<Fetch>,
     head: usize,
     next: usize,
-    /// Segments read or skipped since the window last reset.
+    /// Segments read or skipped since the window last reset, up to the head.
     consumed: usize,
     /// Where the reader's run of in-order reads began: the window last reset there.
     run: u64,
+    /// The longest step back the reader has made, in bytes.
+    back: u64,
     /// Segments the reader has moved onto to read them, over its whole life.
     read: u64,
     current: Option<(usize, Fetched)>,
@@ -435,6 +437,7 @@ impl SegmentReader {
             next: usize::MAX,
             consumed: 0,
             run: 0,
+            back: 0,
             read: 0,
             current: None,
             previous: None,
@@ -473,9 +476,9 @@ impl SegmentReader {
         self.cache = Some(cache);
     }
 
-    /// Moves the read position after a read, telling the cache how far the reader is
-    /// expected to read on: to the end of its window, or as far again as it has read in
-    /// order, whichever is further.
+    /// Moves the read position after a read, telling the cache what the reader is expected
+    /// to read: from as far back as it has stepped back before, to the end of its window or
+    /// as far again as it has read in order, whichever is further.
     fn set_pos(&mut self, pos: u64) {
         self.pos = pos;
         if let Some(cursor) = &self.cursor {
@@ -484,7 +487,10 @@ impl SegmentReader {
                 next => self.layout.start(next.min(self.layout.segments().len())),
             };
             let read = pos.saturating_sub(self.run);
-            cursor.moved(pos, window.max(pos.saturating_add(read)));
+            cursor.moved(
+                pos.saturating_sub(self.back),
+                window.max(pos.saturating_add(read)),
+            );
         }
     }
 
@@ -557,9 +563,13 @@ impl SegmentReader {
         }
     }
 
-    /// Drops fetches before `index`, or all of them when `index` is outside the window.
+    /// Makes `index` the window's head: drops the fetches before it, queues again the
+    /// segments a step back reads a second time, or starts a new window at `index` when it
+    /// is outside this one.
     fn align(&mut self, index: usize) {
-        if index < self.head || index > self.next {
+        if self.steps_back(index) {
+            self.step_back(index);
+        } else if index < self.head || index > self.next {
             self.abort_all();
             (self.head, self.next, self.consumed) = (index, index, 0);
             self.run = self.layout.start(index);
@@ -574,6 +584,33 @@ impl SegmentReader {
             self.drop_hedge();
             self.head += 1;
         }
+    }
+
+    /// Whether `index` is a short step back: to a segment this run already moved past, no
+    /// further back than the window reaches ahead. The reader is then about to read up to
+    /// its window again, as vod's remux does at every segment: each read of it ends a
+    /// second of film past where the next one starts.
+    fn steps_back(&self, index: usize) -> bool {
+        index < self.head && self.head - index <= self.consumed.min(self.opts.max_ahead)
+    }
+
+    /// Puts the segments from `index` to the head in front of the window, which stays.
+    fn step_back(&mut self, index: usize) {
+        self.drop_hedge();
+        if let Some(head) = self.pending.front_mut() {
+            (head.waited, head.hedged) = (false, false);
+        }
+        let mut previous = None;
+        let mut again = VecDeque::with_capacity(self.head - index + self.pending.len());
+        for index in index..self.head {
+            again.push_back(self.start_fetch(index, &mut previous));
+        }
+        again.append(&mut self.pending);
+        self.pending = again;
+        let back = self.layout.start(self.head) - self.layout.start(index);
+        self.back = self.back.max(back);
+        self.consumed -= self.head - index;
+        self.head = index;
     }
 
     /// Aborts `fetch`, unless it finishes in the background: when the reader already
@@ -641,6 +678,67 @@ impl SegmentReader {
         initial_ahead.saturating_add(self.consumed).min(max_ahead)
     }
 
+    /// Starts fetching segment `index`. Its budget is claimed after the one `previous`
+    /// waits for, and `previous` then waits for this one.
+    fn start_fetch(&self, index: usize, previous: &mut Option<oneshot::Receiver<()>>) -> Fetch {
+        let (spec, hole) = (self.spec(), self.hole(index));
+        if !spec.strict
+            && !spec
+                .client
+                .may_repair(&spec.layout.segments()[index].message_id)
+            && hole.gaps.as_ref().is_some_and(|g| g.is_hole(index))
+        {
+            return Fetch {
+                task: tokio::spawn(async move {
+                    let (data, filled) =
+                        fetch(&spec, index, Mode::Direct, None, None, &hole).await?;
+                    Ok((data, None, filled))
+                }),
+                waited: false,
+                hedged: false,
+                partial: None,
+                urgent: None,
+                stage: None,
+            };
+        }
+        let urgent = Arc::new(Notify::new());
+        let (acquired, next) = oneshot::channel();
+        let lease = Lease {
+            budget: self.budget.clone(),
+            bytes: u32::try_from(spec.layout.segments()[index].size)
+                .unwrap_or(u32::MAX)
+                .min(self.budget.bytes),
+            previous: previous.replace(next),
+            acquired,
+            urgent: Arc::clone(&urgent),
+        };
+        let (stage, watching) = watch::channel(Step::default());
+        let stage = Arc::new(stage);
+        let (progress, partial) = if spec.strict {
+            (None, None)
+        } else {
+            let (progress, partial) = Partial::new(Vec::new());
+            (Some(progress), Some(partial))
+        };
+        let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
+        Fetch {
+            task: tokio::spawn(async move {
+                let permit = lease.acquire().await;
+                let (data, filled) =
+                    fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
+                if let Some(served) = served {
+                    check_served(&served, &data, &hole);
+                }
+                Ok((data, permit, filled))
+            }),
+            waited: false,
+            hedged: false,
+            partial,
+            urgent: Some(urgent),
+            stage: Some(watching),
+        }
+    }
+
     fn schedule(&mut self, read_index: usize) {
         let ahead = self.ahead();
         let end = self
@@ -648,64 +746,10 @@ impl SegmentReader {
             .max(read_index + 1)
             .min(self.layout.segments().len());
         while self.next < end && self.next - self.head < ahead {
-            let (spec, hole, index) = (self.spec(), self.hole(self.next), self.next);
-            if !spec.strict
-                && !spec
-                    .client
-                    .may_repair(&spec.layout.segments()[index].message_id)
-                && hole.gaps.as_ref().is_some_and(|g| g.is_hole(index))
-            {
-                self.pending.push_back(Fetch {
-                    task: tokio::spawn(async move {
-                        let (data, filled) =
-                            fetch(&spec, index, Mode::Direct, None, None, &hole).await?;
-                        Ok((data, None, filled))
-                    }),
-                    waited: false,
-                    hedged: false,
-                    partial: None,
-                    urgent: None,
-                    stage: None,
-                });
-                self.next += 1;
-                continue;
-            }
-            let urgent = Arc::new(Notify::new());
-            let (acquired, next) = oneshot::channel();
-            let lease = Lease {
-                budget: self.budget.clone(),
-                bytes: u32::try_from(spec.layout.segments()[index].size)
-                    .unwrap_or(u32::MAX)
-                    .min(self.budget.bytes),
-                previous: self.acquired.replace(next),
-                acquired,
-                urgent: Arc::clone(&urgent),
-            };
-            let (stage, watching) = watch::channel(Step::default());
-            let stage = Arc::new(stage);
-            let (progress, partial) = if spec.strict {
-                (None, None)
-            } else {
-                let (progress, partial) = Partial::new(Vec::new());
-                (Some(progress), Some(partial))
-            };
-            let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
-            self.pending.push_back(Fetch {
-                task: tokio::spawn(async move {
-                    let permit = lease.acquire().await;
-                    let (data, filled) =
-                        fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
-                    if let Some(served) = served {
-                        check_served(&served, &data, &hole);
-                    }
-                    Ok((data, permit, filled))
-                }),
-                waited: false,
-                hedged: false,
-                partial,
-                urgent: Some(urgent),
-                stage: Some(watching),
-            });
+            let mut previous = self.acquired.take();
+            let fetch = self.start_fetch(self.next, &mut previous);
+            self.acquired = previous;
+            self.pending.push_back(fetch);
             self.next += 1;
         }
         for fetch in self.pending.iter_mut().skip(1) {
