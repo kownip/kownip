@@ -624,10 +624,7 @@ async fn a_cold_start_from_a_far_provider_fetches_each_article_once() {
 }
 
 /// A seek while the film is still read ahead: only what is on the connections comes in of
-/// the old place, as it cannot be taken back; nothing more is asked for there. Before,
-/// the read-ahead that waited for a connection was fetched too, and the audio run read on
-/// to its lead: 90 articles of the old place (64 MB) after a remux plus audio transcode's
-/// seek, 60 after a remux's, all ahead of or beside the new segment's 13.
+/// the old place, as it cannot be taken back; nothing more is asked for there.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_seek_leaves_the_old_place_to_what_is_on_the_connections() {
     /// The downloader's connections, each with at most 4 requests on it.

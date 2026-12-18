@@ -168,7 +168,7 @@ impl Opener for RefusedOpener {
 
 /// A player that seeks drops the requests it no longer needs. vod ends their reads and
 /// logs nothing: no one failed, and no one gets an answer. A read that the provider fails
-/// is logged as an error. Before, both were: `status=502 ... the read was cancelled`.
+/// is logged as an error.
 #[test]
 fn a_dropped_request_is_no_server_error() {
     let rt = tokio::runtime::Builder::new_multi_thread()

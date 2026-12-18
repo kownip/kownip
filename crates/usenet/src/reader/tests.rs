@@ -467,8 +467,7 @@ async fn a_fetch_the_provider_is_sending_outlives_a_seek_away() {
 
 /// A seek while the old place is still read ahead: what the new read waits for goes
 /// before every request not sent yet, whether nobody asked for it before or the reader at
-/// the old place already has it queued. Before, it waited behind all of them (FAR rig, 16
-/// Mbit/s: 400 ms of a 1.6 s seek).
+/// the old place already has it queued.
 #[tokio::test]
 async fn what_a_read_waits_for_goes_before_read_ahead() {
     const ARTICLES: usize = 48;
@@ -577,8 +576,8 @@ async fn a_reader_left_behind_asks_for_no_more_and_holds_no_room() {
 }
 
 /// A reader that leaves gives up the fetches whose request is not sent yet, and only those.
-/// Two were given up with their request out, so the next reader asked again: one handed to
-/// a connection at that very moment, and one answered whose body was not in the cache yet.
+/// One handed to a connection at that very moment, and one answered whose body is not in
+/// the cache yet, go on: the next reader would ask for them again.
 #[tokio::test]
 async fn a_fetch_is_given_up_only_before_its_request_is_sent() {
     use super::{unless_left, Stage, Step};
@@ -619,8 +618,7 @@ async fn a_fetch_is_given_up_only_before_its_request_is_sent() {
 }
 
 /// A read asks at once for every article it takes, also when they are more than the
-/// opening window: here 12 articles with the first one held back. Before, it asked for 8,
-/// and for the rest only once those came.
+/// opening window: here 12 articles with the first one held back.
 #[tokio::test]
 async fn a_read_asks_for_all_its_articles_at_once() {
     const READ: usize = 12;

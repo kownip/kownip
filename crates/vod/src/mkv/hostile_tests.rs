@@ -114,7 +114,7 @@ fn track_numbers_of_any_size() {
 }
 
 /// A release with a video, an audio and a subtitle track for each of many languages
-/// opens, with all of its tracks. Before, the 66th track refused the whole file.
+/// opens, with all of its tracks.
 #[test]
 fn a_film_with_a_hundred_tracks() {
     let subtitles = |n: u64| (2..=n).map(|i| track(i, TRACK_TYPE_SUBTITLE, b"S_TEXT/UTF8", &[]));

@@ -93,9 +93,7 @@ async fn connects_that_succeed_after_a_refusal_raise_the_limit_again() {
 }
 
 /// A request handed to a connection that waits for a reply goes out at once. The server
-/// here answers the first request only when it has the second. Before, a connection sent
-/// what came in meanwhile only after the reply, so the next answer came a round trip
-/// later than it could.
+/// here answers the first request only when it has the second.
 #[tokio::test]
 async fn a_request_goes_out_while_the_reply_before_it_is_awaited() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();

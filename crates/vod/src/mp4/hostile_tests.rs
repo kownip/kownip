@@ -92,7 +92,6 @@ fn a_bitrate_does_not_wrap() {
     assert_eq!(parse(t).unwrap().media_info.bitrate, u32::MAX);
 }
 
-/// Before, the 65th track had no bit in the mask and the 66th was refused.
 #[test]
 fn every_admitted_track_has_a_bit_in_the_mask() {
     let many = |n| {

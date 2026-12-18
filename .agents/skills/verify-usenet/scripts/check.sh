@@ -82,7 +82,7 @@ done
 # Broken variants: "<name>:<tla>:<cfg>:<invariant it must break>". The last field is
 # `Deadlock` for a variant that must hang (TLC reports "Deadlock reached").
 must_fail=(
-    # The stream lane first in, first out, as before U27 (finding 16).
+    # The stream lane first in, first out: a seek waits behind all read-ahead (finding 16).
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionFifo.cfg:AheadGrantsInOrder"
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionRaiseQuiet.cfg:ReadWaitsOnlyForASlot"
     "UsenetPoolAdmission:docs/tla/UsenetPoolAdmission.tla:docs/tla/UsenetPoolAdmissionLeaverQuiet.cfg:NoSlotLeftLying"
