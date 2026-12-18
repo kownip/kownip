@@ -19,11 +19,13 @@ hmac.workspace = true
 lzma-rs.workspace = true
 moss-par2.workspace = true
 quick-xml.workspace = true
+rars.workspace = true
 rcgen = { workspace = true, optional = true }
 regex.workspace = true
 rustls.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sevenz-rust2.workspace = true
 sha1.workspace = true
 sha2.workspace = true
 socket2.workspace = true
@@ -36,5 +38,8 @@ webpki-roots.workspace = true
 
 [dev-dependencies]
 md-5.workspace = true
+rars = { workspace = true, features = ["write"] }
 rcgen.workspace = true
+sevenz-rust2 = { workspace = true, features = ["compress"] }
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

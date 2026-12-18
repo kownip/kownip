@@ -11718,11 +11718,11 @@ export interface components {
             name: string;
             category: string;
             /**
-             * @description `waiting`: held by a pause, or waiting to ask the servers again.
+             * @description `waiting`: held by a pause, waiting for its turn (`active_jobs`), or waiting to ask the servers again.
              * @enum {string}
              */
             state: "waiting" | "checking" | "downloading" | "completed" | "failed";
-            /** @description What the check is doing, or `Paused` while held; as `DownloadLive.step`. */
+            /** @description What the engine is doing, or `Paused` while held; as `DownloadLive.step`. */
             step: string | null;
             step_percent: number | null;
             /** Format: int64 */
@@ -13067,6 +13067,19 @@ export interface components {
              */
             verify?: "header" | "full";
             /**
+             * @description `usenet` in `download` mode only. How many grabs the client works
+             *     on at once. A grab is active from the start of its article check
+             *     until it is done: downloaded, repaired and extracted. The others
+             *     wait, in the order they were added, so the first episodes of a
+             *     season finish first (their `step` says "Waiting to verify").
+             *     `all` sets no limit. A grab that waits to try the providers again
+             *     does not count. A change applies at once: active grabs go on, the
+             *     next ones start up to the new limit.
+             * @default 2
+             * @enum {string}
+             */
+            active_jobs?: "1" | "2" | "3" | "4" | "all";
+            /**
              * @description `usenet` in `on_demand` mode only. Whether a stream file that misses
              *     articles at two health checks in a row is first repaired from the
              *     release's PAR2 volumes. `on` runs the repair in the background (one
@@ -13238,6 +13251,11 @@ export interface components {
              */
             verify?: "header" | "full";
             /**
+             * @description `usenet` in `download` mode only. How many grabs are active at once.
+             * @enum {string}
+             */
+            active_jobs?: "1" | "2" | "3" | "4" | "all";
+            /**
              * @description `usenet` in `on_demand` mode only.
              * @enum {string}
              */
@@ -13321,7 +13339,8 @@ export interface components {
             /**
              * @description `checking`: the built-in Usenet engine checks the post (its
              *     headers, its files, that its articles exist) before it downloads
-             *     or streams it; `step` and `step_percent` say how far it got.
+             *     or streams it, or repairs and extracts what it downloaded; `step`
+             *     and `step_percent` say how far it got.
              * @enum {string}
              */
             status: "queued" | "paused" | "downloading" | "checking" | "completed" | "failed" | "warning";
@@ -13336,7 +13355,7 @@ export interface components {
             message: string | null;
             /** @description A completed torrent that is still seeding. */
             seeding: boolean;
-            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */
+            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles", "Waiting to verify" while other jobs are active, "Repairing", "Extracting"); "Waiting to download" while `queued` for its turn; null otherwise. */
             step: string | null;
             /** @description While `checking`, how far the check got; null otherwise. */
             step_percent: number | null;
@@ -13846,7 +13865,8 @@ export interface components {
             /**
              * @description `checking`: the built-in Usenet engine checks the post (its
              *     headers, its files, that its articles exist) before it downloads
-             *     or streams it; `step` and `step_percent` say how far it got.
+             *     or streams it, or repairs and extracts what it downloaded; `step`
+             *     and `step_percent` say how far it got.
              * @enum {string}
              */
             status: "queued" | "downloading" | "checking" | "paused" | "completed" | "failed" | "warning";
@@ -13856,7 +13876,7 @@ export interface components {
             eta_seconds: number | null;
             message: string | null;
             seeding: boolean;
-            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles"); null otherwise. */
+            /** @description While `checking`, the step the engine is on, as a label (for example "Checking articles", "Waiting to verify" while other jobs are active, "Repairing", "Extracting"); "Waiting to download" while `queued` for its turn; null otherwise. */
             step: string | null;
             /** @description While `checking`, how far the check got; null otherwise. */
             step_percent: number | null;

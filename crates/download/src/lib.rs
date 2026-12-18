@@ -36,6 +36,8 @@ mod engine_usenet_resume_tests;
 #[cfg(test)]
 mod engine_usenet_tests;
 #[cfg(test)]
+mod engine_usenet_unpack_tests;
+#[cfg(test)]
 mod engine_viewers_tests;
 #[cfg(test)]
 mod tests;

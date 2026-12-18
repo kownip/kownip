@@ -7,14 +7,17 @@
 //! maps stored RAR and 7z members to byte ranges, verifies container headers,
 //! and checks that the articles exist. Then, per mode:
 //! - **download**: every file is read through a strict `SourceReader` and
-//!   written to `<folder>/<category>/<job>/`; the poller imports it;
+//!   written to `<folder>/<category>/<job>/`; the poller imports it. A post whose files
+//!   cannot be read that way (a compressed archive, or articles missing that its PAR2
+//!   files may replace) is downloaded as it was posted, repaired and unpacked on disk
+//!   ([`unpack`]);
 //! - **on-demand**: nothing more is fetched; each file's `Source` JSON is
 //!   kept, the importer writes stream markers, and articles are fetched
 //!   on demand through [`UsenetRuntime`].
 //!
-//! Compressed or password-protected archives, and posts with articles gone
-//! from every provider, fail at import with the planner's reason; the poller
-//! blocklists them.
+//! On demand, compressed archives and posts with articles gone from every provider fail at
+//! import with the planner's reason; in both modes, so do encrypted archives no known
+//! password opens, and what no repair can save. The poller blocklists them.
 //!
 //! The `verify` setting picks how many articles the import checks: `header`
 //! (the default: first articles and the head and tail probes, then the health
@@ -56,10 +59,11 @@ mod rate;
 mod rate_tests;
 mod runtime;
 mod snapshot;
+mod unpack;
 
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
 
@@ -71,7 +75,7 @@ use tokio::io::AsyncWriteExt;
 
 use moss_usenet::nntp::Client;
 use moss_usenet::nzb;
-use moss_usenet::plan::{is_checkable, plan, PlanError, Progress, Rules, Source, Step};
+use moss_usenet::plan::{is_checkable, plan, Cause, PlanError, Progress, Rules, Source, Step};
 use moss_usenet::reader::{Budget, Fault, ReaderOpts, Report};
 
 pub use client::{
@@ -93,6 +97,7 @@ use active::{JobQueue, Place};
 use client::release_from_plan;
 use rate::RateMeter;
 use runtime::{Flow, Settled, Signals};
+use unpack::Unpacking;
 
 use super::{
     ActiveJobs, ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab,
@@ -137,6 +142,11 @@ fn rules(verify: Verify, passwords: &Passwords) -> Rules {
         },
         ..Rules::default()
     }
+}
+
+fn parsed(nzb_bytes: &[u8]) -> Result<nzb::Nzb, Error> {
+    let xml = nzb::decompress(nzb_bytes).map_err(err)?;
+    nzb::parse(&xml).map_err(err)
 }
 
 /// The distinct segment ids of the checkable files in an NZB (video, audio,
@@ -205,6 +215,18 @@ enum Stopped {
     /// The job's token fired: the job was removed, or the engine halts.
     Cancelled,
     Failed(Error),
+    /// An article is gone from every provider, or corrupt: a repair may help.
+    Damaged(Error),
+}
+
+/// What the check of a job says to do next.
+enum Checked {
+    /// Read these files out of the post's articles.
+    Files(Vec<(String, Source)>),
+    /// Download the post as it is, repair it and unpack it ([`unpack`]).
+    Post,
+    /// Nothing: the job failed, or was cancelled.
+    Ended,
 }
 
 /// The file a download writes, and how far it is.
@@ -260,9 +282,13 @@ struct Job {
     /// The PAR2 set and posted date, once the import ran.
     release: Option<UsenetRelease>,
     /// Each file: its path in the job and its planned [`Source`].
+    /// None for a job that takes the post as it is (`unpack`).
     files: Vec<(String, Source)>,
     total: u64,
     dir: PathBuf,
+    /// Set once the job downloads its post as it is, to repair or unpack it
+    /// ([`unpack`]): what it is doing.
+    unpack: Option<Unpacking>,
     /// The NZB, kept so an unfinished job can start again after a restart.
     nzb: Vec<u8>,
     /// How far the running check got, while the job is `Importing`. In
@@ -325,6 +351,9 @@ struct Saved {
     files: Vec<(String, String)>,
     total: u64,
     dir: PathBuf,
+    /// The job downloads its post as it is.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    unpack: bool,
     /// The NZB, base64.
     nzb: String,
     #[serde(default)]
@@ -600,8 +629,7 @@ impl UsenetEngine {
         verify: Verify,
     ) -> Result<String, Error> {
         let work = self.in_flight.enter().ok_or_else(stopping)?;
-        let xml = nzb::decompress(nzb_bytes).map_err(err)?;
-        nzb::parse(&xml).map_err(err)?;
+        parsed(nzb_bytes)?;
         #[cfg(test)]
         if let Some((arrived, release)) = self.add_hold.lock().expect("add hold").take() {
             let _ = arrived.send(());
@@ -635,6 +663,7 @@ impl UsenetEngine {
                 files: Vec::new(),
                 total: 0,
                 dir,
+                unpack: None,
                 nzb: nzb_bytes.to_vec(),
                 progress: None,
                 rate: RateMeter::default(),
@@ -701,139 +730,23 @@ impl UsenetEngine {
         let Some(job) = engine.jobs.lock().expect("jobs").get(&job_id).cloned() else {
             return;
         };
-        let files = if job.files.is_empty() {
-            let parsed = match nzb::decompress(&job.nzb)
-                .map_err(err)
-                .and_then(|xml| nzb::parse(&xml).map_err(err))
-            {
-                Ok(p) => p,
-                Err(e) => {
-                    engine.set(&job_id, State::Failed(e.to_string()));
-                    return;
-                }
-            };
-            let nzb_bytes: u64 = parsed
-                .files
-                .iter()
-                .flat_map(|f| f.segments.iter())
-                .map(|s| u64::from(s.bytes))
-                .sum();
-            if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
-                j.nzb_bytes = (nzb_bytes > 0).then_some(nzb_bytes);
-            }
-            let (result, steps, started, checked) = loop {
-                let Some(wait) = engine.retry_wait(&job_id) else {
-                    return;
-                };
-                if !wait.is_zero()
-                    && cancel
-                        .run_until_cancelled(tokio::time::sleep(wait))
-                        .await
-                        .is_none()
-                {
-                    return;
-                }
-                if cancel.is_cancelled() || !engine.jobs.lock().expect("jobs").contains_key(&job_id)
-                {
-                    return;
-                }
-                if !engine.clear_to_go(&job_id, &cancel).await {
-                    return;
-                }
-                let progress = Arc::new(Progress::new());
-                if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
-                    j.progress = Some(Arc::clone(&progress));
-                    j.retry_at = None;
-                }
-                let started = Instant::now();
-                let clock = StepClock::start(Arc::clone(&progress));
-                let Some(result) = cancel
-                    .run_until_cancelled(plan(
-                        &engine.client,
-                        &parsed,
-                        &job.name,
-                        &rules(job.verify),
-                        &progress,
-                    ))
-                    .await
-                else {
-                    return;
-                };
-                let checked = Instant::now();
-                let steps = clock.finish(checked);
-                if let Err(PlanError::Unavailable(e)) = &result {
-                    let attempt = engine
-                        .jobs
-                        .lock()
-                        .expect("jobs")
-                        .get(&job_id)
-                        .map_or(0, |j| j.retry_attempt);
-                    if engine.schedule_retry(&job_id) {
-                        tracing::info!(job = %job.name, attempt = attempt + 1, reason = %e,
-                            "usenet engine: the providers are unavailable; the check waits");
-                        continue;
-                    }
-                    tracing::info!(job = %job.name, steps = %steps, tries = attempt + 1,
-                        outcome = "providers unavailable", reason = %e,
-                        "usenet engine: check finished");
-                    if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
-                        j.retryable = true;
-                        j.retry_at = None;
-                    }
-                    engine.set(
-                        &job_id,
-                        State::Failed(format!(
-                            "the Usenet providers stayed unavailable after {} tries: {e}",
-                            attempt + 1
-                        )),
-                    );
-                    return;
-                }
-                break (result, steps, started, checked);
-            };
-            let check_ms = checked.duration_since(started).as_millis() as u64;
-            let import_plan = match result {
-                Ok(p) => p,
-                Err(e) => {
-                    tracing::info!(job = %job.name, steps = %steps, total_ms = check_ms,
-                        outcome = "failed", reason = %e, "usenet engine: check finished");
-                    // The job's message is the reason alone: the queue, the history and
-                    // the blocklist show it. The log above names the file.
-                    let message = match e {
-                        PlanError::Refused(refusal) => refusal.reason,
-                        PlanError::Unavailable(e) => e,
-                    };
-                    engine.set(&job_id, State::Failed(message));
-                    return;
-                }
-            };
-            let files: Vec<(String, Source)> = import_plan
-                .files
-                .into_iter()
-                .map(|f| (f.path, f.source))
-                .collect();
-            let total = files.iter().map(|(_, s)| s.len()).sum();
-            let release = release_from_plan(import_plan.release);
-            tracing::info!(
-                job = %job.name,
-                steps = %steps,
-                check_ms,
-                total_ms = check_ms,
-                files = files.len(),
-                outcome = "ok",
-                "usenet engine: check finished"
-            );
-            if let Some(j) = engine.jobs.lock().expect("jobs").get_mut(&job_id) {
-                j.files = files.clone();
-                j.total = total;
-                j.release = Some(release);
-                j.retry_attempt = 0;
-                j.retry_at = None;
-            }
-            engine.save(&job_id);
-            files
+        let checked = if job.unpack.is_some() {
+            Checked::Post
+        } else if job.files.is_empty() {
+            let checked = engine.check(&job_id, &job, &cancel, &mut place).await;
+            checked.unwrap_or(Checked::Ended)
+        } else if engine.take_turn(&job_id, &mut place, &cancel).await {
+            Checked::Files(job.files.clone())
         } else {
-            job.files.clone()
+            Checked::Ended
+        };
+        let files = match checked {
+            Checked::Files(files) => files,
+            Checked::Post => {
+                engine.post(&job_id, &job, &cancel, &mut place).await;
+                return;
+            }
+            Checked::Ended => return,
         };
         if cancel.is_cancelled() {
             return;
@@ -853,8 +766,190 @@ impl UsenetEngine {
         match engine.download(&job_id, &files, resume, &cancel).await {
             Ok(()) => engine.set(&job_id, State::Completed),
             Err(_) if cancel.is_cancelled() => {}
-            Err(e) => engine.set(&job_id, State::Failed(e.to_string())),
+            Err(Stopped::Cancelled) => {}
+            Err(Stopped::Damaged(e)) => match parsed(&job.nzb) {
+                Ok(nzb) if Self::can_repair(&nzb) => {
+                    tracing::info!(job = %job.name, reason = %e,
+                        "usenet engine: articles are missing; the post is repaired");
+                    engine.take_the_post(&job_id, &nzb);
+                    engine
+                        .download_post(&job_id, &job, &nzb, &cancel, &mut place)
+                        .await;
+                }
+                _ => engine.set(&job_id, State::Failed(e.to_string())),
+            },
+            Err(Stopped::Failed(e)) => engine.set(&job_id, State::Failed(e.to_string())),
         }
+    }
+
+    /// [`Self::download_post`] of a job that was sent that way before.
+    async fn post(
+        &self,
+        job_id: &str,
+        job: &Job,
+        cancel: &tokio_util::sync::CancellationToken,
+        place: &mut Option<Place>,
+    ) {
+        match parsed(&job.nzb) {
+            Ok(nzb) => self.download_post(job_id, job, &nzb, cancel, place).await,
+            Err(e) => self.set(job_id, State::Failed(e.to_string())),
+        }
+    }
+
+    /// The job failed because the providers stayed unavailable (`error`) through every
+    /// retry: that is no fault of its post. Returns the message.
+    fn out_of_tries(&self, job_id: &str, error: &str) -> String {
+        let mut jobs = self.jobs.lock().expect("jobs");
+        let tries = jobs.get_mut(job_id).map_or(0, |job| {
+            job.retryable = true;
+            job.retry_at = None;
+            job.retry_attempt
+        });
+        format!(
+            "the Usenet providers stayed unavailable after {} tries: {error}",
+            tries + 1
+        )
+    }
+
+    /// Waits until the job may be active, joining the line when it has no `place` in it.
+    /// `false` when `cancel` fired first.
+    async fn take_turn(
+        &self,
+        id: &str,
+        place: &mut Option<Place>,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> bool {
+        let place = place.get_or_insert_with(|| self.queue.join(id));
+        cancel.run_until_cancelled(place.start()).await.is_some()
+    }
+
+    /// Plans the job's NZB, trying again while the providers are unavailable, and keeps
+    /// its files. `None` when `cancel` fired.
+    async fn check(
+        &self,
+        job_id: &str,
+        job: &Job,
+        cancel: &tokio_util::sync::CancellationToken,
+        place: &mut Option<Place>,
+    ) -> Option<Checked> {
+        let parsed = match parsed(&job.nzb) {
+            Ok(p) => p,
+            Err(e) => {
+                self.set(job_id, State::Failed(e.to_string()));
+                return Some(Checked::Ended);
+            }
+        };
+        let nzb_bytes: u64 = parsed
+            .files
+            .iter()
+            .flat_map(|f| f.segments.iter())
+            .map(|s| u64::from(s.bytes))
+            .sum();
+        if let Some(j) = self.jobs.lock().expect("jobs").get_mut(job_id) {
+            j.nzb_bytes = (nzb_bytes > 0).then_some(nzb_bytes);
+        }
+        let (result, steps, started, checked) = loop {
+            let wait = self.retry_wait(job_id)?;
+            if !wait.is_zero() {
+                *place = None;
+                cancel.run_until_cancelled(tokio::time::sleep(wait)).await?;
+            }
+            if !self.take_turn(job_id, place, cancel).await
+                || !self.jobs.lock().expect("jobs").contains_key(job_id)
+                || !self.clear_to_go(job_id, cancel).await
+            {
+                return None;
+            }
+            let progress = Arc::new(Progress::new());
+            if let Some(j) = self.jobs.lock().expect("jobs").get_mut(job_id) {
+                j.progress = Some(Arc::clone(&progress));
+                j.retry_at = None;
+            }
+            let started = Instant::now();
+            let result = cancel
+                .run_until_cancelled(plan(
+                    &self.client,
+                    &parsed,
+                    &job.name,
+                    &rules(job.verify, &job.passwords),
+                    &progress,
+                ))
+                .await?;
+            let checked = Instant::now();
+            let steps = progress.step_times(checked);
+            if let Err(PlanError::Unavailable(e)) = &result {
+                let attempt = self
+                    .jobs
+                    .lock()
+                    .expect("jobs")
+                    .get(job_id)
+                    .map_or(0, |j| j.retry_attempt);
+                if self.schedule_retry(job_id) {
+                    tracing::info!(job = %job.name, attempt = attempt + 1, reason = %e,
+                        "usenet engine: the providers are unavailable; the check waits");
+                    continue;
+                }
+                tracing::info!(job = %job.name, steps = %steps, tries = attempt + 1,
+                    outcome = "providers unavailable", reason = %e,
+                    "usenet engine: check finished");
+                let message = self.out_of_tries(job_id, e);
+                self.set(job_id, State::Failed(message));
+                return Some(Checked::Ended);
+            }
+            break (result, steps, started, checked);
+        };
+        let check_ms = checked.duration_since(started).as_millis() as u64;
+        let import_plan = match result {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::info!(job = %job.name, steps = %steps, total_ms = check_ms,
+                    outcome = "failed", reason = %e, "usenet engine: check finished");
+                // A download to disk can still repair a damaged post and unpack a
+                // compressed one.
+                let helps = match e.cause() {
+                    Some(Cause::Compressed) => true,
+                    Some(Cause::Damaged) => Self::can_repair(&parsed),
+                    _ => false,
+                };
+                if helps && !job.on_demand {
+                    self.take_the_post(job_id, &parsed);
+                    return Some(Checked::Post);
+                }
+                // The job's message is the reason alone: the queue, the history and
+                // the blocklist show it. The log above names the file.
+                let message = match e {
+                    PlanError::Refused(refusal) => refusal.reason,
+                    PlanError::Unavailable(e) => e,
+                };
+                self.set(job_id, State::Failed(message));
+                return Some(Checked::Ended);
+            }
+        };
+        let files: Vec<(String, Source)> = import_plan
+            .files
+            .into_iter()
+            .map(|f| (f.path, f.source))
+            .collect();
+        let total = files.iter().map(|(_, s)| s.len()).sum();
+        let release = release_from_plan(import_plan.release, import_plan.passwords);
+        tracing::info!(
+            job = %job.name,
+            steps = %steps,
+            check_ms,
+            total_ms = check_ms,
+            files = files.len(),
+            outcome = "ok",
+            "usenet engine: check finished"
+        );
+        if let Some(j) = self.jobs.lock().expect("jobs").get_mut(job_id) {
+            j.files = files.clone();
+            j.total = total;
+            j.release = Some(release);
+            j.retry_attempt = 0;
+            j.retry_at = None;
+        }
+        self.save(job_id);
+        Some(Checked::Files(files))
     }
 
     fn jobs_dir(&self) -> PathBuf {
@@ -901,6 +996,7 @@ impl UsenetEngine {
                 files,
                 total: j.total,
                 dir: j.dir.clone(),
+                unpack: j.unpack.is_some(),
                 nzb: base64::engine::general_purpose::STANDARD.encode(&j.nzb),
                 retry_attempt: j.retry_attempt,
                 retry_at: j.retry_at,
@@ -951,7 +1047,12 @@ impl UsenetEngine {
         let mut work: Vec<PathBuf> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("json") {
+            let kind = path.extension().and_then(|e| e.to_str());
+            if kind == Some("work") {
+                work.push(path);
+                continue;
+            }
+            if kind != Some("json") {
                 continue;
             }
             let Some(id) = path
@@ -1006,6 +1107,7 @@ impl UsenetEngine {
                     files,
                     total: saved.total,
                     dir: saved.dir,
+                    unpack: saved.unpack.then_some(Unpacking::Fetching),
                     nzb: b64.decode(&saved.nzb).unwrap_or_default(),
                     progress: None,
                     rate: RateMeter::default(),
@@ -1025,7 +1127,18 @@ impl UsenetEngine {
                 },
             );
         }
-        for id in unfinished {
+        // A stop can leave the work folder of a job that is over, or removed.
+        for path in work {
+            let id = path.file_stem().and_then(|s| s.to_str());
+            if !unfinished.iter().any(|(_, job)| Some(job.as_str()) == id) {
+                if let Err(e) = unpack::remove_folder(&path) {
+                    tracing::warn!(error = %e, "usenet engine: an old work folder could not be deleted");
+                }
+            }
+        }
+        // Back in the line in the order they were added.
+        unfinished.sort();
+        for (_, id) in unfinished {
             let Some(work) = self.in_flight.enter() else {
                 return;
             };
@@ -1179,15 +1292,19 @@ impl UsenetEngine {
         files: &[(String, Source)],
         resume: Resume,
         cancel: &tokio_util::sync::CancellationToken,
-    ) -> Result<(), Error> {
+    ) -> Result<(), Stopped> {
         let (dir, missing) = self
             .jobs
             .lock()
             .expect("jobs")
             .get(id)
             .map(|j| (j.dir.clone(), Arc::clone(&j.missing)))
-            .ok_or_else(|| err("the job is gone"))?;
+            .ok_or(Stopped::Cancelled)?;
+        // A strict read reports only the segment it fails on.
+        let damaged = Arc::new(AtomicBool::new(false));
+        let faulted = Arc::clone(&damaged);
         let report: Report = Arc::new(move |_, fault| {
+            faulted.store(true, Ordering::Relaxed);
             if fault == Fault::Missing {
                 missing.fetch_add(1, Ordering::Relaxed);
             }
@@ -1205,14 +1322,16 @@ impl UsenetEngine {
                 continue;
             };
             if cancel.is_cancelled() {
-                return Err(err("cancelled"));
+                return Err(Stopped::Cancelled);
             }
             let target = target_of(&dir, path);
             if let Some(parent) = target.parent() {
-                tokio::fs::create_dir_all(parent).await.map_err(err)?;
+                tokio::fs::create_dir_all(parent)
+                    .await
+                    .map_err(|e| Stopped::Failed(err(e)))?;
             }
             if cancel.is_cancelled() {
-                return Err(err("cancelled"));
+                return Err(Stopped::Cancelled);
             }
             let tmp = partial_of(&target);
             let mut file = FileWrite {
@@ -1252,8 +1371,8 @@ impl UsenetEngine {
                 // The job was removed (`remove` deletes the partial once this task
                 // ended) or the engine halts (the partial and its checkpoint stay for
                 // the next start).
-                Err(Stopped::Cancelled) => return Err(err("cancelled")),
-                Err(Stopped::Failed(e)) => {
+                Err(Stopped::Cancelled) => return Err(Stopped::Cancelled),
+                Err(Stopped::Failed(e) | Stopped::Damaged(e)) => {
                     if let Some(job) = self.jobs.lock().expect("jobs").get_mut(id) {
                         job.checkpoint = None;
                     }
@@ -1262,7 +1381,11 @@ impl UsenetEngine {
                             tracing::warn!(error = %remove, "usenet engine: the partial file of a failed download could not be deleted");
                         }
                     }
-                    return Err(e);
+                    return Err(if damaged.load(Ordering::Relaxed) {
+                        Stopped::Damaged(e)
+                    } else {
+                        Stopped::Failed(e)
+                    });
                 }
             }
         }
@@ -1492,6 +1615,7 @@ impl UsenetEngine {
         // with the job (a halt keeps it, a remove does not).
         if let Some(job) = &job {
             remove_partials(job);
+            self.remove_work(id);
         }
         if let (Some(job), true) = (job, delete_files) {
             if !job.on_demand && job.dir.starts_with(&self.folder) {
@@ -1527,11 +1651,17 @@ fn remove_partials(job: &Job) {
 /// for a place among the active jobs.
 fn item_of(id: &str, j: &Job, queued: bool, now: Instant) -> DownloadItem {
     let snapshot = match &j.state {
-        State::Importing => j.progress.as_ref().map(|p| p.snapshot()),
+        State::Importing if !queued => j.progress.as_ref().map(|p| p.snapshot()),
+        _ => None,
+    };
+    // Its work on the disk shows as a check, with a step of its own.
+    let disk = match (&j.state, &j.unpack) {
+        (State::Downloading { .. }, Some(unpack)) if !queued => unpack.step(),
         _ => None,
     };
     let (status, remaining, message) = match &j.state {
         State::Importing => (ItemStatus::Checking, None, None),
+        State::Downloading { .. } if disk.is_some() => (ItemStatus::Checking, None, None),
         State::Downloading { done } => (
             if queued {
                 ItemStatus::Queued
@@ -1557,7 +1687,7 @@ fn item_of(id: &str, j: &Job, queued: bool, now: Instant) -> DownloadItem {
     };
     let checking = status == ItemStatus::Checking;
     let waiting = match (&j.state, j.retry_at) {
-        (State::Importing, Some(at)) => Some(Duration::from_millis(
+        (State::Importing | State::Downloading { .. }, Some(at)) => Some(Duration::from_millis(
             (at - unix_ms()).max(0).unsigned_abs(),
         )),
         _ => None,
@@ -1585,16 +1715,23 @@ fn item_of(id: &str, j: &Job, queued: bool, now: Instant) -> DownloadItem {
         output_path,
         message,
         seeding: false,
-        step: checking.then(|| match waiting {
-            Some(_) => WAITING_STEP.to_string(),
-            None => snapshot
-                .map_or(Step::Starting.label(), |s| s.step.label())
-                .to_string(),
-        }),
+        step: match (checking, queued, waiting) {
+            (_, _, Some(_)) => Some(WAITING_STEP),
+            (true, false, None) if disk.is_some() => disk.map(|(step, _)| step),
+            (true, true, None) => Some(QUEUED_STEP),
+            (true, false, None) => {
+                Some(snapshot.map_or(Step::Starting.label(), |s| s.step.label()))
+            }
+            (false, true, _) => Some(QUEUED_DOWNLOAD_STEP),
+            (false, false, _) => None,
+        }
+        .map(str::to_string),
         step_percent: checking.then(|| {
-            snapshot
+            let percent = disk.map(|(_, percent)| percent);
+            percent
+                .or(snapshot.map(|s| s.percent))
                 .filter(|_| waiting.is_none())
-                .map_or(0, |s| s.percent)
+                .unwrap_or(0)
         }),
         finished_at: j.finished_at,
         retryable: matches!(j.state, State::Failed(_)) && j.retryable,

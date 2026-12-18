@@ -56,6 +56,9 @@ itoa = "1"
 nfsserve = { version = "0.11", default-features = false }
 percent-encoding = "2"
 postgres = "0.19"
+# Unpack compressed archives of the Usenet engine (usenet::unpack); both pure Rust.
+rars = { version = "0.13.4", default-features = false, features = ["encryption", "parallel"] }
+sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "multipart", "json"] }
 rusqlite = "0.37"

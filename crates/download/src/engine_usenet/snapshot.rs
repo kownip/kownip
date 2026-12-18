@@ -226,7 +226,8 @@ fn job_snapshot(id: &str, j: &Job, queued: bool, now: Instant) -> JobSnapshot {
         State::Importing | State::Downloading { .. } if queued => JobState::Waiting,
         State::Importing if j.held || j.retry_at.is_some() => JobState::Waiting,
         State::Importing => JobState::Checking,
-        State::Downloading { .. } if j.held => JobState::Waiting,
+        State::Downloading { .. } if j.held || j.retry_at.is_some() => JobState::Waiting,
+        State::Downloading { .. } if UsenetEngine::is_on_disk(j) => JobState::Checking,
         State::Downloading { .. } => JobState::Downloading,
         State::Completed => JobState::Completed,
         State::Failed(_) => JobState::Failed,
@@ -263,6 +264,7 @@ impl UsenetEngine {
         let pending = jobs
             .values()
             .map(|j| match &j.state {
+                State::Downloading { .. } if UsenetEngine::is_on_disk(j) => 0,
                 State::Downloading { done } => j.total.saturating_sub(*done),
                 // Its post is not read yet: the size of its articles stands in.
                 State::Importing if !j.on_demand => j.nzb_bytes.unwrap_or(0),

@@ -17185,7 +17185,7 @@ components:
           description: "`waiting`: held by a pause, waiting for its turn (`active_jobs`), or waiting to ask the servers again."
         step:
           type: [string, "null"]
-          description: What the check is doing, or `Paused` while held; as `DownloadLive.step`.
+          description: "What the engine is doing, or `Paused` while held; as `DownloadLive.step`."
         step_percent:
           type: [integer, "null"]
         total_bytes: { type: [integer, "null"], format: int64 }
@@ -18936,7 +18936,8 @@ components:
           description: |
             `checking`: the built-in Usenet engine checks the post (its
             headers, its files, that its articles exist) before it downloads
-            or streams it; `step` and `step_percent` say how far it got.
+            or streams it, or repairs and extracts what it downloaded; `step`
+            and `step_percent` say how far it got.
         total_bytes: { type: integer, nullable: true, description: "While `checking`, the post's encoded size (the NZB's article sizes)." }
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
@@ -18944,7 +18945,7 @@ components:
         local_path: { type: string, nullable: true, description: "As kownip sees it, through the client's `path_mappings`." }
         message: { type: string, nullable: true }
         seeding: { type: boolean, description: A completed torrent that is still seeding. }
-        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }
+        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\", \"Waiting to verify\" while other jobs are active, \"Repairing\", \"Extracting\"); \"Waiting to download\" while `queued` for its turn; null otherwise." }
         step_percent: { type: integer, minimum: 0, maximum: 100, nullable: true, description: "While `checking`, how far the check got; null otherwise." }
     PathMapping:
       type: object
@@ -19454,13 +19455,14 @@ components:
           description: |
             `checking`: the built-in Usenet engine checks the post (its
             headers, its files, that its articles exist) before it downloads
-            or streams it; `step` and `step_percent` say how far it got.
+            or streams it, or repairs and extracts what it downloaded; `step`
+            and `step_percent` say how far it got.
         total_bytes: { type: integer, nullable: true, description: "While `checking`, the post's encoded size (the NZB's article sizes)." }
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
         message: { type: string, nullable: true }
         seeding: { type: boolean }
-        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }
+        step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\", \"Waiting to verify\" while other jobs are active, \"Repairing\", \"Extracting\"); \"Waiting to download\" while `queued` for its turn; null otherwise." }
         step_percent: { type: integer, minimum: 0, maximum: 100, nullable: true, description: "While `checking`, how far the check got; null otherwise." }
     QueueEntry:
       allOf:
