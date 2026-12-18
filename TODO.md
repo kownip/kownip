@@ -5,12 +5,6 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **PM. Path mappings per download client** (owner, 2026-12-17). Remote path mappings move from one global list
-  keyed by host into each outside client's settings (`path_mappings` in the client body, edited in the client modal).
-  Migration 0012 copies each mapping onto every client with its host and drops `remote_path_mappings`; the
-  `/admin/remote-path-mappings` routes and the Clients tab panel go. Gate: `make check`, the migration test, kow checks.
-  Branch: kownip/client-path-mappings, worktree: /Users/littlerandom/.worktrees/kownip-server/client-path-mappings
-
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
   (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library
@@ -402,6 +396,10 @@ The time is setup repeated per test, not test count. Details, file names and con
 
 Each item starts from `perf/optimization-high` on its own branch. One commit per part. Not merged until the owner says so.
 
+- [ ] **Insights day buckets in rare time zones** (found 2026-12-17 in `make check`). The proptest
+  `prop_starts_cover_the_range_in_any_zone` (`crates/admin/src/insights`) failed once: Antarctica/Vostok in 1994 gave
+  one 172-hour bucket and the bucket list stopped before the range ended. It passed on rerun (random inputs). Find the
+  cause in the bucket start code and fix it; keep the failing input as a fixed test case. Gate: that case, `make check`.
 - [ ] **Race: `POST /api/v1/admin/schedules/export.strm/run` answers 500 "tasks: job is not active"** (seen once under load by the
   contract gate, 2026-12-09, from M-N5; find the race).
 
