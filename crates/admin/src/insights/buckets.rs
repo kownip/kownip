@@ -2,7 +2,7 @@
 //! hour-of-week grid. No I/O; every function is a function of its arguments.
 
 use chrono::{
-    DateTime, Datelike, Duration as ChronoDuration, LocalResult, NaiveDate, NaiveTime,
+    DateTime, Datelike, Duration as ChronoDuration, NaiveDate, NaiveDateTime, NaiveTime,
     SecondsFormat, TimeZone, Timelike,
 };
 use chrono_tz::Tz;
@@ -76,26 +76,37 @@ pub fn local_date(at: Timestamp, tz: Tz) -> NaiveDate {
 }
 
 /// The instant `date` begins in `tz`: its local midnight; the earlier one
-/// when midnight happens twice; the first minute of the day that exists when
-/// the zone skips midnight (a change to summer time at 00:00).
+/// when midnight happens twice; the first second of the day that exists when
+/// the zone skips midnight (a change to summer time at 00:00, or Monrovia's
+/// change from -00:44:30 to GMT on 1972-01-07, which made 00:44:30 the first).
 ///
 /// Invariant, for a date with an instant in `tz`:
 /// `day_start(d, tz) < day_start(d + 1, tz)`, and
 /// `local_date(day_start(d, tz), tz) == d`.
 pub fn day_start(date: NaiveDate, tz: Tz) -> Timestamp {
-    for minute in 0..24 * 60 {
-        let time = NaiveTime::MIN + ChronoDuration::minutes(minute);
-        match tz.from_local_datetime(&date.and_time(time)) {
-            LocalResult::Single(at) => return Timestamp(at.timestamp_millis()),
-            LocalResult::Ambiguous(early, late) => {
-                return Timestamp(early.timestamp_millis().min(late.timestamp_millis()))
-            }
-            LocalResult::None => continue,
-        }
-    }
-    // No zone skips a whole day's minutes but one that moved across the date
-    // line; such a day has no instant, and the next day's start stands in.
-    day_start(date.succ_opt().unwrap_or(date), tz)
+    let midnight = date.and_time(NaiveTime::MIN);
+    let earliest = |local: NaiveDateTime| {
+        tz.from_local_datetime(&local)
+            .earliest()
+            .map(|at| Timestamp(at.timestamp_millis()))
+    };
+    // Offsets and their changes are whole seconds: find the first minute that
+    // exists, then the first second before it that does.
+    let Some((minute, at)) = (0..24 * 60)
+        .map(|m| midnight + ChronoDuration::minutes(m))
+        .find_map(|local| earliest(local).map(|at| (local, at)))
+    else {
+        // No zone skips a whole day's minutes but one that moved across the
+        // date line; such a day has no instant, and the next day's start
+        // stands in.
+        return day_start(date.succ_opt().unwrap_or(date), tz);
+    };
+    (1..60)
+        .rev()
+        .map(|s| minute - ChronoDuration::seconds(s))
+        .filter(|local| *local >= midnight)
+        .find_map(earliest)
+        .unwrap_or(at)
 }
 
 /// The first day of the bucket that holds `date`: the day itself, the

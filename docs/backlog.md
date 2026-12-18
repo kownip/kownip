@@ -179,7 +179,6 @@ tag and notes; a release build pushes `:X.Y.Z`, `:X.Y` and `:stable` next to `:u
 - Item 3: a profile that excludes WebVTT gets no WebVTT rendition; gate is a selection test.
 - Item 5: spec decision first (new profile fields), then tests.
 - Item 6: a kow test or a manual check that the specs label matches the stream moss selects.
-- **An insights proptest fails now and then.** `prop_starts_cover_the_range_in_any_zone` (moss-admin) failed once on 2026-12-18 for a time-zone bucket in Antarctica/Vostok and passed on rerun. Find the case (the proptest seed is in the run log of the U20 work) and fix the bucket rule.
 
 ## Transcode: an audio-only run sometimes stops one segment short
 
