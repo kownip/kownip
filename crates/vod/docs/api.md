@@ -86,7 +86,7 @@ type TranscodeOptions struct {
     IdleTimeout    time.Duration // a run no request has used for this long is stopped; 0 = 60 s
     SegmentTimeout time.Duration // longest a request waits for its segment; 0 = 30 s
     CacheBytes     int64         // cap for finished segments; 0 = disk: min(4 GiB, 1/4 of WorkDir's filesystem), memory: 512 MiB
-    MaxAhead       int           // segments a run may get ahead of the last request before it pauses; 0 = 15
+    MaxAhead       int           // segments a run may get ahead of the last request before it pauses; 0 = 15 (at most 2 over an on-demand File)
     Threads        int           // ffmpeg -threads; 0 = ffmpeg's default
     Preset         string        // x264 preset; "" = "veryfast"
 }

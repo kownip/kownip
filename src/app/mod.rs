@@ -2169,6 +2169,7 @@ fn new_vod_engine(
         moss_vodengine::adapter::open_engine(moss_vodengine::adapter::EngineOptions {
             source: Arc::clone(&source),
             segment_duration_ms: cfg.segment_duration_ms,
+            mkv_cues_min_size: 0,
             media_cache_bytes: cfg.media_cache_bytes,
             index_db: index.clone(),
             index_dialect: dialect.clone(),

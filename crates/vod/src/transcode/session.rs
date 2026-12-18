@@ -66,6 +66,17 @@ pub const STOP_GRACE: Duration = Duration::from_secs(2);
 pub const FAILURE_MEMO: Duration = Duration::from_secs(10);
 pub const MAX_REPLANS: usize = 3;
 pub const DEFAULT_STARTUP: Duration = Duration::from_secs(3);
+/// Segments a run over an on-demand source ([`File::on_demand`]) may get ahead
+/// of the last request before it pauses, when `max_ahead` is not lower. Every
+/// segment of lead is source read before anyone asked for it: on disk that is
+/// cheap, but on an on-demand file it is a download, and ffmpeg reads the whole
+/// interleaved file even for an audio-only run. With `max_ahead`'s 15, a start
+/// or a seek into a 19 Mbit/s film downloaded 60 s of it (some 145 MB) within
+/// seconds, beside the player's own reads, most of it never played when the
+/// viewer seeks again or stops. Two keep the next segment ready when the
+/// player asks for it: the run resumes when the player reaches the last one
+/// it made, and an audio run makes a segment in a fraction of its length.
+pub const ON_DEMAND_MAX_AHEAD: i64 = 2;
 
 /// Registrar hands a run its loopback URLs.
 pub trait Registrar: Send + Sync {
@@ -444,6 +455,9 @@ pub(crate) struct RunFields {
     sec_per_seg: Duration,
     first_done: bool,
     paused: bool,
+    /// Segments it may get ahead of `last_k` before it pauses: `max_ahead`, or
+    /// [`ON_DEMAND_MAX_AHEAD`] once the launch found an on-demand source.
+    max_ahead: i64,
     stopping: bool,
     stop_reason: String,
     ended: bool,
@@ -549,6 +563,9 @@ impl File for WatchedFile {
     }
     fn version(&self) -> String {
         self.inner.version()
+    }
+    fn on_demand(&self) -> bool {
+        self.inner.on_demand()
     }
 }
 
@@ -778,7 +795,7 @@ impl Manager {
                     f.last_k = k;
                 }
                 f.used += 1;
-                if f.paused && f.next - k <= self.cfg.max_ahead / 2 {
+                if f.paused && f.next - k <= f.max_ahead / 2 {
                     drop(f);
                     self.resume_locked(state, &r);
                 }
@@ -896,6 +913,7 @@ impl Manager {
                 sec_per_seg: Duration::ZERO,
                 first_done: false,
                 paused: false,
+                max_ahead: self.cfg.max_ahead,
                 stopping: false,
                 stop_reason: String::new(),
                 ended: false,
@@ -960,6 +978,10 @@ impl Manager {
             })
         })?;
         *r.release.lock().unwrap() = Some(release);
+        if f.on_demand() {
+            let mut fields = r.fields();
+            fields.max_ahead = fields.max_ahead.min(ON_DEMAND_MAX_AHEAD);
+        }
         let f: Arc<dyn File> = Arc::new(WatchedFile {
             inner: f,
             health: r.source.clone(),
@@ -2061,11 +2083,11 @@ impl Manager {
             self.stop_locked(state, r, REASON_MERGED);
             return;
         }
-        let (next, last_k) = {
+        let (next, last_k, max_ahead) = {
             let f = r.fields();
-            (f.next, f.last_k)
+            (f.next, f.last_k, f.max_ahead)
         };
-        if next - last_k > self.cfg.max_ahead {
+        if next - last_k > max_ahead {
             self.pause_locked(state, r);
         }
     }

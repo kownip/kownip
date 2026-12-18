@@ -298,7 +298,7 @@ The packager picks the artifact names:
 |---|---|---|
 | `MaxConcurrent` | 0 = unlimited | running ffmpeg processes; over it a new request gets 503 + `Retry-After: 5` |
 | `Threads` | 0 = ffmpeg default | `-threads` on the encoder |
-| `MaxAhead` | 15 | segments a run may get ahead of the last request before it pauses |
+| `MaxAhead` | 15 | segments a run may get ahead of the last request before it pauses; at most 2 when the source `File::on_demand` (its bytes are downloaded as they are read) |
 | `CacheBytes` | disk `min(4 GiB, fs/4)`, memory 512 MiB | finished segments kept (see below) |
 | `IdleTimeout` | 60 s | a run no request has used for this long is stopped |
 | `SegmentTimeout` | 30 s | longest a request waits for its segment |

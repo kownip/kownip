@@ -63,6 +63,29 @@ impl source::File for MemFile {
     }
 }
 
+/// A file whose bytes are downloaded as they are read.
+struct OnDemandFile(MemFile);
+impl source::File for OnDemandFile {
+    fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>) {
+        self.0.read_at(buf, off)
+    }
+    fn close(&self) -> VodResult<()> {
+        self.0.close()
+    }
+    fn size(&self) -> i64 {
+        self.0.size()
+    }
+    fn mod_time(&self) -> Time {
+        self.0.mod_time()
+    }
+    fn version(&self) -> String {
+        self.0.version()
+    }
+    fn on_demand(&self) -> bool {
+        true
+    }
+}
+
 struct FakeProc {
     done: Mutex<bool>,
     cv: Condvar,
@@ -370,6 +393,8 @@ struct Harness {
     opens: Arc<Mutex<i64>>,
     releases: Arc<Mutex<i64>>,
     open_err: Arc<Mutex<Option<Error>>>,
+    /// The source the runs open is an on-demand file.
+    on_demand: Arc<AtomicBool>,
     events: Arc<Mutex<Vec<Event>>>,
 }
 impl Harness {
@@ -452,6 +477,7 @@ impl Harness {
             opens: Arc::new(Mutex::new(0)),
             releases: Arc::new(Mutex::new(0)),
             open_err: Arc::new(Mutex::new(None)),
+            on_demand: Arc::new(AtomicBool::new(false)),
             events,
         };
         std::mem::forget(dir);
@@ -635,14 +661,21 @@ impl Harness {
         let opens = self.opens.clone();
         let releases = self.releases.clone();
         let open_err = self.open_err.clone();
+        let on_demand = self.on_demand.clone();
         Arc::new(move |_ctx| {
             if let Some(err) = open_err.lock().unwrap().clone() {
                 return Err(err);
             }
             *opens.lock().unwrap() += 1;
             let releases = releases.clone();
+            let file = MemFile(b"source".to_vec());
+            let file: Arc<dyn source::File> = if on_demand.load(Ordering::SeqCst) {
+                Arc::new(OnDemandFile(file))
+            } else {
+                Arc::new(file)
+            };
             Ok((
-                Arc::new(MemFile(b"source".to_vec())) as Arc<dyn source::File>,
+                file,
                 Time::zero(),
                 Box::new(move || *releases.lock().unwrap() += 1) as Box<dyn FnOnce() + Send>,
             ))
@@ -1581,4 +1614,36 @@ fn release_keeps_a_run_with_a_waiter() {
         assert_eq!(h.stop_count(0), 0);
         h.finish();
     });
+}
+
+/// A run over a file on disk pauses `max_ahead` segments past the last request;
+/// one over an on-demand file [`ON_DEMAND_MAX_AHEAD`] past it, since every
+/// segment of lead is downloaded before anyone asked for it. A request for the
+/// last segment it made resumes it.
+#[test]
+fn a_run_over_an_on_demand_file_pauses_close_to_the_player() {
+    const MAX_AHEAD: i64 = 6;
+    for (on_demand, lead) in [(false, MAX_AHEAD), (true, ON_DEMAND_MAX_AHEAD)] {
+        let h = Harness::with("memory", None, |cfg, _| cfg.max_ahead = MAX_AHEAD);
+        h.on_demand.store(on_demand, Ordering::SeqCst);
+        let first = h.request(0);
+        let run = h.run(0);
+        let p = h.proc_of(&run);
+        // ffmpeg uploads as fast as it encodes: it is paused once it made
+        // segment `lead`, `lead` past the request for 0.
+        for k in 0..lead {
+            run.emit(k);
+            assert!(!p.is_paused(), "on demand {on_demand}: paused after {k}");
+        }
+        run.emit(lead);
+        assert!(
+            p.is_paused(),
+            "on demand {on_demand}: not paused after {lead}"
+        );
+        h.body(first);
+        let last = h.request(lead);
+        h.wait_for("the resume", || !p.is_paused());
+        h.body(last);
+        h.finish();
+    }
 }

@@ -362,6 +362,11 @@ impl vod::source::File for StreamedFile {
     fn version(&self) -> String {
         self.version.clone()
     }
+
+    /// Every byte read is downloaded.
+    fn on_demand(&self) -> bool {
+        true
+    }
 }
 
 /// One opened media item.

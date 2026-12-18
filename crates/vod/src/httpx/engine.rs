@@ -202,6 +202,9 @@ impl source::File for CountingFile<'_> {
     fn version(&self) -> String {
         self.inner.version()
     }
+    fn on_demand(&self) -> bool {
+        self.inner.on_demand()
+    }
 }
 
 /// Why [`Engine::close_report`] failed.

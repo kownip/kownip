@@ -51,6 +51,9 @@ impl File for ProbeContextFile<'_> {
     fn version(&self) -> String {
         self.file.version()
     }
+    fn on_demand(&self) -> bool {
+        self.file.on_demand()
+    }
 }
 
 /// maxCachedRead bounds the ranges Probe memoises: the 64 KiB identification
@@ -167,6 +170,9 @@ impl File for HeadCachedFile<'_> {
     }
     fn version(&self) -> String {
         self.file.version()
+    }
+    fn on_demand(&self) -> bool {
+        self.file.on_demand()
     }
 }
 
