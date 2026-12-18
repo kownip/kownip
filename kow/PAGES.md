@@ -202,9 +202,7 @@ matching tab.
 - **Built-in downloaders** (`pages/downloader/`, `/download/clients/<id>`): each of kownip's own downloaders has a
   page under Clients; the old `/download/downloader` address opens Clients. Its kind and mode (`flavours.ts`: Usenet
   download, Usenet on demand, Torrent download, Torrent on demand) decide its tabs and settings sections; the kind
-  cannot change. Clients lists them first as rows (`DownloaderList`: name, the kind when the name does not say it, a
-  state pill and the speed, queue or streams and connections, from `GET /admin/downloaders` every 2 seconds), then the
-  external clients as cards. The page (`DownloaderPage`) has a crumb back to Clients, the name, a strip of facts
+  cannot change. Clients lists them first (see Clients below). The page (`DownloaderPage`) has a crumb back to Clients, the name, a strip of facts
   (`StatusStrip`, from `GET .../live` every 2 seconds: in download mode the pause pill with its lengths and the
   limit; the speed with a `Sparkline`; what is left and free space, or the streams playing; the Settings button at its
   end) and the tabs (`SettingsTabs`, `?part=`). Usenet download: **Queue** (a `dl-table`, a row opens to its detail;
@@ -219,7 +217,7 @@ matching tab.
   (`AccountEditor`; a save sends the whole list), with a hint when another downloader uses the same host and user
   ("Also used by <name> with <n> connections. Your provider's plan must cover both."). The Save/Cancel of the shown
   section are in the dialog's footer through a portal (`SectionFooter`); sections stay mounted so each keeps its
-  edits, and closing with edits asks first. Add download client offers the built-in kinds under **NATIVE** (Torrent is
+  edits, and closing with edits asks first. Add client offers the built-in kinds under **NATIVE** (Torrent is
   off with a note while a torrent downloader exists); Next opens `CreateDownloaderModal` (a name, and the primary
   account for Usenet), then the new downloader's page. A Downloads queue row of a built-in client has a Details icon
   link to its page with `?job=`.
@@ -240,7 +238,21 @@ matching tab.
   next page), **Blocklist** (`/download/blocklist`: the same one-line rows, newest first: Release (the title as the indexer
   sent it), Reason (why, without the file name), Added, and a Remove icon button; a toolbar over the table has the summary
   line and select mode as on Jobs: the floating group removes the selected entries in one call, after a `ConfirmDialog`), **Indexers** (`/download/indexers`) and
-  **Clients** (`/download/clients`: the built-in downloaders, above, then the external clients and the remote path mappings) are pages of their own, under one tab strip.
+  **Clients** (`/download/clients`) are pages of their own, under one tab strip. Clients is one list
+  (`pages/acquisition/ClientList.tsx`, `Download clients`) with no headings: kownip's own downloaders first, then the
+  other programs, each group by name. Every row has the same shape (a `well`): the name, the engine under it
+  ("kownip downloader · Usenet download", "SABnzbd"), then the facts as `card-chip`s (protocol, Priority n, Category,
+  host:port, "n path mappings" when there are any, "n accounts" for Usenet). At the right are a state `Pill` and, for a
+  built-in downloader, its live facts (speed, queue or streams, connections), then a chevron. The pill is Disabled
+  (neutral) when the client is off. A saved password or key that does not open (`secret_problem`) is a warning pill
+  ("Can't read password") with what to do under the row. Otherwise a built-in downloader shows its state from
+  `GET /admin/downloaders` every 2 seconds (Downloading, Streaming, Idle, Paused, Can't work, with its `error` under
+  the row in red); another program shows Enabled, because kownip keeps no connection result for it. An enabled Usenet
+  downloader also reads `GET .../live` for warning chips: "n warnings" and "n accounts can't connect". The name is the
+  control that opens the client, and it covers the row: a built-in row is a link to its page ("Open <name>"), another
+  row opens `ClientModal` ("Edit <name>") and has a Queue icon button. **Add client** (a plain `btn`) is centred under
+  the list; with no client, an empty message is above it. On a phone the state and live facts go to a line under the
+  name and the button takes the full width.
   When moss knows a release's page on its indexer (`info_url`), the release name in History, the Blocklist and the
   download details is a link to that page, in a new tab. Only the text is the link, not the cell, and a click on it does not
   select the row. A tab's own toolbar keeps its own row on a phone (`AcquisitionDownloads.css`).
@@ -253,8 +265,11 @@ matching tab.
   The details scroll inside the dialog. Next opens the first settings section. The Engine
   card stays above the section list. Its gear returns to engine selection. The name field uses the engine name
   as its default and placeholder. A custom name stays when the engine changes. Edit opens on the settings.
-  The settings list (`FormSections`) selects one section: Connection (Folders for a blackhole),
-  Downloads or Cleanup. Below 720px of body width, the list becomes a row of tabs.
+  The settings list (`FormSections`) selects one section: Connection (Folders for a blackhole), Path mappings
+  (not for a blackhole), Downloads or Cleanup. Below 720px of body width, the list becomes a row of tabs. Path
+  mappings belong to the client: an inset list like the on/off lists (`acq-paths`), one row a mapping (remote folder →
+  local folder, in the monospace font) with a trash icon button, then Remote path, Local path and "Add mapping"
+  (Enter in a field adds too). The tab shows how many there are. Save and Test send the list as it is in the form.
   The dialog has a fixed size (880 by 940px, limited by the window), and the body scrolls when needed. A refusal
   opens the section with the field error. A test result shows above the footer buttons. A client's queue opens
   the same kind of dialog.

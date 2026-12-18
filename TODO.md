@@ -39,6 +39,12 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - DataTable: the resize line shows only on the handle (hover, focus, drag), not on a header hover.
   Branch: kownip/admin-shell-ultrawide-body-width, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-b2fc22d7-b4f165949413aa39
 
+- [ ] **PM. Path mappings per download client** (owner, 2026-12-17). Remote path mappings move from one global list
+  keyed by host into each outside client's settings (`path_mappings` in the client body, edited in the client modal).
+  Migration 0012 copies each mapping onto every client with its host and drops `remote_path_mappings`; the
+  `/admin/remote-path-mappings` routes and the Clients tab panel go. Gate: `make check`, the migration test, kow checks.
+  Branch: kownip/client-path-mappings, worktree: /Users/littlerandom/.worktrees/kownip-server/client-path-mappings
+
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
   (`auto_metadata`), detect intros and outros (the library's segment scope, `off` when unchecked); applied to each library

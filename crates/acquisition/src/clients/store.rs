@@ -1,4 +1,4 @@
-//! Stored indexers, download clients and remote path mappings.
+//! Stored indexers and download clients.
 //!
 //! Indexers and clients share one layout: a JSON `body` of settings, a
 //! unique lower-case `name_key`, and a `secret` column the API never shows.
@@ -10,7 +10,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use super::downloader::Pause;
-use super::model::{AccountPasswords, ClientSettings, IndexerSettings, MappingSettings};
+use super::model::{AccountPasswords, ClientSettings, IndexerSettings};
 use moss_download::indexer::Caps;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::sealed::{self, SealError, SealingKey};
@@ -23,7 +23,7 @@ pub enum Error {
     /// No such row.
     #[error("acquisition: not found")]
     NotFound,
-    /// Another row has that name (or, for a mapping, that host and folder).
+    /// Another row has that name.
     #[error("acquisition: name taken")]
     Taken,
     /// A library of another kind than the one asked for.
@@ -101,19 +101,6 @@ pub struct StoredIndexer {
     pub base_local: Option<bool>,
 }
 
-/// A stored mapping.
-#[derive(Debug, Clone, PartialEq)]
-pub struct StoredMapping {
-    /// The id.
-    pub id: String,
-    /// The mapping.
-    pub mapping: MappingSettings,
-    /// When it was created.
-    pub created_at: Timestamp,
-    /// When it last changed.
-    pub updated_at: Timestamp,
-}
-
 /// The two tables with the shared layout.
 #[derive(Clone, Copy)]
 enum Table {
@@ -138,7 +125,7 @@ impl Table {
     }
 }
 
-/// Keeps indexers, download clients and mappings.
+/// Keeps indexers and download clients.
 #[derive(Clone)]
 pub struct Store {
     db: Db,
@@ -151,15 +138,6 @@ fn is_unique_violation(err: &db::Error) -> bool {
 
 fn name_key(name: &str) -> String {
     name.trim().to_lowercase()
-}
-
-/// The unique key of a mapping: the lower-case host and the remote folder
-/// without a trailing separator.
-fn match_key(m: &MappingSettings) -> String {
-    let remote = m.remote_path.trim();
-    let trimmed = remote.trim_end_matches(['/', '\\']);
-    let remote = if trimmed.is_empty() { remote } else { trimmed };
-    format!("{}\n{remote}", m.host.trim().to_lowercase())
 }
 
 fn scan<T: DeserializeOwned>(
@@ -210,19 +188,6 @@ fn scan_indexer(row: &Row, key: Option<&SealingKey>) -> Result<StoredIndexer, Er
         row: stored,
         caps,
         base_local: row.get("base_local")?,
-    })
-}
-
-fn scan_mapping(row: &Row) -> Result<StoredMapping, Error> {
-    Ok(StoredMapping {
-        id: row.get("id")?,
-        mapping: MappingSettings {
-            host: row.get("host")?,
-            remote_path: row.get("remote_path")?,
-            local_path: row.get("local_path")?,
-        },
-        created_at: Timestamp(row.get("created_at")?),
-        updated_at: Timestamp(row.get("updated_at")?),
     })
 }
 
@@ -835,108 +800,5 @@ impl Store {
             .execute(&self.db)
             .await?;
         Ok(())
-    }
-
-    // --- remote path mappings -----------------------------------------
-
-    /// Every mapping, ordered by host and remote folder.
-    pub async fn list_mappings(&self) -> Result<Vec<StoredMapping>, Error> {
-        let rows = self
-            .db
-            .query(
-                "SELECT id, host, remote_path, local_path, created_at, updated_at \
-                 FROM remote_path_mappings ORDER BY match_key, id",
-            )
-            .fetch_all(&self.db)
-            .await?;
-        rows.iter().map(scan_mapping).collect()
-    }
-
-    /// One mapping.
-    pub async fn get_mapping(&self, id: &str) -> Result<StoredMapping, Error> {
-        let row = self
-            .db
-            .query(
-                "SELECT id, host, remote_path, local_path, created_at, updated_at \
-                 FROM remote_path_mappings WHERE id = ?",
-            )
-            .bind(id)
-            .fetch_optional(&self.db)
-            .await?
-            .ok_or(Error::NotFound)?;
-        scan_mapping(&row)
-    }
-
-    /// Adds a mapping.
-    pub async fn create_mapping(
-        &self,
-        id: &str,
-        mapping: &MappingSettings,
-        now: Timestamp,
-    ) -> Result<StoredMapping, Error> {
-        let result = self
-            .db
-            .query(
-                "INSERT INTO remote_path_mappings \
-                 (id, match_key, host, remote_path, local_path, created_at, updated_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(id)
-            .bind(match_key(mapping))
-            .bind(mapping.host.as_str())
-            .bind(mapping.remote_path.as_str())
-            .bind(mapping.local_path.as_str())
-            .bind(now.0)
-            .bind(now.0)
-            .execute(&self.db)
-            .await;
-        match result {
-            Err(e) if is_unique_violation(&e) => Err(Error::Taken),
-            Err(e) => Err(Error::Db(e)),
-            Ok(_) => self.get_mapping(id).await,
-        }
-    }
-
-    /// Replaces a mapping.
-    pub async fn update_mapping(
-        &self,
-        id: &str,
-        mapping: &MappingSettings,
-        now: Timestamp,
-    ) -> Result<StoredMapping, Error> {
-        let result = self
-            .db
-            .query(
-                "UPDATE remote_path_mappings SET match_key = ?, host = ?, remote_path = ?, \
-                 local_path = ?, updated_at = ? WHERE id = ?",
-            )
-            .bind(match_key(mapping))
-            .bind(mapping.host.as_str())
-            .bind(mapping.remote_path.as_str())
-            .bind(mapping.local_path.as_str())
-            .bind(now.0)
-            .bind(id)
-            .execute(&self.db)
-            .await;
-        match result {
-            Err(e) if is_unique_violation(&e) => Err(Error::Taken),
-            Err(e) => Err(Error::Db(e)),
-            Ok(0) => Err(Error::NotFound),
-            Ok(_) => self.get_mapping(id).await,
-        }
-    }
-
-    /// Removes a mapping.
-    pub async fn delete_mapping(&self, id: &str) -> Result<(), Error> {
-        let n = self
-            .db
-            .query("DELETE FROM remote_path_mappings WHERE id = ?")
-            .bind(id)
-            .execute(&self.db)
-            .await?;
-        match n {
-            0 => Err(Error::NotFound),
-            _ => Ok(()),
-        }
     }
 }

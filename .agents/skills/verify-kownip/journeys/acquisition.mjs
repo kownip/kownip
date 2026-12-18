@@ -5,7 +5,7 @@ const PAGES = ['requests', 'requests/settings', 'releases', 'releases/profiles',
 const NAV = ['Requests', 'Releases', 'Download']
 /** One read route of each acquisition area. None may exist while the feature is off. */
 const ROUTES = ['requests', 'admin/indexers', 'admin/download-clients', 'admin/download-queue', 'admin/grabs', 'admin/blocklist',
-  'admin/quality-profiles', 'admin/custom-formats', 'admin/library-profiles', 'admin/tags', 'admin/remote-path-mappings', 'admin/downloaders'].map((r) => `/api/v1/${r}`)
+  'admin/quality-profiles', 'admin/custom-formats', 'admin/library-profiles', 'admin/tags', 'admin/downloaders'].map((r) => `/api/v1/${r}`)
 /** A library server's own routes, which answer in both states. */
 const LIBRARY_ROUTES = ['libraries', 'admin/config', 'admin/naming', 'admin/schedules', 'admin/dashboard', 'continue-watching'].map((r) => `/api/v1/${r}`)
 const ONLINE_SEARCH = '/api/v1/search/online'

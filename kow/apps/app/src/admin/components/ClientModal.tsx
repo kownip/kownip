@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
-import { kindInfo, useTestClient, type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon, TrashIcon } from '@kow/shared'
+import { kindInfo, useTestClient, type ClientKind, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult, type PathMapping } from '../api/queries/downloadClients'
 import { TestNotice, refusalFor, useClientWrites, type Refusal } from './clientWrites'
 import { CLIENT_SECRET_UNREADABLE_TEXT } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
@@ -23,15 +23,17 @@ interface ClientModalProps {
 /** What kownip does when a finished download cannot be imported: wait for an admin, or search for another release. */
 type OnImportFailure = NonNullable<DownloadClientInput['on_import_failure']>
 
-type SectionKey = 'connection' | 'downloads' | 'cleanup'
+type SectionKey = 'connection' | 'paths' | 'downloads' | 'cleanup'
 
-/** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
-const SECTION_OF: Record<string, SectionKey> = {
+/** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. A
+    field in a list (`path_mappings.1.remote_path`) is in the section of its list. */
+const SECTION_OF: Record<string, SectionKey | undefined> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
-  watch_folder: 'connection', completed_folder: 'connection',
+  watch_folder: 'connection', completed_folder: 'connection', path_mappings: 'paths',
   on_import_failure: 'cleanup', redownload_failed: 'cleanup',
   category: 'downloads', priority: 'downloads',
 }
+const sectionOf = (field: string | undefined) => (field ? SECTION_OF[field.split('.')[0]!] : undefined)
 
 /** Add or edit a download client, in two steps. First the engine: Kind is Torrent or Usenet; Engine is one of kownip's
     own downloaders (download or on demand), or another program (SABnzbd, NZBGet, qBittorrent, Transmission, Deluge, a
@@ -68,6 +70,9 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
   const [redownloadFailed, setRedownloadFailed] = useState(client?.redownload_failed ?? true)
   const [watch, setWatch] = useState(client?.watch_folder ?? '')
   const [done, setDone] = useState(client?.completed_folder ?? '')
+  const [mappings, setMappings] = useState<PathMapping[]>(client?.path_mappings ?? [])
+  const [remote, setRemote] = useState('')
+  const [local, setLocal] = useState('')
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<DownloadClientTestResult>()
   // Empty: the first section shows (Connection when the engine has one), until a tab is picked.
@@ -97,6 +102,8 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
     redownload_failed: redownloadFailed,
     watch_folder: info.folders ? watch.trim() : '',
     completed_folder: info.folders ? done.trim() : '',
+    // A blackhole reads its folders as kownip sees them: it has no mappings.
+    ...(info.folders ? {} : { path_mappings: mappings }),
     // The client's tags stay as they are: this form does not edit them.
     ...(client ? { tags: client.tags } : {}),
   })
@@ -105,7 +112,7 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
   /** Shows a refusal, and opens the section of its field. */
   const refuse = (next: Refusal) => {
     setRefusal(next)
-    const key = next.field ? SECTION_OF[next.field] : undefined
+    const key = sectionOf(next.field)
     if (key) setSection(`${formId}-${key}`)
     if (next.field) setStep('settings')
   }
@@ -148,6 +155,25 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
   }
 
   const errorOf = (field: string) => (refusal?.field === field ? refusal.text : undefined)
+  const mappingError = sectionOf(refusal?.field) === 'paths' ? refusal?.text : undefined
+  const canAdd = !!remote.trim() && !!local.trim()
+  const addMapping = () => {
+    if (!canAdd) return
+    setMappings([...mappings, { remote_path: remote.trim(), local_path: local.trim() }])
+    setRemote('')
+    setLocal('')
+    edit()
+  }
+  const removeMapping = (index: number) => {
+    setMappings(mappings.filter((_, i) => i !== index))
+    edit()
+  }
+  /** Enter in a field of the new mapping adds it; it does not save the client. */
+  const addOnEnter = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key !== 'Enter') return
+    event.preventDefault()
+    addMapping()
+  }
   const title = client ? `Edit ${client.name}` : 'Add Download Client'
   // Identifiers and paths: no capitals, corrections or spell check added by the keyboard.
   const plain = { autoCapitalize: 'none', autoCorrect: 'off', spellCheck: false } as const
@@ -362,6 +388,36 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
         )}
       </FormGroup>
     ),
+    paths: (
+      <FormGroup title="Path mappings" lead="When this client runs in another container or on another computer, it reports folders as it sees them. Map each to the folder kownip sees." error={mappingError}>
+        {mappings.length > 0 && (
+          <ul className="acq-paths mform-wide" aria-label="Path mappings">
+            {mappings.map((m, i) => (
+              <li key={`${i}-${m.remote_path}`} className="acq-path">
+                <span className="acq-path-text">
+                  <span className="acq-path-remote">{m.remote_path}</span>
+                  <span className="acq-path-arrow" aria-hidden="true">→</span>
+                  <span className="acq-visually-hidden"> is </span>
+                  <span className="acq-path-local">{m.local_path}</span>
+                </span>
+                <button type="button" className="icon-btn acq-path-remove" aria-label={`Remove the mapping of ${m.remote_path}`} title="Remove" onClick={() => removeMapping(i)}>
+                  <TrashIcon aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        <Field label="Remote path" hint="The folder as this client reports it.">
+          <input value={remote} {...plain} placeholder="/downloads" onKeyDown={addOnEnter} onChange={(e) => setRemote(e.target.value)} />
+        </Field>
+        <Field label="Local path" hint="The same folder as the kownip server sees it.">
+          <input value={local} {...plain} placeholder="/mnt/downloads" onKeyDown={addOnEnter} onChange={(e) => setLocal(e.target.value)} />
+        </Field>
+        <div className="acq-path-add mform-wide">
+          <button className="btn" type="button" onClick={addMapping} disabled={!canAdd}>Add mapping</button>
+        </div>
+      </FormGroup>
+    ),
     downloads: (
       <FormGroup title="Downloads" lead="How kownip labels and orders what it sends.">
         <ToggleList>
@@ -392,12 +448,17 @@ export function ClientModal({ client, torrentTaken, onClose, onSaved, onNative }
       </FormGroup>
     ),
   }
-  const errorSection = refusal?.field ? SECTION_OF[refusal.field] : undefined
+  const errorSection = sectionOf(refusal?.field)
   const sections: FormSection[] = ([
     ...(hasConnection ? [['connection', info.folders ? 'Folders' : 'Connection'] as const] : []),
+    // A blackhole's folders are as kownip sees them already.
+    ...(info.folders ? [] : [['paths', 'Path mappings'] as const]),
     ['downloads', 'Downloads'],
     ['cleanup', 'Cleanup'],
-  ] as const).map(([key, title]) => ({ id: `${formId}-${key}`, title, invalid: errorSection === key, content: groups[key] }))
+  ] as const).map(([key, title]) => ({
+    id: `${formId}-${key}`, title, invalid: errorSection === key, content: groups[key],
+    ...(key === 'paths' && mappings.length > 0 ? { count: mappings.length } : {}),
+  }))
 
   return (
     <Drawer title={title} onClose={onClose} variant="modal" className="acq-form-modal acq-client-modal" footer={footer}>

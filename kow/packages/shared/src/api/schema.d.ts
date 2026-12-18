@@ -1412,7 +1412,8 @@ export interface paths {
         /**
          * Test a download client
          * @description Signs in, reads the version and the folders finished downloads land
-         *     in, maps each through the remote path mappings and checks that moss
+         *     in, maps each through the client's `path_mappings` (as sent, saved or
+         *     not) and checks that moss
          *     can read it. A qBittorrent client gets moss's category if it lacks
          *     it. With `id`, a left-out `secret` uses the saved one. A built-in
          *     `usenet` client tests one account: send exactly one in `accounts`.
@@ -1422,56 +1423,6 @@ export interface paths {
          */
         post: operations["testDownloadClient"];
         delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/remote-path-mappings": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Remote path mappings
-         * @description Every mapping, ordered by host and remote folder.
-         */
-        get: operations["listRemotePathMappings"];
-        put?: never;
-        /**
-         * Add a remote path mapping
-         * @description A field that breaks a rule is `invalid_path_mapping`
-         *     (`error.details.field` names it). A mapping for the same host (ignoring
-         *     case) and remote folder (ignoring a trailing separator) is
-         *     `path_mapping_taken`.
-         */
-        post: operations["createRemotePathMapping"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/admin/remote-path-mappings/{id}": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        get?: never;
-        /**
-         * Replace a remote path mapping
-         * @description Same checks as `createRemotePathMapping`.
-         */
-        put: operations["replaceRemotePathMapping"];
-        post?: never;
-        /** Delete a remote path mapping */
-        delete: operations["deleteRemotePathMapping"];
         options?: never;
         head?: never;
         patch?: never;
@@ -8675,7 +8626,7 @@ export interface components {
          *     - `invalid_passkey_name` (400): The passkey name must be 1 to 64 characters.
          *     - `invalid_password` (400): The new password does not meet the rules.
          *     - `invalid_path` (400): The path is missing or invalid.
-         *     - `invalid_path_mapping` (400): The remote path mapping is invalid.
+         *     - `invalid_path_mapping` (400): A path mapping of the download client is invalid; `details.field` names it.
          *     - `invalid_player_report` (400): The player report is invalid.
          *     - `invalid_position` (400): The position is out of range.
          *     - `invalid_preference` (400): The preference value is invalid.
@@ -8781,7 +8732,6 @@ export interface components {
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
          *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
-         *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
          *     - `profile_in_use` (409): Titles, requests, libraries or the server default use the profile; delete it with `replacement` set to another profile. `details` has the counts.
          *     - `profile_name_taken` (409): Another profile has that name.
@@ -8823,7 +8773,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -13147,6 +13097,17 @@ export interface components {
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
              */
             tags?: components["schemas"]["TagList"];
+            /**
+             * @description Outside clients only (not `usenet`, `torrent` or a blackhole): the
+             *     folders the client reports, as kownip sees them. Use it when the
+             *     client runs in another container or on another computer. Left
+             *     out: none. A remote folder is listed once (a trailing `/` or `\`
+             *     does not count). A bad mapping is `invalid_path_mapping`, with
+             *     `details.field` such as `path_mappings.0.local_path`. A non-empty
+             *     list on another kind is `invalid_download_client`, field
+             *     `path_mappings`.
+             */
+            path_mappings?: components["schemas"]["PathMapping"][];
         };
         /**
          * @description One Usenet provider account of a built-in `usenet` client. Unknown
@@ -13292,6 +13253,8 @@ export interface components {
             /** @description Whether a failed download is searched for again. A client saved before the setting shows `true`. */
             redownload_failed: boolean;
             tags: components["schemas"]["TagList"];
+            /** @description Outside clients only (not `usenet`, `torrent` or a blackhole). Empty: none. */
+            path_mappings?: components["schemas"]["PathMapping"][];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -13330,7 +13293,7 @@ export interface components {
             output_dirs?: {
                 /** @description The folder as the client reports it. */
                 remote: string;
-                /** @description The folder as moss sees it, through the mappings. */
+                /** @description The folder as kownip sees it, through the client's `path_mappings`. */
                 local: string;
                 /** @description Whether moss can list the local folder. */
                 readable: boolean;
@@ -13355,7 +13318,7 @@ export interface components {
             eta_seconds: number | null;
             /** @description As the client sees it. */
             output_path: string | null;
-            /** @description As moss sees it, through the mappings. */
+            /** @description As kownip sees it, through the client's `path_mappings`. */
             local_path: string | null;
             message: string | null;
             /** @description A completed torrent that is still seeding. */
@@ -13365,23 +13328,19 @@ export interface components {
             /** @description While `checking`, how far the check got; null otherwise. */
             step_percent: number | null;
         };
-        RemotePathMappingInput: {
-            /** @description The client's host as set on the client. */
-            host: string;
+        /**
+         * @description One folder of an outside download client: the folder as the client
+         *     reports it, and the same folder as kownip sees it. kownip reads a path
+         *     that the client reports in `remote_path` from the same place in
+         *     `local_path`. When more than one mapping holds the path, the one with
+         *     the longest `remote_path` is used. Folder names are compared whole,
+         *     and `/` and `\` both separate folders. Unknown fields are refused.
+         */
+        PathMapping: {
             /** @description The folder as the client reports it. */
             remote_path: string;
-            /** @description The same folder as moss sees it; absolute. */
+            /** @description The same folder as kownip sees it; absolute. */
             local_path: string;
-        };
-        RemotePathMapping: {
-            id: string;
-            host: string;
-            remote_path: string;
-            local_path: string;
-            /** Format: date-time */
-            created_at: string;
-            /** Format: date-time */
-            updated_at: string;
         };
         EpisodeSearchResult: {
             outcome: components["schemas"]["TitleSearchOutcome"];
@@ -15043,15 +15002,6 @@ export interface components {
         };
         /** @description Another download client has that name (`download_client_name_taken`). */
         DownloadClientNameTaken: {
-            headers: {
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /** @description Another mapping has that host and remote folder (`path_mapping_taken`). */
-        PathMappingTaken: {
             headers: {
                 [name: string]: unknown;
             };
@@ -17499,112 +17449,6 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    listRemotePathMappings: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description The mappings. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["RemotePathMapping"][];
-                    };
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-        };
-    };
-    createRemotePathMapping: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RemotePathMappingInput"];
-            };
-        };
-        responses: {
-            /** @description The new mapping. */
-            201: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemotePathMapping"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            409: components["responses"]["PathMappingTaken"];
-        };
-    };
-    replaceRemotePathMapping: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["RemotePathMappingInput"];
-            };
-        };
-        responses: {
-            /** @description The changed mapping. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["RemotePathMapping"];
-                };
-            };
-            400: components["responses"]["BadRequest"];
-            401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
-            404: components["responses"]["NotFound"];
-            409: components["responses"]["PathMappingTaken"];
-        };
-    };
-    deleteRemotePathMapping: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Deleted. */
-            204: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];

@@ -63,6 +63,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0011_release_info_url",
         "33910d86d97b4ab6d8b60a4a24d33539cba51c512076e3f896299d095c686bb3",
     ),
+    (
+        "0012_client_path_mappings",
+        "572a94ca7918a48219da9184acd8dd74545b9c49e1abc6169ef900d4db66a9d6",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -1443,5 +1447,100 @@ async fn the_release_info_url_keeps_every_grab_and_blocklist_row() {
             "id=b1 grab_id=g2 reason=the download failed info_url=-",
             "id=b2 grab_id=- reason=added by hand info_url=-",
         ]
+    );
+}
+
+/// `0012_client_path_mappings` puts each remote path mapping on every outside
+/// client with its host (case and spaces at the ends do not count), in the old
+/// list's order (`match_key`, then `id`), and drops the table. A client of
+/// another host, a built-in client and a blackhole keep their bodies, and every
+/// other key of a body stays.
+#[tokio::test]
+async fn path_mappings_move_onto_the_clients_of_their_host() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    migrate_with(db, through("0011_release_info_url"))
+        .await
+        .unwrap();
+    let outside = |kind: &str, host: &str| {
+        serde_json::json!({
+            "name": format!("{kind} on {host}"), "kind": kind, "host": host, "port": 8080,
+            "use_tls": false, "url_base": "", "username": "u", "category": "kownip",
+            "priority": 1, "enabled": true, "remove_completed": true, "remove_failed": true,
+            "watch_folder": "", "completed_folder": "", "seed_ratio": null,
+            "seed_minutes": null, "on_import_failure": "wait", "redownload_failed": true,
+            "tags": ["anime"]
+        })
+    };
+    let sab = outside("sabnzbd", "nas.lan");
+    let qbit = outside("qbittorrent", " NAS.lan ");
+    let other = outside("nzbget", "box.lan");
+    let mut hole = outside("usenet_blackhole", "nas.lan");
+    hole["watch_folder"] = "/watch".into();
+    hole["completed_folder"] = "/done".into();
+    let builtin = serde_json::json!({
+        "name": "Torrents", "kind": "torrent", "host": "", "port": 0, "use_tls": false,
+        "url_base": "", "username": "", "category": "kownip", "priority": 1,
+        "enabled": true, "remove_completed": true, "remove_failed": true,
+        "mode": "download", "tags": []
+    });
+    for (id, body) in [
+        ("sab", &sab),
+        ("qbit", &qbit),
+        ("other", &other),
+        ("hole", &hole),
+        ("builtin", &builtin),
+    ] {
+        insert_client(db, id, &body.to_string()).await;
+    }
+    // Ids against key order: the list follows `match_key`, not the id.
+    for (id, key, host, remote, local) in [
+        (
+            "m1",
+            "nas.lan\n/downloads/tv",
+            "nas.lan",
+            "/downloads/tv/",
+            "/mnt/tv",
+        ),
+        (
+            "m2",
+            "nas.lan\n/downloads",
+            "NAS.lan",
+            "/downloads",
+            "/mnt/dl",
+        ),
+        ("m3", "elsewhere\n/data", "elsewhere", "/data", "/mnt/data"),
+    ] {
+        exec(
+            db,
+            &format!(
+                "INSERT INTO remote_path_mappings \
+                 (id, match_key, host, remote_path, local_path, created_at, updated_at) \
+                 VALUES ('{id}', '{key}', '{host}', '{remote}', '{local}', 1, 1)"
+            ),
+        )
+        .await;
+    }
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let nas = serde_json::json!([
+        {"remote_path": "/downloads", "local_path": "/mnt/dl"},
+        {"remote_path": "/downloads/tv/", "local_path": "/mnt/tv"},
+    ]);
+    for (id, before) in [("sab", &sab), ("qbit", &qbit)] {
+        let mut want = before.clone();
+        want["path_mappings"] = nas.clone();
+        assert_eq!(body_of(db, id).await, want, "{id}");
+    }
+    for (id, before) in [("other", &other), ("hole", &hole), ("builtin", &builtin)] {
+        assert_eq!(&body_of(db, id).await, before, "{id}");
+    }
+    assert!(
+        !schema(db)
+            .await
+            .iter()
+            .any(|t| t.contains("remote_path_mappings")),
+        "remote_path_mappings is gone"
     );
 }

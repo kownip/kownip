@@ -1,6 +1,6 @@
 //! What a download client body may hold: the accounts of a built-in Usenet
-//! client and their passwords, the mode fixed at creation, and the fields of
-//! each mode.
+//! client and their passwords, the mode fixed at creation, the fields of
+//! each mode, and the path mappings of an outside client.
 
 use serde_json::{json, Value};
 
@@ -224,4 +224,105 @@ fn on_demand_mode_is_accepted_for_the_built_in_torrent_client() {
     assert_eq!(settings.mode, Some(Mode::OnDemand));
     assert!(settings.on_demand());
     assert!(!settings.pausable());
+}
+
+/// A SABnzbd body with `mappings`.
+fn sab_with(mappings: Value) -> Value {
+    json!({"name": "SAB", "kind": "sabnzbd", "host": "nas.lan", "path_mappings": mappings})
+}
+
+#[test]
+fn an_outside_client_keeps_its_path_mappings_trimmed_and_in_order() {
+    let (settings, _) = create(sab_with(json!([
+        {"remote_path": " /downloads/tv/ ", "local_path": "/mnt/tv"},
+        {"remote_path": "/downloads", "local_path": " /mnt/dl "},
+    ])))
+    .unwrap();
+    assert_eq!(
+        settings.path_mappings,
+        [
+            PathMapping {
+                remote_path: "/downloads/tv/".into(),
+                local_path: "/mnt/tv".into()
+            },
+            PathMapping {
+                remote_path: "/downloads".into(),
+                local_path: "/mnt/dl".into()
+            },
+        ]
+    );
+    let (none, _) = create(json!({"name": "SAB", "kind": "sabnzbd", "host": "nas.lan"})).unwrap();
+    assert!(none.path_mappings.is_empty());
+    let stored = serde_json::to_value(&none).unwrap();
+    assert!(
+        stored.get("path_mappings").is_none(),
+        "an empty list is not stored"
+    );
+}
+
+#[test]
+fn a_bad_path_mapping_is_refused_with_its_field() {
+    let cases = [
+        (
+            json!([{"remote_path": " ", "local_path": "/mnt/dl"}]),
+            "path_mappings.0.remote_path",
+        ),
+        (
+            json!([{"remote_path": "/downloads", "local_path": "mnt/dl"}]),
+            "path_mappings.0.local_path",
+        ),
+        (
+            json!([{"remote_path": "/downloads", "local_path": ""}]),
+            "path_mappings.0.local_path",
+        ),
+        (
+            json!([
+                {"remote_path": "/downloads", "local_path": "/mnt/a"},
+                {"remote_path": "/downloads/", "local_path": "/mnt/b"},
+            ]),
+            "path_mappings.1.remote_path",
+        ),
+        (
+            json!([
+                {"remote_path": "D:\\done", "local_path": "/mnt/a"},
+                {"remote_path": "D:\\done\\", "local_path": "/mnt/b"},
+            ]),
+            "path_mappings.1.remote_path",
+        ),
+        (
+            Value::Array(
+                (0..=MAX_PATH_MAPPINGS)
+                    .map(|n| json!({"remote_path": format!("/d{n}"), "local_path": "/mnt"}))
+                    .collect(),
+            ),
+            "path_mappings",
+        ),
+    ];
+    for (mappings, want) in cases {
+        let (code, field) = refused(create(sab_with(mappings.clone())).unwrap_err());
+        assert_eq!(code, "invalid_path_mapping", "{mappings}");
+        assert_eq!(field.as_deref(), Some(want), "{mappings}");
+    }
+    let unknown = json!([{"remote_path": "/d", "local_path": "/mnt", "host": "nas.lan"}]);
+    assert!(
+        serde_json::from_value::<ClientInput>(sab_with(unknown)).is_err(),
+        "a mapping has no host"
+    );
+}
+
+#[test]
+fn a_built_in_client_or_a_blackhole_takes_no_path_mappings() {
+    let one = json!([{"remote_path": "/downloads", "local_path": "/mnt/dl"}]);
+    let bodies = [
+        json!({"name": "Torrents", "kind": "torrent", "path_mappings": one}),
+        json!({"name": "Hole", "kind": "usenet_blackhole", "watch_folder": "/w",
+               "completed_folder": "/c", "path_mappings": one}),
+    ];
+    for body in bodies {
+        let (code, field) = refused(create(body.clone()).unwrap_err());
+        assert_eq!(code, "invalid_download_client", "{body}");
+        assert_eq!(field.as_deref(), Some("path_mappings"), "{body}");
+    }
+    let empty = json!({"name": "Torrents", "kind": "torrent", "path_mappings": []});
+    assert!(create(empty).is_ok(), "an empty list is no mapping");
 }

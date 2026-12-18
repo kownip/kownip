@@ -608,6 +608,7 @@ fn removing_client(port: u16) -> moss_acquisition::clients::model::ClientSetting
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 
