@@ -5,14 +5,39 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **TW. Title page hero: full height on ultrawide, scaled like Home** (2026-12-16). At 21:9 the title's art runs
-  from the window's top to its bottom, then fades; the hero's text and buttons zoom by `--window-scale` as Home's do.
-  Gate: kow checks, verify-kownip `ultrawide`.
-  Branch: kow/title-page-ultrawide-scaling, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-1b8242e6-8a4331c49624446b
-
-- [ ] **DV. Developer tabs in Settings** (2026-12-15). The Developer page's API and Diagnostics tabs become tabs of the
-  admin Settings page; `/developer` goes there and leaves the side rail. Gate: kow tests, kow checks.
-  Branch: kownip/admin-shell-developer-tabs-settings, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-057e4182-7f8fa2c7ee920ceb
+- [ ] **AW. Admin pages: a body width cap on ultrawide** (owner, 2026-12-17). Every admin page's body is at most
+  `--admin-page-w` (1560px, what Play history and the Dashboard had) wide, centred, as Play history already was; settings
+  pages stay at `--set-page-w`. Gate: kow checks, a look at 21:9.
+  - Download queue and History: every row is the same height. The Formats chips stay on one line, with a `+N` chip
+    for those that do not fit; a History result's message is one line, cut short.
+  - History: a Release column (linked to the release's indexer page, `info_url`, new in moss); Grabbed is Date
+    (`11:11AM` today, `Yesterday`, `Dec 12 2021`); the columns resized to fit. Blocklist links its release too.
+  - Queue, History, Blocklist: a pager with a per-page menu (shared PageSizeMenu).
+  - Download page: line tabs (as Insights) in place of the capsule strip; page descriptions at most two lines (test).
+  - Clients tab: Add client as a button centred under the last client; a richer client row (status and more).
+  - History: only the title text opens the title; an info button opens Download Details (plain rows, badges).
+  - Blocklist: multi-select with a bulk delete, as Jobs (moss: `POST /admin/blocklist/delete`).
+  - Escape on a page below another (a downloader under Clients) goes up to it, as the phone's Back does.
+  - Capsule tabs (SettingsTabs) only on settings-format pages (Settings, Preferences); every other admin page uses
+    LineTabs (Download, Releases with Reset all at the end, Logs, a downloader's page). Line tabs a size larger.
+  - Requests settings: a settings-layout page with tabs General, Profiles, Formats, Sizes (the last three moved from
+    Releases); Releases is only Search; old Releases addresses redirect.
+  - Insights and Playback: a person's name goes to their user page, not to a sheet.
+  - Issues becomes a page under Requests (`/requests/issues`; `/issues` redirects).
+  - Security page (queued): Settings' Sign-in area moves to a new Security page; the Apps page (and its access keys)
+    become tabs of it.
+  - Jobs (queued with Security): the Scheduled list moves off the Jobs page to its own sub page, `/jobs/scheduled`.
+  - ToggleList (ModalForm): a row's hover fill reaches every edge and no longer covers the list's line.
+  - User page, Downloads tab: shows what the user asked kownip to download (their requests and what happened to
+    each), not the "no copies on devices" note.
+  - Insights session tables (Plays, Watch history, Live): rows redesigned to a fixed two-line height; plain
+    reasons, fewer columns, no wrapping.
+  - Libraries rows: three click zones. Chevron area unfolds, the middle opens the library, the right area opens
+    the menu. One hover highlight: the whole row over the middle, sliding to the left or right strip.
+  - moss: a request carries its library `title_id`, so the user Downloads tab and the Requests page link titles
+    without a metadata read per row.
+  - DataTable: the resize line shows only on the handle (hover, focus, drag), not on a header hover.
+  Branch: kownip/admin-shell-ultrawide-body-width, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-b2fc22d7-b4f165949413aa39
 
 - [ ] **LW. Add library: more options, and a status column that fits** (owner, 2026-12-15). (1) The Options step of the
   wizard gets checkboxes: scan right away (single libraries too; now only a folder of libraries), look up metadata
@@ -28,12 +53,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   Gate: a real run on `main`; the manifest lists amd64 and arm64; a second run shows the cooked dependency layer
   `CACHED`; kn-unstable pulls it. Follow-ups: time `cargo build --release --timings` and check `lto = "thin"` with
   `codegen-units = 1`; credit Jellyfin for jellyfin-ffmpeg and check the GPL notice duty (`docs/backlog.md`, ffmpeg).
-  Branch: ci/image-build-cache, worktree: /Users/littlerandom/.worktrees/kownip/image-build-cache
-
-- [ ] **PS. Player settings that work** (2026-12-14). Remove Picture fit, Resume, Button style and Control size; make
-  Preferred quality, Play next episode, Hide controls after, Skip intro button and Remember volume work, saved in the
-  `playback` preference. Gate: moss shape tests, kow checks, a check in the app. Branch: kow/player-settings-features,
-  worktree: /Users/littlerandom/.worktrees/kownip/t3-3d397459-2e92153fb37f1545
 
 - [ ] **SL. On-demand files in the database, post lists in a blob store** (owner, 2026-12-14). Replaces the
   `.kownip-stream` marker files. Plan (local): `docs/stream-layouts-plan.md` in the main checkout. Measured on a 6.6 MB
@@ -151,27 +170,12 @@ or test file. Items 1 to 5 (the release name parser, the quality list, profile a
 
 ## Indexers and download clients
 
-- [ ] Remove a download as Sonarr does: `DELETE /api/v1/admin/grabs/{id}` takes `search` (with `blocklist`: search at once; without it the request waits for the sweep, "Blocklist only") and `keep_in_client` (moss stops following the download and leaves it in the client, "Ignore download"). kow's Cancel download dialog offers both. Gate: `make check`, kow title tests. Branch: kow/episode-import-control-modal, worktree: /Users/littlerandom/.worktrees/kownip-server/t3-da302b36-4303ce17a9666d08
-
 Design: `docs/downloaders.md` (read it first). Decided 2026-11-22: indexers are
 Newznab and Torznab feeds (Prowlarr feeds included, Prowlarr not embedded);
 download clients are outside clients (Sonarr-style adapters) plus two built-in
 engines (Usenet on InfiniDysk crates, torrent on librqbit), each with a download
 mode and an on-demand mode served through vod's `Source`. SABnzbd, NZBGet and the
 torrent clients are GPL: learn from their docs and API, copy no code.
-
-All of D1 to D9 is built and committed, not merged: moss branch `feat/downloaders` (D1 to D6, D8,
-D9) and kow branch `feat/acquisition-screens` (D7: the Acquisition tabs Indexers, Download clients,
-Search, Activity and Requests, and Request on the Discover page; D9 screens). D9 is per-indexer
-limits, back-off, result cache, pages and download client. As built: `docs/downloaders.md`
-sections 9 to 11.
-
-D10 (moss and kow branches `feat/request-pages`, on top of the two above): the Acquisition page is split into
-Requests, Releases and Download, each with a Settings view, and Naming moves to Library settings. moss adds
-`GET /admin/download-queue`, paging and state filters on `GET /admin/grabs`, `DELETE /admin/grabs/{id}`,
-`GET /admin/library-profiles`, and title and requester names on requests. Gate: `make check`, kow typecheck, lint,
-tests and build, and a browser look at 390px and desktop width (not done by the agent). To merge: look at the kow screens in a browser at 390px and desktop width (not
-done by the agent), merge both branches, then delete this section.
 
 - [ ] **D11. Run every indexer Prowlarr runs: design first** (asked 2026-11-25, with the importer). moss
   reads only Newznab and Torznab feeds today, so the importer reports Prowlarr's site-specific (Cardigann YAML
