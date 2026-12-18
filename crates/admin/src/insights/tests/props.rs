@@ -23,9 +23,17 @@ const YEAR_2100: i64 = 4_102_444_800_000;
 /// A fixed epoch for the history rows (2027-01-15).
 const T0: i64 = 1_800_000_000_000;
 
+/// `cases` per test, or `PROPTEST_CASES` when it is set (proptest reads it
+/// only for its default config). The rejects allowed grow with the cases, so
+/// a long run of a test that rejects inputs does not stop early.
 fn config(cases: u32) -> ProptestConfig {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|n| n.parse().ok())
+        .unwrap_or(cases);
     ProptestConfig {
         cases,
+        max_global_rejects: 1024.max(2 * cases),
         // Findings are kept as tests in the source, not in files beside it.
         failure_persistence: None,
         ..ProptestConfig::default()
@@ -45,8 +53,9 @@ fn at(text: &str) -> Timestamp {
 /// Zones and instants where the calendar does something odd: a skipped
 /// date (Apia and Fakaofo 2011, Kwajalein 1993), midnight changes (Santiago,
 /// Cairo, Beirut, Havana), half-hour and 2-hour changes (Lord Howe, Troll),
-/// large jumps (Casey).
-const ODD_ZONES: [&str; 12] = [
+/// large jumps (Casey, and Vostok's 7 hours back as January 1994 ended), a
+/// change of seconds at midnight (Monrovia 1972).
+const ODD_ZONES: [&str; 14] = [
     "Pacific/Apia",
     "Pacific/Fakaofo",
     "Pacific/Kwajalein",
@@ -57,11 +66,14 @@ const ODD_ZONES: [&str; 12] = [
     "Australia/Lord_Howe",
     "Antarctica/Troll",
     "Antarctica/Casey",
+    "Antarctica/Vostok",
+    "Africa/Monrovia",
     "America/Sao_Paulo",
     "Europe/Berlin",
 ];
 
-const ODD_TIMES: [&str; 6] = [
+const ODD_TIMES: [&str; 7] = [
+    "1972-01-07T00:00:00Z",
     "2011-12-29T00:00:00Z",
     "1993-08-20T00:00:00Z",
     "2011-12-30T00:00:00Z",
@@ -99,16 +111,19 @@ fn span() -> impl Strategy<Value = i64> {
     ]
 }
 
-/// The longest a bucket can be: its calendar length plus the largest
-/// offset change a zone made since 1970 (Casey moved by 3 hours).
-fn longest(bucket: Bucket) -> i64 {
-    let slack = 4 * HOUR;
-    match bucket {
-        Bucket::Hour => HOUR + slack,
-        Bucket::Day => DAY + slack,
-        Bucket::Week => 7 * DAY + slack,
-        Bucket::Month => 31 * DAY + slack,
+/// The first date of the bucket after the one that starts on `date`: the
+/// next day, the next Monday or the first of the next month, or the first
+/// date after it that has an instant when the zone skipped it.
+fn next_bucket_date(date: NaiveDate, bucket: Bucket, tz: Tz) -> NaiveDate {
+    let mut next = match bucket {
+        Bucket::Hour | Bucket::Day => date + chrono::Days::new(1),
+        Bucket::Week => date + chrono::Days::new(7),
+        Bucket::Month => date + chrono::Months::new(1),
+    };
+    while !has_instants(next, tz) {
+        next = next.succ_opt().unwrap();
     }
+    next
 }
 
 /// Checks every invariant of `starts` and `index` for one range; `Err`
@@ -151,19 +166,47 @@ fn check_range(
             bucket.as_str()
         );
     }
-    // Covered: no bucket longer than its size, the last one up to `to`.
+    // Covered: each bucket ends where the next day, week or month begins on
+    // the zone's clock, however much the clock moved inside it (Vostok went
+    // back 7 hours in 1994), and the last one holds the rest of the range.
     let mut ends: Vec<Timestamp> = starts[1..].to_vec();
     ends.push(to);
     for (i, (start, end)) in starts.iter().zip(&ends).enumerate() {
-        prop_assert!(
-            end.0 - start.0 <= longest(bucket),
-            "bucket {} of {} ({} in {}) is {} h long: the list stops before the range ends",
-            i,
-            starts.len(),
-            buckets::format_local(*start, tz),
-            tz.name(),
-            (end.0 - start.0) / HOUR
-        );
+        if bucket == Bucket::Hour {
+            // The clock reads a whole hour again within two hours, an offset
+            // change of part of an hour (Lord Howe) included.
+            prop_assert!(
+                end.0 - start.0 <= 2 * HOUR,
+                "hour bucket {} of {} ({} in {}) is {} min long",
+                i,
+                starts.len(),
+                buckets::format_local(*start, tz),
+                tz.name(),
+                (end.0 - start.0) / MIN
+            );
+            continue;
+        }
+        let next = next_bucket_date(buckets::local_date(*start, tz), bucket, tz);
+        if i + 1 < starts.len() {
+            prop_assert_eq!(
+                buckets::local_date(*end, tz),
+                next,
+                "bucket {} of {} ({} in {}) is not followed by the next {}",
+                i,
+                starts.len(),
+                buckets::format_local(*start, tz),
+                tz.name(),
+                bucket.as_str()
+            );
+        } else {
+            prop_assert!(
+                buckets::local_date(Timestamp(to.0 - 1), tz) < next,
+                "the last bucket ({} in {}) runs into {}: the list stops before the range ends",
+                buckets::format_local(*start, tz),
+                tz.name(),
+                next
+            );
+        }
     }
     let span = to.0 - from.0;
     let mut instants: Vec<Timestamp> = probes
@@ -298,6 +341,36 @@ fn prop_starts_cover_a_skipped_date() {
     let from = at("2011-12-28T12:00:00Z");
     let to = Timestamp(from.0 + 10 * DAY);
     check_range(from, to, tz, &[]).unwrap();
+}
+
+/// Antarctica/Vostok set its clock back 7 hours, from +07 to -00, as January
+/// 1994 ended: that month is 751 hours long, and a month range over it has
+/// one bucket per month all the same.
+#[test]
+fn prop_starts_cover_a_seven_hour_change_back() {
+    let tz: Tz = "Antarctica/Vostok".parse().unwrap();
+    let from = at("1993-08-20T00:00:00Z");
+    let to = Timestamp(from.0 + buckets::WEEK_MAX_MS + 1);
+    let starts = buckets::starts(from, to, tz, Bucket::Month);
+    let january = starts
+        .iter()
+        .position(|s| *s == at("1994-01-01T00:00:00+07:00"))
+        .expect("January 1994 starts at its local midnight");
+    assert_eq!(
+        starts[january + 1],
+        at("1994-02-01T00:00:00Z"),
+        "February 1994 starts at its local midnight"
+    );
+    check_range(from, to, tz, &[]).unwrap();
+}
+
+/// Africa/Monrovia moved from -00:44:30 to GMT at local midnight as 1972-01-07
+/// began, so that date's first instant is 00:44:30, not a whole minute.
+#[test]
+fn prop_day_start_on_a_change_of_seconds() {
+    let tz: Tz = "Africa/Monrovia".parse().unwrap();
+    let date = NaiveDate::from_ymd_opt(1972, 1, 7).unwrap();
+    assert_eq!(buckets::day_start(date, tz), at("1972-01-07T00:44:30Z"));
 }
 
 // --- plays and series ----------------------------------------------------------------
