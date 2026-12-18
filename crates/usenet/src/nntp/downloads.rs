@@ -10,9 +10,10 @@ use super::Need;
 /// Request slots shared by every provider pool of a [`Client`](super::Client). A freed
 /// slot goes to the most urgent [`Workload`] that waits (playback, then probes, then the
 /// download queue, then health checks), so background work never makes a stream wait
-/// behind it; requests already admitted run to completion. Within a workload the oldest
-/// request a read waits for ([`Need`]) goes first, then the oldest: a read at a new place
-/// does not wait behind what was asked for ahead of an old one.
+/// behind it; requests already admitted run to completion. Within playback and within
+/// probes the oldest request a read waits for ([`Need`]) goes first, then the oldest: a
+/// read at a new place does not wait behind what was asked for ahead of an old one. Nobody
+/// waits for the download queue and health checks, so each of these goes in the order asked.
 ///
 /// Playback's read-ahead holds only part of a pool's slots ([`Self::set_ahead`]): enough
 /// to keep its connections busy, so what is sent and cannot be taken back stays small.
@@ -41,6 +42,11 @@ impl Ask {
     /// Whether it counts as playback's read-ahead.
     fn ahead(&self) -> bool {
         self.workload == Workload::Stream && !self.need.is_now()
+    }
+
+    /// Whether older requests of its workload may be passed over for it: somebody waits.
+    fn goes_first(&self) -> bool {
+        matches!(self.workload, Workload::Stream | Workload::Probe) && self.need.is_now()
     }
 }
 
@@ -95,13 +101,13 @@ impl Lanes {
         !ask.ahead() || held == 0 || held + ask.weight <= cap
     }
 
-    /// The waiter of `lane` to serve next: the oldest a read waits for, else the oldest
-    /// with room in its pool's read-ahead.
+    /// The waiter of `lane` to serve next: the oldest that [goes first](Ask::goes_first),
+    /// else the oldest with room in its pool's read-ahead.
     fn next(&self, lane: Workload) -> Option<usize> {
         let waiting = &self.waiting[lane.lane()];
         waiting
             .iter()
-            .position(|waiter| waiter.ask.need.is_now())
+            .position(|waiter| waiter.ask.goes_first())
             .or_else(|| {
                 waiting
                     .iter()

@@ -85,3 +85,19 @@ async fn a_read_ahead_that_leaves_lets_the_queue_go_on() {
     drop(second);
     assert!((&mut queue).now_or_never().is_some());
 }
+
+/// Nobody waits for a download, so its read-ahead keeps its turn: a job that reads its
+/// files as a player would is not held back by one that asks for every article at once.
+#[tokio::test]
+async fn downloads_share_the_slots_in_the_order_they_asked() {
+    let downloads = Downloads::new(1, 0);
+    let pool = downloads.join(1);
+    let queue = |need: Need| ask(&downloads, pool, Workload::Queue, &need);
+    let held = queue(Need::now()).now_or_never().expect("the slot");
+    let (mut ahead, mut now) = (queue(Need::default()), queue(Need::now()));
+    assert!((&mut ahead).now_or_never().is_none());
+    assert!((&mut now).now_or_never().is_none());
+    drop(held);
+    assert!((&mut now).now_or_never().is_none());
+    assert!((&mut ahead).now_or_never().is_some(), "it asked first");
+}
