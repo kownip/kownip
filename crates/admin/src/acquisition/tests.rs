@@ -236,81 +236,136 @@ async fn indexer_refusals() {
     assert_eq!(code(&answer), "invalid_json");
 }
 
+/// An outside client keeps its own path mappings: they are saved and shown
+/// with the client, a client on the same host has its own (none here), a bad
+/// mapping is refused with its field, and a replace sets the whole list.
 #[tokio::test]
-async fn remote_path_mappings_are_kept() {
+async fn a_client_keeps_its_own_path_mappings() {
     let (app, _db) = app().await;
-    let uri = "/api/v1/admin/remote-path-mappings";
-    let (status, created) = call(
+    let uri = "/api/v1/admin/download-clients";
+    let mut body = sab("Mapped", 8080);
+    body["path_mappings"] = json!([
+        {"remote_path": " /downloads/ ", "local_path": "/mnt/dl"},
+        {"remote_path": "/downloads/tv", "local_path": "/mnt/tv"},
+    ]);
+    let (status, made) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let want = json!([
+        {"remote_path": "/downloads/", "local_path": "/mnt/dl"},
+        {"remote_path": "/downloads/tv", "local_path": "/mnt/tv"},
+    ]);
+    assert_eq!(made["path_mappings"], want, "{made}");
+    let id = made["id"].as_str().unwrap().to_string();
+    let item = format!("{uri}/{id}");
+    let (_, read) = call(&app, Method::GET, &item, None, ADMIN).await;
+    assert_eq!(read["path_mappings"], want, "{read}");
+
+    let (status, plain) = call(&app, Method::POST, uri, Some(sab("Plain", 8080)), ADMIN).await;
+    assert_eq!(status, StatusCode::CREATED, "{plain}");
+    assert_eq!(plain["path_mappings"], json!([]), "same host, its own list");
+
+    let hole = tempfile::tempdir().unwrap();
+    let folder = hole.path().to_str().unwrap();
+    let (status, blackhole) = call(
         &app,
         Method::POST,
         uri,
-        Some(json!({"host": " SAB.lan ", "remote_path": "/downloads/", "local_path": "/mnt/dl"})),
+        Some(json!({"name": "Hole", "kind": "usenet_blackhole",
+                    "watch_folder": folder, "completed_folder": folder})),
         ADMIN,
     )
     .await;
-    assert_eq!(status, StatusCode::CREATED, "{created}");
-    assert_eq!(created["host"], "SAB.lan");
-    let id = created["id"].as_str().unwrap().to_string();
+    assert_eq!(status, StatusCode::CREATED, "{blackhole}");
+    assert!(
+        blackhole.get("path_mappings").is_none(),
+        "a blackhole has none: {blackhole}"
+    );
 
-    // The same host (any case) and folder (with or without a slash) is taken.
-    let (status, body) = call(
-        &app,
-        Method::POST,
-        uri,
-        Some(json!({"host": "sab.LAN", "remote_path": "/downloads", "local_path": "/elsewhere"})),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(status, StatusCode::CONFLICT);
-    assert_eq!(code(&body), "path_mapping_taken");
-
-    for (body, field) in [
+    for (mappings, field) in [
         (
-            json!({"host": "", "remote_path": "/a", "local_path": "/b"}),
-            "host",
+            json!([{"remote_path": "", "local_path": "/b"}]),
+            "path_mappings.0.remote_path",
         ),
         (
-            json!({"host": "h", "remote_path": "", "local_path": "/b"}),
-            "remote_path",
+            json!([{"remote_path": "/a", "local_path": "relative/b"}]),
+            "path_mappings.0.local_path",
         ),
         (
-            json!({"host": "h", "remote_path": "/a", "local_path": "relative/b"}),
-            "local_path",
+            json!([
+                {"remote_path": "/a", "local_path": "/b"},
+                {"remote_path": "/a/", "local_path": "/c"},
+            ]),
+            "path_mappings.1.remote_path",
         ),
     ] {
-        let (status, answer) = call(&app, Method::POST, uri, Some(body.clone()), ADMIN).await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        assert_eq!(code(&answer), "invalid_path_mapping");
-        assert_eq!(answer["error"]["details"]["field"], field);
+        let mut bad = sab("Bad", 8080);
+        bad["path_mappings"] = mappings.clone();
+        let (status, answer) = call(&app, Method::POST, uri, Some(bad), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{mappings}");
+        assert_eq!(code(&answer), "invalid_path_mapping", "{answer}");
+        assert_eq!(answer["error"]["details"]["field"], field, "{answer}");
     }
 
-    let item = format!("{uri}/{id}");
-    let (status, changed) = call(
-        &app,
-        Method::PUT,
-        &item,
-        Some(json!({"host": "sab.lan", "remote_path": "/data", "local_path": "/mnt/data"})),
-        ADMIN,
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert_eq!(changed["remote_path"], "/data");
-    let (_, list) = call(&app, Method::GET, uri, None, ADMIN).await;
-    assert_eq!(list["items"].as_array().unwrap().len(), 1);
+    body["path_mappings"] = json!([]);
+    let (status, changed) = call(&app, Method::PUT, &item, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{changed}");
+    assert_eq!(
+        changed["path_mappings"],
+        json!([]),
+        "a replace sets the list"
+    );
+}
 
-    let (status, _) = call(&app, Method::DELETE, &item, None, ADMIN).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
-    let (status, _) = call(&app, Method::DELETE, &item, None, ADMIN).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-    let (status, _) = call(
+/// The test of an outside client maps the folders it reports through the
+/// mappings in the body, saved or not.
+#[tokio::test]
+async fn a_client_test_maps_the_output_folders_through_the_sent_mappings() {
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("mode") {
+        "version" => ok(r#"{"version": "4.3.0"}"#),
+        _ => ok(
+            r#"{"config": {"misc": {"complete_dir": "/downloads/complete"},
+                     "categories": [{"name": "kownip", "dir": "movies"}]}}"#,
+        ),
+    })
+    .await;
+    let (app, _db) = app().await;
+    let local = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(local.path().join("complete/movies")).unwrap();
+    let mut body = sab("SAB", fake.port);
+    body["path_mappings"] =
+        json!([{"remote_path": "/downloads", "local_path": local.path().to_str().unwrap()}]);
+    let (status, result) = call(
         &app,
-        Method::PUT,
-        &item,
-        Some(json!({"host": "h", "remote_path": "/a", "local_path": "/b"})),
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(body),
         ADMIN,
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(result["ok"], true, "{result}");
+    let dirs = result["output_dirs"].as_array().unwrap();
+    assert_eq!(dirs.len(), 1, "{result}");
+    assert_eq!(dirs[0]["remote"], "/downloads/complete/movies", "{result}");
+    assert_eq!(
+        dirs[0]["local"],
+        format!("{}/complete/movies", local.path().to_str().unwrap()),
+        "{result}"
+    );
+    assert_eq!(dirs[0]["readable"], true, "{result}");
+
+    let (_, unmapped) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-client-tests",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(
+        unmapped["output_dirs"][0]["local"], "/downloads/complete/movies",
+        "{unmapped}"
+    );
 }
 
 #[tokio::test]

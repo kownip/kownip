@@ -1,4 +1,4 @@
-/* The download clients and the remote path mappings (moss `docs/downloaders.md`). */
+/* The download clients; an outside client keeps its own path mappings (moss `docs/downloaders.md`). */
 import { api, pollWhile, type components } from '@kow/shared'
 import { acquisitionKeys } from './acquisitionKeys'
 import { useSaving } from '../useSaving'
@@ -11,8 +11,7 @@ export type ClientKind = DownloadClient['kind']
 export type DownloadClientInput = S['DownloadClientInput']
 export type DownloadClientTestResult = S['DownloadClientTestResult']
 export type DownloadItem = S['DownloadItem']
-export type RemotePathMapping = S['RemotePathMapping']
-export type RemotePathMappingInput = S['RemotePathMappingInput']
+export type PathMapping = S['PathMapping']
 export type ClientDependents = S['ClientDependents']
 /** What happens to library files that lose their source when a client is deleted or its provider changes: `keep`
     leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
@@ -27,13 +26,8 @@ const deleteClient = ({ client, dependents }: { client: string; dependents?: Dep
 /** The library files, films, episodes and open downloads that lose their source if the client goes or its provider changes. */
 const getClientDependents = (id: string) => api.get('/api/v1/admin/download-clients/{id}/dependents', { path: { id } })
 const testClient = (client: DownloadClientInput) => api.post('/api/v1/admin/download-client-tests', { body: client })
-const saveMapping = (body: RemotePathMappingInput, id?: string) =>
-  id ? api.put('/api/v1/admin/remote-path-mappings/{id}', { path: { id }, body }) : api.post('/api/v1/admin/remote-path-mappings', { body })
-const deleteMapping = (id: string) => api.delete('/api/v1/admin/remote-path-mappings/{id}', { path: { id } })
 
 export const useClients = (enabled = true) => useQuery({ queryKey: acquisitionKeys.clients, queryFn: () => api.get('/api/v1/admin/download-clients'), enabled })
-
-export const useMappings = () => useQuery({ queryKey: acquisitionKeys.mappings, queryFn: () => api.get('/api/v1/admin/remote-path-mappings') })
 
 /** The client's items, read live from the client; every 10 seconds while one downloads or is checked, else every minute. */
 export const useClientItems = (client: string | undefined) =>
@@ -55,11 +49,6 @@ export const useDeleteClient = () => useSaving(deleteClient, [acquisitionKeys.cl
 export const useCheckClientDependents = () => useMutation({ mutationFn: getClientDependents })
 
 export const useTestClient = () => useMutation({ mutationFn: testClient })
-
-export const useSaveMapping = () =>
-  useSaving(({ mapping, existing }: { mapping: RemotePathMappingInput; existing?: string }) => saveMapping(mapping, existing), [acquisitionKeys.mappings])
-
-export const useDeleteMapping = () => useSaving(deleteMapping, [acquisitionKeys.mappings])
 
 /** The client kinds, in the order the form lists them, with what each needs. `url` is the program's website. */
 export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet' | 'torrent'; url?: string; port?: number; folders?: boolean; builtin?: boolean; user?: boolean; secret: string }[] = [

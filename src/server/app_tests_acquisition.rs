@@ -68,7 +68,6 @@ async fn off_has_none_of_the_acquisition_routes() {
         "POST /api/v1/admin/indexer-tests",
         "GET /api/v1/admin/download-clients",
         "POST /api/v1/admin/download-clients",
-        "GET /api/v1/admin/remote-path-mappings",
         "POST /api/v1/admin/release-searches",
         "GET /api/v1/admin/grabs",
         "POST /api/v1/admin/grabs",

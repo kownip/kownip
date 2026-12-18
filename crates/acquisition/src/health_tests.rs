@@ -165,6 +165,7 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         on_import_failure: None,
         redownload_failed: None,
         tags: Vec::new(),
+        path_mappings: Vec::new(),
     }
 }
 

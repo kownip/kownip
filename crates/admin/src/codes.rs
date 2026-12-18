@@ -53,7 +53,6 @@ moss_platform::error_codes! {
     NOT_RUNNABLE = "not_runnable", CONFLICT, "The schedule starts no job; it is a listener such as the NFS export.";
     NOT_RUNNING = "not_running", CONFLICT, "The job is no longer active.";
     PAUSE_UNSUPPORTED = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
-    PATH_MAPPING_TAKEN = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     PROFILE_IN_USE = "profile_in_use", CONFLICT, "Titles, requests, libraries or the server default use the profile; delete it with `replacement` set to another profile. `details` has the counts.";
     PROFILE_NAME_TAKEN = "profile_name_taken", CONFLICT, "Another profile has that name.";
     TORRENT_CLIENT_EXISTS = "torrent_client_exists", CONFLICT, "A built-in torrent client already exists; there can be only one.";

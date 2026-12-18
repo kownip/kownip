@@ -13,15 +13,16 @@ const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
   secret_set: true, secret_problem: null as string | null, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
   watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, created_at: T, updated_at: T,
+  path_mappings: [{ remote_path: '/data', local_path: '/mnt/data' }] as { remote_path: string; local_path: string }[] | undefined,
 }
 
-/** moss's indexer, client, mapping, search, grab, blocklist and request routes, in memory. */
+/** moss's indexer, client, search, grab, blocklist and request routes, in memory. */
 type Dependents = { files: number; episodes: number; movies: number; open_grabs: number }
 const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs: 0 }
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; search?: Record<string, unknown>; indexerTest?: Record<string, unknown> } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; search?: Record<string, unknown>; indexerTest?: Record<string, unknown>; clientRefusal?: { code: string; message: string; details?: unknown } } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true, secret_problem: null as string | null,
@@ -35,7 +36,6 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     ...opts.indexer,
   }]
   const clients = [clientBase, ...extraClients.map((extra) => ({ ...clientBase, ...extra }))]
-  let mappings: { id: string; host: string; remote_path: string; local_path: string; created_at: string; updated_at: string }[] = []
   let requests = [{
     id: 'r1', user_id: 'u2', requested_by: 'Alice', metadata_id: 'm1', title: 'The Movie', year: 2021, kind: 'movie', library_id: 'l1', profile_id: 'p1', season: null, episodes: [],
     state: 'pending', reason: null, grab_id: null as string | null, approved_by: null, searched_at: null, created_at: T, updated_at: T,
@@ -96,6 +96,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
     if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
+    if (path.startsWith('/api/v1/admin/download-clients/') && method === 'PUT' && opts.clientRefusal) return json(400, { error: opts.clientRefusal })
     if (path.startsWith('/api/v1/admin/download-clients/') && (method === 'PUT' || method === 'DELETE') && opts.conflict && !url.includes('dependents=')) {
       return json(409, { error: { code: 'client_has_dependents', message: 'Library files stream from the download client.', details: opts.conflict } })
     }
@@ -107,11 +108,8 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       return json(200, { ...saved, ...body })
     }
     if (path === '/api/v1/admin/download-clients/c1/items') return json(200, { items: [{ id: 'n1', title: 'Some.Download', category: 'kownip', status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 1_000_000_000, eta_seconds: 60, output_path: null, local_path: null, message: null, seeding: false }] })
-    if (path === '/api/v1/admin/remote-path-mappings' && method === 'GET') return json(200, { items: mappings })
-    if (path === '/api/v1/admin/remote-path-mappings' && method === 'POST') {
-      const made = { ...body, id: 'm1', created_at: T, updated_at: T }
-      mappings = [...mappings, made]
-      return json(201, made)
+    if (path === '/api/v1/admin/download-client-tests') {
+      return json(200, { ok: true, version: '4.3.0', output_dirs: [{ remote: '/downloads/complete', local: '/downloads/complete', readable: false }] })
     }
     if (path === '/api/v1/admin/release-searches') {
       return json(200, {
@@ -279,27 +277,105 @@ test('shows a paused indexer, resumes it, and saves its limits', async () => {
   })
 })
 
-test('shows a client, its queue, and adds a path mapping', async () => {
+test('shows a client and its queue; path mappings are not a list of their own', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'External clients' })
+  const list = await screen.findByRole('list', { name: 'Download clients' })
   expect(within(list).getByText('sab.lan:8080')).toBeTruthy()
+  expect(screen.queryByRole('heading', { name: /path mappings/i })).toBeNull()
   fireEvent.click(within(list).getByRole('button', { name: 'Queue of SAB' }))
   expect(await screen.findByText('Some.Download')).toBeTruthy()
   expect(screen.getByText(/downloading · 2.0 GB · 1.0 GB left/)).toBeTruthy()
+})
 
-  const form = screen.getByRole('form', { name: 'Add a mapping' })
-  fireEvent.change(within(form).getByLabelText('Host'), { target: { value: 'sab.lan' } })
-  fireEvent.change(within(form).getByLabelText('Remote path'), { target: { value: '/downloads' } })
-  fireEvent.change(within(form).getByLabelText('Local path'), { target: { value: '/mnt/dl' } })
-  fireEvent.click(within(form).getByRole('button', { name: 'Add' }))
-  expect(await screen.findByText(/\/downloads → \/mnt\/dl/)).toBeTruthy()
-  expect(sent('POST', '/api/v1/admin/remote-path-mappings')[0]!.body).toEqual({ host: 'sab.lan', remote_path: '/downloads', local_path: '/mnt/dl' })
+describe("a client's path mappings", () => {
+  /** Opens the dialog of SAB on its Path mappings section. */
+  async function openPaths() {
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download clients' })
+    fireEvent.click(within(list).getByRole('button', { name: 'Edit SAB' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Edit SAB' }))
+    const form = within(panel.getByRole('form', { name: 'Edit SAB' }))
+    fireEvent.click(within(form.getByRole('tablist', { name: 'Sections' })).getByRole('tab', { name: /Path mappings/ }))
+    return { panel, shown: within(form.getByRole('tabpanel')) }
+  }
+  const add = (shown: ReturnType<typeof within>, remote: string, local: string) => {
+    fireEvent.change(shown.getByLabelText('Remote path'), { target: { value: remote } })
+    fireEvent.change(shown.getByLabelText('Local path'), { target: { value: local } })
+    fireEvent.click(shown.getByRole('button', { name: 'Add mapping' }))
+  }
+
+  test('adds and removes mappings, and Save sends the list with the client', async () => {
+    const { panel, shown } = await openPaths()
+    const mappings = within(shown.getByRole('list', { name: 'Path mappings' }))
+    expect(mappings.getByText('/data')).toBeTruthy()
+    expect(mappings.getByText('/mnt/data')).toBeTruthy()
+    expect((shown.getByRole('button', { name: 'Add mapping' }) as HTMLButtonElement).disabled).toBe(true)
+    add(shown, ' /downloads ', '/mnt/dl')
+    expect(mappings.getByText('/downloads')).toBeTruthy()
+    expect(shown.getByLabelText('Remote path')).toHaveProperty('value', '')
+    // Enter in a field adds the mapping; it does not save the client.
+    fireEvent.change(shown.getByLabelText('Remote path'), { target: { value: '/tv' } })
+    fireEvent.change(shown.getByLabelText('Local path'), { target: { value: '/mnt/tv' } })
+    fireEvent.keyDown(shown.getByLabelText('Local path'), { key: 'Enter' })
+    expect(mappings.getByText('/mnt/tv')).toBeTruthy()
+    expect(sent('PUT', '/api/v1/admin/download-clients/c1')).toHaveLength(0)
+    fireEvent.click(shown.getByRole('button', { name: 'Remove the mapping of /data' }))
+    expect(mappings.queryByText('/data')).toBeNull()
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c1')).toHaveLength(1))
+    expect(sent('PUT', '/api/v1/admin/download-clients/c1')[0]!.body.path_mappings).toEqual([
+      { remote_path: '/downloads', local_path: '/mnt/dl' },
+      { remote_path: '/tv', local_path: '/mnt/tv' },
+    ])
+  })
+
+  test('Test sends the mappings that are not saved yet, and an unreadable folder points at them', async () => {
+    const { panel, shown } = await openPaths()
+    add(shown, '/downloads', '/mnt/dl')
+    fireEvent.click(panel.getByRole('button', { name: 'Test' }))
+    await waitFor(() => expect(sent('POST', '/api/v1/admin/download-client-tests')).toHaveLength(1))
+    expect(sent('POST', '/api/v1/admin/download-client-tests')[0]!.body).toMatchObject({
+      id: 'c1',
+      path_mappings: [{ remote_path: '/data', local_path: '/mnt/data' }, { remote_path: '/downloads', local_path: '/mnt/dl' }],
+    })
+    expect(await panel.findByText(/kownip cannot read it; map the folder in Path mappings/)).toBeTruthy()
+  })
+
+  test('a refused mapping opens the Path mappings section with the reason', async () => {
+    server = fakeServer([], [], [], { clientRefusal: { code: 'invalid_path_mapping', message: 'path_mappings.0.local_path must be an absolute path', details: { field: 'path_mappings.0.local_path' } } })
+    vi.stubGlobal('fetch', server.fetcher)
+    renderPage('/download/clients')
+    const list = await screen.findByRole('list', { name: 'Download clients' })
+    fireEvent.click(within(list).getByRole('button', { name: 'Edit SAB' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Edit SAB' }))
+    const form = within(panel.getByRole('form', { name: 'Edit SAB' }))
+    expect(within(form.getByRole('tablist', { name: 'Sections' })).getByRole('tab', { name: 'Connection' })).toHaveProperty('ariaSelected', 'true')
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    const tab = await within(form.getByRole('tablist', { name: 'Sections' })).findByRole('tab', { name: /Path mappings/ })
+    await waitFor(() => expect(tab).toHaveProperty('ariaSelected', 'true'))
+    expect(within(form.getByRole('tabpanel')).getByRole('alert').textContent).toBe('path_mappings.0.local_path must be an absolute path')
+  })
+
+  test('a blackhole has no Path mappings section and sends none', async () => {
+    renderPage('/download/clients')
+    fireEvent.click(await screen.findByRole('button', { name: 'Add client' }))
+    const panel = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
+    fireEvent.click(panel.getByRole('radio', { name: 'Torrent blackhole' }))
+    fireEvent.click(panel.getByRole('button', { name: 'Next' }))
+    const tabs = within(panel.getByRole('tablist', { name: 'Sections' }))
+    expect(tabs.getByRole('tab', { name: 'Folders' })).toBeTruthy()
+    expect(tabs.queryByRole('tab', { name: /Path mappings/ })).toBeNull()
+    fireEvent.change(panel.getByLabelText('Watch folder'), { target: { value: '/watch' } })
+    fireEvent.change(panel.getByLabelText('Completed folder'), { target: { value: '/done' } })
+    fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(sent('POST', '/api/v1/admin/download-clients')).toHaveLength(1))
+    expect(sent('POST', '/api/v1/admin/download-clients')[0]!.body).not.toHaveProperty('path_mappings')
+  })
 })
 
 test('selects an engine, edits its settings, and keeps a custom name when changing engines', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'External clients' })
-  fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add client' }))
   const form = within(await screen.findByRole('form', { name: 'Add Download Client' }))
   const panel = within(screen.getByRole('dialog', { name: 'Add Download Client' }))
   const button = (name: string) => panel.getByRole('button', { name })
@@ -384,8 +460,7 @@ test('selects an engine, edits its settings, and keeps a custom name when changi
 
 test('saves a new external client under the name of its engine', async () => {
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'External clients' })
-  fireEvent.click(within(list).getByRole('button', { name: /Add download client/ }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Add client' }))
   const panel = within(await screen.findByRole('dialog', { name: 'Add Download Client' }))
   fireEvent.click(panel.getByRole('radio', { name: 'qBittorrent' }))
   fireEvent.click(panel.getByRole('button', { name: 'Next' }))
@@ -399,7 +474,7 @@ test('an external client keeps its tags when it is saved again', async () => {
   server = fakeServer([{ id: 'c3', name: 'Qbit', kind: 'qbittorrent', host: 'qbit.lan', tags: ['anime'] }], [], [])
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download/clients')
-  const list = await screen.findByRole('list', { name: 'External clients' })
+  const list = await screen.findByRole('list', { name: 'Download clients' })
   fireEvent.click(within(list).getByRole('button', { name: 'Edit Qbit' }))
   fireEvent.click(within(await screen.findByRole('dialog', { name: 'Edit Qbit' })).getByRole('button', { name: 'Save' }))
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/download-clients/c3')).toHaveLength(1))
@@ -783,7 +858,7 @@ describe('a client that library files stream from', () => {
   }
   const edit = async () => {
     renderPage('/download/clients')
-    const list = await screen.findByRole('list', { name: 'External clients' })
+    const list = await screen.findByRole('list', { name: 'Download clients' })
     fireEvent.click(within(list).getByRole('button', { name: 'Edit News' }))
     return within(await screen.findByRole('dialog', { name: 'Edit News' }))
   }

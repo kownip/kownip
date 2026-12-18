@@ -1,5 +1,5 @@
 /* The Download page: what is downloading now (the queue), and its other pages under one tab strip: History,
-   Blocklist, Indexers and Clients (kownip's own downloaders, the other programs and the remote path mappings). */
+   Blocklist, Indexers and Clients (kownip's own downloaders and the other programs). */
 import { useSearchParams } from 'react-router'
 import { SettingsTabs, tabPanelId, usePhoneLayout, PageHeader } from '@kow/shared'
 import { DOWNLOAD_PATH, DOWNLOAD_VIEWS } from '../components/navItems'

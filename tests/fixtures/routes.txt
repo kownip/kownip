@@ -19,7 +19,6 @@ DELETE /api/v1/admin/oidc/clients/{id} admin
 DELETE /api/v1/admin/oidc/clients/{id}/secrets/{secret_id} admin
 DELETE /api/v1/admin/qualities/{key} admin
 DELETE /api/v1/admin/quality-profiles/{id} admin
-DELETE /api/v1/admin/remote-path-mappings/{id} admin
 DELETE /api/v1/admin/segments/files/{id}/{kind} admin
 DELETE /api/v1/admin/series/{id} admin
 DELETE /api/v1/admin/sign-in-approvals/{user_id} admin
@@ -86,7 +85,6 @@ GET /api/v1/admin/quality-profiles admin
 GET /api/v1/admin/quality-profiles/{id} admin
 GET /api/v1/admin/queue admin
 GET /api/v1/admin/queue/logs/stream admin
-GET /api/v1/admin/remote-path-mappings admin
 GET /api/v1/admin/schedules admin
 GET /api/v1/admin/search admin
 GET /api/v1/admin/segments/files/{id} admin
@@ -227,7 +225,6 @@ POST /api/v1/admin/oidc/clients/{id}/secrets admin
 POST /api/v1/admin/oidc/keys/rotate admin
 POST /api/v1/admin/quality-profiles admin
 POST /api/v1/admin/release-searches admin
-POST /api/v1/admin/remote-path-mappings admin
 POST /api/v1/admin/requests/{id}/approve admin
 POST /api/v1/admin/requests/{id}/decline admin
 POST /api/v1/admin/requests/{id}/search admin
@@ -291,7 +288,6 @@ PUT /api/v1/admin/oidc/clients/{id} admin
 PUT /api/v1/admin/qualities/{key} admin
 PUT /api/v1/admin/qualities/{key}/title admin
 PUT /api/v1/admin/quality-profiles/{id} admin
-PUT /api/v1/admin/remote-path-mappings/{id} admin
 PUT /api/v1/admin/segments/files/{id}/{kind} admin
 PUT /api/v1/admin/segments/scope/libraries/{id} admin
 PUT /api/v1/admin/segments/scope/series/{id} admin

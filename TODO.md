@@ -5,6 +5,12 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **PM. Path mappings per download client** (owner, 2026-12-17). Remote path mappings move from one global list
+  keyed by host into each outside client's settings (`path_mappings` in the client body, edited in the client modal).
+  Migration 0011 copies each mapping onto every client with its host and drops `remote_path_mappings`; the
+  `/admin/remote-path-mappings` routes and the Clients tab panel go. Gate: `make check`, the migration test, kow checks.
+  Branch: kownip/client-path-mappings, worktree: /Users/littlerandom/.worktrees/kownip-server/client-path-mappings
+
 - [ ] **TW. Title page hero: full height on ultrawide, scaled like Home** (2026-12-16). At 21:9 the title's art runs
   from the window's top to its bottom, then fades; the hero's text and buttons zoom by `--window-scale` as Home's do.
   Gate: kow checks, verify-kownip `ultrawide`.

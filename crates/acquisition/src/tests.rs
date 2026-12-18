@@ -409,6 +409,7 @@ mod grabs {
             on_import_failure: None,
             redownload_failed: None,
             tags: Vec::new(),
+            path_mappings: Vec::new(),
         }
     }
 
@@ -562,7 +563,7 @@ mod imports {
 
     use super::*;
     use crate::blocklist::Blocklist;
-    use crate::clients::model::{ClientSettings, MappingSettings};
+    use crate::clients::model::ClientSettings;
     use crate::grab::{state, GrabRecord, GrabStore};
     use crate::import::{
         ImportError, Importer, Libraries, LibraryRoot, ScanTrigger, Target, TargetEpisode,
@@ -1156,7 +1157,17 @@ mod imports {
             on_import_failure: None,
             redownload_failed: None,
             tags: Vec::new(),
+            path_mappings: Vec::new(),
         }
+    }
+
+    /// `settings` with the client's `/downloads` mapped to `local`.
+    fn mapped(mut settings: ClientSettings, local: &Path) -> ClientSettings {
+        settings.path_mappings = vec![moss_download::PathMapping {
+            remote_path: "/downloads".into(),
+            local_path: local.to_str().unwrap().into(),
+        }];
+        settings
     }
 
     fn grab(id: &str, client: Option<&str>, item: &str, title: &str) -> GrabRecord {
@@ -1213,20 +1224,8 @@ mod imports {
         clients
             .create_client(
                 "c0",
-                &sab_client(fake.port),
+                &mapped(sab_client(fake.port), i.downloads.path()),
                 &Secret::new("k"),
-                Timestamp::now(),
-            )
-            .await
-            .unwrap();
-        clients
-            .create_mapping(
-                "m0",
-                &MappingSettings {
-                    host: "127.0.0.1".into(),
-                    remote_path: "/downloads".into(),
-                    local_path: i.downloads.path().to_str().unwrap().into(),
-                },
                 Timestamp::now(),
             )
             .await
@@ -1294,6 +1293,69 @@ mod imports {
         }
         assert_eq!(get("g_gone").await.state, state::LOST);
         assert_eq!(get("g_busy").await.state, state::DOWNLOADING, "still seen");
+    }
+
+    /// A client's path mappings are its own: a mapping of another client on
+    /// the same host does not map this client's paths, so its download is
+    /// looked for where the client reports it.
+    #[tokio::test]
+    async fn a_mapping_of_one_client_does_not_map_another_on_the_same_host() {
+        let fake = FakeHttp::start(|seen: &Seen| match (seen.q("mode"), seen.q("name")) {
+            (_, "delete") => ok(r#"{"status": true}"#),
+            ("history", _) => ok(r#"{"history": {"slots": [
+                {"nzo_id": "n_done", "name": "Done", "category": "kownip", "status": "Completed",
+                 "bytes": 4000, "storage": "/downloads/complete/The.Movie.2021.1080p.WEB-DL.H.264-GRP"}]}}"#),
+            _ => ok(r#"{"queue": {"paused": false, "slots": []}}"#),
+        })
+        .await;
+        let i = setup().await;
+        write(
+            &i.downloads
+                .path()
+                .join("complete")
+                .join(MOVIE_RELEASE)
+                .join("movie.mkv"),
+            4000,
+        );
+        let clients = IndexerStore::new(i.db.db().clone());
+        let mut other = mapped(sab_client(fake.port), i.downloads.path());
+        other.name = "SAB with a mapping".into();
+        clients
+            .create_client("c_mapped", &other, &Secret::new("k"), Timestamp::now())
+            .await
+            .unwrap();
+        clients
+            .create_client(
+                "c_plain",
+                &sab_client(fake.port),
+                &Secret::new("k"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        let grabs = GrabStore::new(i.db.db().clone());
+        grabs
+            .insert(&grab("g1", Some("c_plain"), "n_done", MOVIE_RELEASE))
+            .await
+            .unwrap();
+        let poller = Poller::new(
+            grabs.clone(),
+            clients,
+            Blocklist::new(i.db.db().clone()),
+            i.importer.clone(),
+            crate::poll::PollWaker::default(),
+        );
+
+        let report = poller.poll_once().await;
+        assert_eq!(report.imported, 0, "{report:?}");
+        let stored = grabs.get("g1").await.unwrap().unwrap();
+        assert_eq!(stored.state, state::IMPORT_FAILED);
+        let message = stored.message.unwrap();
+        assert!(
+            message.contains("/downloads/complete/The.Movie.2021"),
+            "looked for at the path the client reports: {message}"
+        );
+        assert!(files_under(i.movies.path()).is_empty());
     }
 
     /// A grab is looked for in the category it was sent with: renaming the
@@ -1396,22 +1458,10 @@ mod imports {
         .await
         .unwrap();
         let clients = IndexerStore::new(i.db.db().clone());
-        let mut settings = sab_client(fake.port);
+        let mut settings = mapped(sab_client(fake.port), i.downloads.path());
         settings.on_import_failure = on_import_failure;
         clients
             .create_client("c0", &settings, &Secret::new("k"), Timestamp::now())
-            .await
-            .unwrap();
-        clients
-            .create_mapping(
-                "m0",
-                &MappingSettings {
-                    host: "127.0.0.1".into(),
-                    remote_path: "/downloads".into(),
-                    local_path: i.downloads.path().to_str().unwrap().into(),
-                },
-                Timestamp::now(),
-            )
             .await
             .unwrap();
         let grabs = GrabStore::new(i.db.db().clone());
@@ -2062,6 +2112,7 @@ mod request_flow {
                     on_import_failure: None,
                     redownload_failed: None,
                     tags: Vec::new(),
+                    path_mappings: Vec::new(),
                 },
                 &Secret::new("k"),
                 Timestamp::now(),
@@ -2307,6 +2358,7 @@ mod request_flow {
                     on_import_failure: None,
                     redownload_failed: None,
                     tags: tags.iter().map(|t| t.to_string()).collect(),
+                    path_mappings: Vec::new(),
                 },
                 &Secret::new("k"),
                 Timestamp::now(),

@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 use moss_download::engine_usenet::Server;
 use moss_download::indexer::{check_base_url, Feed, IndexerKind};
 use moss_download::{
-    ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
+    ClientKind, Connection, OnImportFailure, OnUnhealthy, PathMapping, Repair, Verify,
+    DEFAULT_CATEGORY,
 };
 
 use super::downloader::{self, Pause};
@@ -242,6 +243,10 @@ pub struct ClientSettings {
     /// shares one with the title (`acquisition::tags`).
     #[serde(default)]
     pub tags: Vec<String>,
+    /// Outside clients: the folders the client reports, as kownip sees them
+    /// ([`moss_download::map_path`]).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub path_mappings: Vec<PathMapping>,
 }
 
 /// A built-in client's mode, set when it is made.
@@ -470,18 +475,6 @@ pub fn default_idle_connections(connections: u32) -> u32 {
     DEFAULT_IDLE_CONNECTIONS.min(connections)
 }
 
-/// A remote path mapping.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MappingSettings {
-    /// The client's host, as set on the client.
-    pub host: String,
-    /// The folder as the client reports it.
-    pub remote_path: String,
-    /// The same folder as moss sees it (absolute).
-    pub local_path: String,
-}
-
 /// The body of an indexer create, replace or test.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -590,6 +583,18 @@ pub struct ClientInput {
     redownload_failed: Option<bool>,
     #[serde(default)]
     tags: Vec<String>,
+    #[serde(default)]
+    path_mappings: Vec<PathMappingInput>,
+}
+
+/// One path mapping of an outside client, as sent.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PathMappingInput {
+    #[serde(default)]
+    remote_path: String,
+    #[serde(default)]
+    local_path: String,
 }
 
 /// One account of a built-in Usenet client, as sent.
@@ -837,6 +842,8 @@ impl IndexerInput {
 
 /// The most accounts one built-in Usenet client holds.
 pub const MAX_ACCOUNTS: usize = 20;
+/// The most path mappings a client has.
+pub const MAX_PATH_MAPPINGS: usize = 50;
 /// The most connections one account opens.
 pub const MAX_CONNECTIONS: i64 = 200;
 /// The highest account priority (0 is the primary).
@@ -1143,6 +1150,10 @@ impl ClientInput {
         } else {
             category
         };
+        if (builtin || blackhole) && !self.path_mappings.is_empty() {
+            return Err(not_for_kind("path_mappings", kind));
+        }
+        let path_mappings = check_path_mappings(&self.path_mappings)?;
 
         // What each kind and mode takes.
         let on_demand_usenet = usenet && mode == Some(Mode::OnDemand);
@@ -1250,6 +1261,7 @@ impl ClientInput {
             on_import_failure,
             redownload_failed: Some(self.redownload_failed.unwrap_or(true)),
             tags: crate::tags::check(CODE, "tags", &self.tags)?,
+            path_mappings,
         };
         Ok((settings, secret))
     }
@@ -1308,25 +1320,60 @@ impl ClientInput {
     }
 }
 
-impl MappingSettings {
-    /// The checked, trimmed mapping.
-    pub fn check(&self) -> Result<MappingSettings, api::Error> {
-        const CODE: ErrorCode = crate::codes::INVALID_PATH_MAPPING;
-        let host = text(CODE, "host", &self.host, 253, true)?;
-        let remote_path = text(CODE, "remote_path", &self.remote_path, MAX_TEXT, true)?;
-        let local_path = text(CODE, "local_path", &self.local_path, MAX_TEXT, true)?;
+/// The checked, trimmed path mappings of an outside client, in the order
+/// sent. A remote folder is listed once (trailing `/` and `\` do not count),
+/// and a local folder is absolute.
+fn check_path_mappings(list: &[PathMappingInput]) -> Result<Vec<PathMapping>, api::Error> {
+    const CODE: ErrorCode = crate::codes::INVALID_PATH_MAPPING;
+    if list.len() > MAX_PATH_MAPPINGS {
+        return Err(Invalid::new("path_mappings", Expected::List, Got::TooLong)
+            .max(MAX_PATH_MAPPINGS)
+            .error(
+                CODE,
+                format!("a client has at most {MAX_PATH_MAPPINGS} path mappings"),
+            ));
+    }
+    let folder = |path: &str| path.trim_end_matches(['/', '\\']).to_string();
+    let mut mappings: Vec<PathMapping> = Vec::with_capacity(list.len());
+    for (i, input) in list.iter().enumerate() {
+        let field = |name: &str| format!("path_mappings.{i}.{name}");
+        let remote_path = text(
+            CODE,
+            &field("remote_path"),
+            &input.remote_path,
+            MAX_TEXT,
+            true,
+        )?;
+        let local_path = text(
+            CODE,
+            &field("local_path"),
+            &input.local_path,
+            MAX_TEXT,
+            true,
+        )?;
         if !std::path::Path::new(&local_path).is_absolute() {
             return Err(
-                Invalid::new("local_path", Expected::AbsolutePath, Got::Malformed)
-                    .error(CODE, "local_path must be an absolute path"),
+                Invalid::new(field("local_path"), Expected::AbsolutePath, Got::Malformed).error(
+                    CODE,
+                    format!("{} must be an absolute path", field("local_path")),
+                ),
             );
         }
-        Ok(MappingSettings {
-            host,
+        if mappings
+            .iter()
+            .any(|m| folder(&m.remote_path) == folder(&remote_path))
+        {
+            return Err(
+                Invalid::new(field("remote_path"), Expected::String, Got::Invalid)
+                    .error(CODE, format!("{} is mapped twice", field("remote_path"))),
+            );
+        }
+        mappings.push(PathMapping {
             remote_path,
             local_path,
-        })
+        });
     }
+    Ok(mappings)
 }
 
 #[cfg(test)]

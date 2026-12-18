@@ -46,7 +46,7 @@ use thiserror::Error;
 use moss_platform::secrets::Secret;
 use moss_release::Protocol;
 
-pub use paths::{map_path, RemotePathMapping};
+pub use paths::{map_path, PathMapping};
 pub use torrent_file::{info_hash_of_file, info_hash_of_magnet};
 
 /// The category moss files its downloads under when none is set.
