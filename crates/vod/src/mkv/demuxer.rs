@@ -206,6 +206,9 @@ pub struct CueIndex {
     pub duration: u64,
     /// The Segment payload size (the clusters plus the metadata sections).
     pub segment_size: u64,
+    /// Where the Segment ends in the file: a file shorter than this was cut
+    /// off (or is still being written).
+    pub segment_end: u64,
     /// Cue times of the first video track (or `times` when no video track
     /// has cues), sorted and deduplicated, in `timescale` ticks.
     pub key_times: Vec<u64>,
@@ -282,6 +285,10 @@ impl Demuxer {
             timescale: md.timescale,
             duration: md.duration,
             segment_size: md.layout.segment_size,
+            segment_end: md
+                .layout
+                .position_reference
+                .saturating_add(md.layout.segment_size),
             key_times,
             times,
         })

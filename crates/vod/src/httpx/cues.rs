@@ -41,6 +41,13 @@
 //! - Durations come from the Info element, not the frame tables; the segment
 //!   count and the last segment's length can differ by a few milliseconds,
 //!   and the init segments carry the Info durations and a 0 esds bitrate.
+//!   A transcode's count must not: the encoder writes no segment that no
+//!   frame starts in, and the Info duration can end just past a boundary. So
+//!   the probe reads the end of the file for each track's last frame
+//!   (`MkvLazy::measure_last_frames`), the media server stores it with the
+//!   probe, and a load to serve reads it back (`Engine::set_stored_probe`) for
+//!   `transcode_total_millis`. A file probed before that counts from the Info
+//!   duration.
 //! - The I-frames playlist needs every key frame: it answers 400.
 //! - Embedded subtitles live in the clusters, so none is read at load. The
 //!   manifests and the subtitle playlists offer every text track (SRT,
@@ -644,6 +651,77 @@ impl MkvLazy {
         Ok(self.timeline.get().expect("timeline was just set"))
     }
 
+    /// Measure where the last frame of each video and audio track of
+    /// `tracks` (this asset's frameless tracks) starts, into
+    /// `media::Track::last_frame`: the transcode grid counts its segments from
+    /// it ([`super::transcode_total_millis`]), as the Info duration can end
+    /// past a segment boundary that no frame reaches. A probe measures it and
+    /// the media server stores it with the probe.
+    ///
+    /// It reads the clusters of the last cue interval to the end of the file,
+    /// then, for a track with no frame there (an audio track that ends early),
+    /// earlier spans of cue intervals, each twice as long as the one before,
+    /// until every track has a frame; a track with none in the whole file is
+    /// `NoFrames`. The time is the block's own (the raw cluster timeline),
+    /// which is the source's own timeline of a Matroska track.
+    ///
+    /// A file shorter than its Segment (cut off, or still being written), or
+    /// a read that fails, is an error: nothing is measured.
+    pub fn measure_last_frames(
+        &self,
+        counters: &ReadCounters,
+        file: &dyn File,
+        tracks: &mut [media::Track],
+    ) -> Result<()> {
+        let size = file.size().max(0) as u64;
+        if size < self.cues.segment_end {
+            return Err(super::source_failed(
+                format!(
+                    "the file is {size} bytes, shorter than its Matroska Segment ({} bytes): \
+                     it was cut off",
+                    self.cues.segment_end
+                ),
+                None,
+            ));
+        }
+        let mut missing: Vec<usize> = (0..tracks.len()).filter(|&i| av(&tracks[i])).collect();
+        let times = &self.cues.times;
+        // The span read is `[times[lo], times[hi])`; `hi == times.len()` reads
+        // to the end of the file.
+        let mut hi = times.len();
+        let mut span = 1usize;
+        while !missing.is_empty() {
+            let lo = hi.saturating_sub(span);
+            let start = if lo == 0 { 0 } else { times[lo] };
+            let end = times.get(hi).copied().unwrap_or(u64::MAX);
+            let mut r = reader(counters, file);
+            let window = crate::mkv::Demuxer
+                .read_cue_window(self.base.as_ref(), &mut r, start, end, size, None, true)
+                .map_err(super::map_demuxer_error)?;
+            let mut left = Vec::with_capacity(missing.len());
+            for i in missing {
+                let min = window.min_pts_delays.get(i).copied().unwrap_or(0);
+                match window.tracks.get(i) {
+                    Some(raw) if !raw.frames.is_empty() => {
+                        let start = raw_last_start(raw, min)?;
+                        tracks[i].last_frame = Some(media::LastFrame::Starts(start));
+                    }
+                    _ => left.push(i),
+                }
+            }
+            missing = left;
+            if lo == 0 {
+                break;
+            }
+            hi = lo;
+            span = span.saturating_mul(2);
+        }
+        for i in missing {
+            tracks[i].last_frame = Some(media::LastFrame::NoFrames);
+        }
+        Ok(())
+    }
+
     /// Claim the subtitle build: true when the caller must run
     /// [`MkvLazy::build_subtitles`] and hand the result to
     /// [`MkvLazy::finish_subtitles`]; false when the tracks are built or a
@@ -1204,6 +1282,30 @@ impl MkvLazy {
         };
         Ok((segment, found, bytes))
     }
+}
+
+/// Where the frame of a raw window track (`read_cue_window` with `raw` and no
+/// pinned minimum) that presents last starts, in the track's ticks: a
+/// frame's raw presentation time, the block's timestamp, is its decode time
+/// plus its delay plus `min`, the delay the window took off every frame (see
+/// [`KeyBounds::of`]). The track has frames; a time that does not fit an
+/// `i64` comes from a broken file: a bad-data error.
+fn raw_last_start(raw: &media::Track, min: i64) -> Result<i64> {
+    let mut dts = i128::from(raw.first_frame_time_offset);
+    let mut last = i128::MIN;
+    for f in &raw.frames {
+        last = last.max(dts + i128::from(f.pts_delay as i32) + i128::from(min));
+        dts += i128::from(f.duration);
+    }
+    i64::try_from(last).map_err(|_| {
+        super::map_demuxer_error(crate::error::Error::wrap(
+            format!(
+                "mkv window: the last frame's time overflows: {}",
+                *crate::mkv::ERR_BAD_DATA
+            ),
+            &crate::mkv::ERR_BAD_DATA,
+        ))
+    })
 }
 
 /// A raw cue time (ticks of `scale`) on the key-frame grid, in ms: plus the

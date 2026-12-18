@@ -2154,9 +2154,11 @@ fn new_vod_engine(
     } else {
         moss_vodengine::IndexDialect::Sqlite
     };
-    let locator = local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
-        .map_err(|e| format!("app: vod engine: {e}"))?;
-    let source = Arc::new(local::new(Arc::new(locator)).with_opener(opener))
+    let locator = Arc::new(
+        local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
+            .map_err(|e| format!("app: vod engine: {e}"))?,
+    );
+    let source = Arc::new(local::new(locator.clone()).with_opener(opener))
         as Arc<dyn moss_vodengine::Source>;
     let open = |ffmpeg_path: &str| {
         moss_vodengine::adapter::open_engine(moss_vodengine::adapter::EngineOptions {
@@ -2179,6 +2181,7 @@ fn new_vod_engine(
                 ..moss_vodengine::TranscodeOptions::default()
             },
             authorizer: None,
+            probe_store: Some(locator.clone()),
         })
     };
     match open(&cfg.ffmpeg_path) {

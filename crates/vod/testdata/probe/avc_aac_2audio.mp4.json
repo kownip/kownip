@@ -15,6 +15,12 @@
       "language": "und",
       "default": true,
       "duration_ms": 12000,
+      "last_frame_start": {
+        "at": {
+          "ticks": 183808,
+          "timescale": 15360
+        }
+      },
       "bitrate_bps": 2001238,
       "video": {
         "width": 640,
@@ -32,6 +38,12 @@
       "language": "eng",
       "default": true,
       "duration_ms": 12021,
+      "last_frame_start": {
+        "at": {
+          "ticks": 575488,
+          "timescale": 48000
+        }
+      },
       "bitrate_bps": 127531,
       "audio": {
         "channels": 1,
@@ -48,6 +60,12 @@
       "language": "deu",
       "default": false,
       "duration_ms": 12021,
+      "last_frame_start": {
+        "at": {
+          "ticks": 575488,
+          "timescale": 48000
+        }
+      },
       "bitrate_bps": 96242,
       "audio": {
         "channels": 1,

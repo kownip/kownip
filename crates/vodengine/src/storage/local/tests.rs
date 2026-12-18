@@ -142,3 +142,57 @@ fn the_database_locator_returns_on_demand_streams() {
         })
     );
 }
+
+/// vod reads back the probe the scan stored (`video_file_media`): the JSON
+/// of its own `MediaInfo`, with each track's last frame. A file with no
+/// stored probe has none; a stored probe that is not a `MediaInfo` is an
+/// error, not a probe without last frames.
+#[test]
+fn the_database_locator_reads_back_stored_probes() {
+    use vod::api::{LastFrameStart, MediaInfo, ProbeStore, Track};
+    let (_dir, dsn) = locator_database();
+    let stored = MediaInfo {
+        version: "v1".into(),
+        tracks: vec![
+            Track {
+                index: 0,
+                track_type: "video".into(),
+                last_frame_start: Some(LastFrameStart::At {
+                    ticks: 15917,
+                    timescale: 1000,
+                }),
+                ..Track::default()
+            },
+            Track {
+                index: 1,
+                track_type: "audio".into(),
+                last_frame_start: Some(LastFrameStart::NoFrames),
+                ..Track::default()
+            },
+        ],
+        ..MediaInfo::default()
+    };
+    let conn = rusqlite::Connection::open(&dsn).expect("open");
+    conn.execute_batch(
+        "CREATE TABLE video_file_media (file_id TEXT PRIMARY KEY, media_info TEXT NOT NULL);",
+    )
+    .expect("schema");
+    for (id, json) in [
+        ("a", serde_json::to_string(&stored).expect("encode")),
+        ("t", "not json".to_string()),
+    ] {
+        conn.execute(
+            "INSERT INTO video_file_media (file_id, media_info) VALUES (?1, ?2)",
+            rusqlite::params![id, json],
+        )
+        .expect("insert");
+    }
+    let locator = DbLocator::new("sqlite", &dsn).expect("locator");
+    assert_eq!(
+        locator.get(&Id::new("a")).expect("stored probe"),
+        Some(stored)
+    );
+    assert_eq!(locator.get(&Id::new("u")).expect("no probe"), None);
+    let error = locator.get(&Id::new("t")).expect_err("a broken probe");
+    assert!(error.to_string().contains("stored probe"), "{error}");
+}

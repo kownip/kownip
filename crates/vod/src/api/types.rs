@@ -57,11 +57,32 @@ pub struct Track {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub raw_subtitle: String,
     pub duration_ms: u64,
+    /// Where the track's last frame starts, exactly: a video or audio track's
+    /// end as the encoder sees it, which a transcode counts its segments from
+    /// (`duration_ms` can end past a segment boundary that no frame reaches).
+    /// Absent for a subtitle track, and in a probe stored before it was
+    /// measured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub last_frame_start: Option<LastFrameStart>,
     pub bitrate_bps: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video: Option<VideoInfo>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audio: Option<AudioInfo>,
+}
+
+/// [`Track::last_frame_start`]. JSON: `"none"`, or
+/// `{"at": {"ticks": 15917, "timescale": 1000}}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LastFrameStart {
+    /// The track has no frame.
+    #[serde(rename = "none")]
+    NoFrames,
+    /// The frame that presents last starts `ticks / timescale` seconds into
+    /// the source's own timeline (what a decoder reads; for Matroska the
+    /// block's timestamp, for MP4 its composition time after the edit list).
+    At { ticks: i64, timescale: u32 },
 }
 
 fn is_false(b: &bool) -> bool {

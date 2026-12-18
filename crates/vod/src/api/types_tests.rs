@@ -81,3 +81,29 @@ fn full_media_info() -> MediaInfo {
         extra: Some(Extra::default()),
     }
 }
+
+/// `last_frame_start` is absent when not measured, `"none"` for a track with
+/// no frame, and exact ticks with their timescale otherwise; a probe stored
+/// before the field existed reads back without it.
+#[test]
+fn last_frame_start_json() {
+    let mut track = Track::default();
+    assert!(!object(&track).contains_key("last_frame_start"));
+    track.last_frame_start = Some(LastFrameStart::NoFrames);
+    assert_eq!(
+        object(&track)["last_frame_start"],
+        serde_json::json!("none")
+    );
+    track.last_frame_start = Some(LastFrameStart::At {
+        ticks: 15917,
+        timescale: 1000,
+    });
+    assert_eq!(
+        object(&track)["last_frame_start"],
+        serde_json::json!({"at": {"ticks": 15917, "timescale": 1000}})
+    );
+    let back: Track = serde_json::from_str(&serde_json::to_string(&track).unwrap()).unwrap();
+    assert_eq!(back, track);
+    let old: Track = serde_json::from_str(r#"{"type": "video", "duration_ms": 6000}"#).unwrap();
+    assert_eq!(old.last_frame_start, None);
+}

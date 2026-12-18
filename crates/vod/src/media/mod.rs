@@ -418,6 +418,12 @@ pub struct Track {
     pub ffmpeg_skew: u64,
     /// An edit list cut this track: its frames start after the source's first.
     pub edit_cut: bool,
+    /// Where the track's last frame is, for a track loaded without its frame
+    /// table (a Cues-loaded Matroska track): measured from the end of the file
+    /// by a probe, or the stored probe's value when the asset is loaded to be
+    /// served. `None`: not known; a track with frames leaves it `None` and
+    /// reads them.
+    pub last_frame: Option<LastFrame>,
     pub clip_start_time: i64,
     pub original_clip_time: i64,
     pub clip_from_frame_offset: i32,
@@ -454,6 +460,7 @@ impl Track {
             timeline_late,
             ffmpeg_skew,
             edit_cut,
+            last_frame,
             clip_start_time,
             original_clip_time,
             clip_from_frame_offset,
@@ -480,6 +487,7 @@ impl Track {
             timeline_late: *timeline_late,
             ffmpeg_skew: *ffmpeg_skew,
             edit_cut: *edit_cut,
+            last_frame: *last_frame,
             clip_start_time: *clip_start_time,
             original_clip_time: *original_clip_time,
             clip_from_frame_offset: *clip_from_frame_offset,
@@ -487,6 +495,18 @@ impl Track {
             raw_stsd: raw_stsd.clone(),
         }
     }
+}
+
+/// The last frame of a track ([`Track::last_frame`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LastFrame {
+    /// The track has no frame.
+    NoFrames,
+    /// The frame that presents last starts here on the source's own timeline
+    /// (what ffmpeg reads: a served position plus `start_shift`, less
+    /// `timeline_late` and `ffmpeg_skew`), in the track's timescale. For
+    /// Matroska that is the block's own timestamp.
+    Starts(i64),
 }
 
 /// Ports media_track_array_t (vod/media_format.h:313-318).

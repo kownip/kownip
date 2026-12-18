@@ -77,6 +77,11 @@ pub struct EngineOptions {
     /// The per-request authorizer. `None` allows every request: `/video/`'s
     /// authority is the signed link, as Go's `newVodEngine` left it.
     pub authorizer: Option<super::Authorizer>,
+    /// Where vod reads back the probes the scan stored
+    /// (`storage::local::DbLocator`): a large Matroska file counts its
+    /// transcode segments from its stored last frames. `None` counts them
+    /// from the file's stated duration.
+    pub probe_store: Option<Arc<dyn vod::api::ProbeStore>>,
 }
 
 impl Default for EngineOptions {
@@ -92,6 +97,7 @@ impl Default for EngineOptions {
             hooks: super::Hooks::default(),
             transcode: super::TranscodeOptions::default(),
             authorizer: None,
+            probe_store: None,
         }
     }
 }
@@ -121,6 +127,7 @@ pub fn open_engine(options: EngineOptions) -> Result<VodAdapter> {
         hooks: options.hooks,
         authorizer: options.authorizer,
         transcode: options.transcode,
+        probe_store: options.probe_store,
         ..vod::api::Options::default()
     })?;
     Ok(VodAdapter::new(engine))

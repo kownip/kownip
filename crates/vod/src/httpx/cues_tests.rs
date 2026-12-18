@@ -105,6 +105,14 @@ const CUE_CLUSTERS: [u64; 12] = [
 ];
 const CUES_AT: u64 = 3201771;
 const HEAD: u64 = 64 << 10;
+/// The last cue interval: the clusters from the last cue to the Cues. The
+/// probe reads them for each track's last frame (`measure_last_frames`).
+const LAST_INTERVAL: std::ops::Range<u64> = SEGMENT_DATA + CUE_CLUSTERS[11]..CUES_AT;
+
+/// A read inside the last cue interval.
+fn in_last_interval(off: u64, n: u64) -> bool {
+    off >= LAST_INTERVAL.start && off + n <= LAST_INTERVAL.end
+}
 
 #[test]
 fn cues_load_reads_metadata_and_segment_reads_its_clusters() {
@@ -132,15 +140,20 @@ fn cues_load_reads_metadata_and_segment_reads_its_clusters() {
     let probe = take(&lazy_reads);
     let cluster_start = SEGMENT_DATA + CUE_CLUSTERS[0];
     for &(off, n) in &probe {
-        // The identification head is always read; nothing else touches a
-        // cluster: only the SeekHead, Info, Tracks and Cues.
+        // The identification head is always read; besides the SeekHead,
+        // Info, Tracks and Cues, only the last cue interval is: the end of
+        // the file, for each track's last frame.
         assert!(
-            off + n <= HEAD || off + n <= cluster_start || off >= CUES_AT - 4096,
-            "probe read [{off},+{n}) touches the clusters"
+            off + n <= HEAD
+                || off + n <= cluster_start
+                || off >= CUES_AT - 4096
+                || in_last_interval(off, n),
+            "probe read [{off},+{n}) touches the clusters before the last cue"
         );
     }
+    let last_interval = LAST_INTERVAL.end - LAST_INTERVAL.start;
     assert!(
-        total(&probe) < 2 * HEAD,
+        total(&probe) < 2 * HEAD + last_interval,
         "probe read {} bytes",
         total(&probe)
     );
@@ -199,22 +212,33 @@ fn cues_load_reads_metadata_and_segment_reads_its_clusters() {
 /// either: avc_aac.mkv's SeekHead lists no Chapters or Attachments, which
 /// once sent the search through every top-level header to the end of the
 /// file (one seek each on a remote source). Only the head and the tail from
-/// the Cues are read; the same holds for the attachment lookup.
+/// the Cues are read, and by the probe the last cue interval (for each
+/// track's last frame); the attachment lookup reads no cluster.
 #[test]
 fn cues_probe_extras_skip_the_clusters() {
     let Some(root) = corpus() else { return };
     let name = "avc_aac.mkv";
     let size = std::fs::metadata(format!("{root}/{name}")).unwrap().len();
     let cluster_start = SEGMENT_DATA + CUE_CLUSTERS[0];
-    let check = |what: &str, reads: &[(u64, u64)]| {
+    // The probe also reads the last cue interval, for each track's last
+    // frame; the attachment lookup reads no cluster at all.
+    let check = |what: &str, reads: &[(u64, u64)], last_interval: bool| {
         for &(off, n) in reads {
             assert!(
-                off + n <= HEAD || off <= cluster_start || off >= CUES_AT,
+                off + n <= HEAD
+                    || off <= cluster_start
+                    || off >= CUES_AT
+                    || (last_interval && in_last_interval(off, n)),
                 "{what} read [{off},+{n}) lands in the clusters"
             );
         }
+        let tail = if last_interval {
+            LAST_INTERVAL.end - LAST_INTERVAL.start
+        } else {
+            0
+        };
         assert!(
-            total(reads) <= HEAD + (size - CUES_AT) + 4096,
+            total(reads) <= HEAD + (size - CUES_AT) + 4096 + tail,
             "{what} read {} bytes in {} reads",
             total(reads),
             reads.len()
@@ -228,12 +252,12 @@ fn cues_probe_extras_skip_the_clusters() {
     let extra = extra.expect("MKV extras");
     assert!(!extra.tags.is_empty(), "the Tags before the Clusters");
     let probe = take(&reads);
-    check("probe", &probe);
+    check("probe", &probe, true);
 
     assert!(lazy
         .read_attachment(&Context::background(), name, 0)
         .is_err());
-    check("read_attachment", &take(&reads));
+    check("read_attachment", &take(&reads), false);
     eprintln!(
         "{name} ({size} B): probe with extras {} reads / {} B",
         probe.len(),

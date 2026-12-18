@@ -158,6 +158,88 @@ proptest! {
     }
 }
 
+/// `t` as a Cues load serves it, with its last frame from a probe: no
+/// frames, the raw (source) timeline, and the file's stated duration `stated`
+/// ticks, which can run past the last frame's end.
+fn cues_loaded(t: &T, stated: u64) -> media::Track {
+    let mut lazy = media::Track::default();
+    lazy.media_info.timescale = t.scale;
+    lazy.total_frames_duration = stated;
+    lazy.last_frame = track_last_frame(&t.track());
+    lazy
+}
+
+/// Where `t`'s last frame ends on the source timeline, in its ticks (0 when
+/// that is before the source's start).
+fn source_end(t: &T) -> u64 {
+    t.output_times(0)
+        .iter()
+        .map(|(_, (num, _))| num / 1000)
+        .max()
+        .map_or(0, |end| u64::try_from(end).unwrap_or(0))
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(2000))]
+
+    /// A Cues-loaded track counts from the last frame its probe stored: as
+    /// many segments as the encoder cuts from all its frames, wherever the
+    /// stated duration ends after them (just past a boundary included).
+    #[test]
+    fn a_stored_last_frame_counts_the_segments_the_encoder_cuts(
+        track in track_strategy(),
+        origin_ms in 0u64..3000,
+        segment_ms in prop::sample::select(vec![1000u64, 2000, 3000, 4000, 6000, 10000]),
+        past in 0u64..=2000,
+    ) {
+        let stated = source_end(&track) + past * u64::from(track.scale) / 1000;
+        let lazy = cues_loaded(&track, stated);
+        prop_assert!(matches!(lazy.last_frame, Some(media::LastFrame::Starts(_))));
+        let total = transcode_total_millis(segment_ms, origin_ms, std::slice::from_ref(&lazy));
+        let got = if total == 0 {
+            0
+        } else {
+            u64::from(transcode_durations(total, segment_ms).segment_count)
+        };
+        let want = encoder_segments(std::slice::from_ref(&track), origin_ms, segment_ms);
+        prop_assert_eq!(got, want, "total {} ms, stated {} ticks", total, stated);
+    }
+}
+
+/// The over-count the stored last frame removes: video frames at 24 fps
+/// whose last one starts at 5958 ms in a file that states 6035 ms. On a 2 s
+/// grid the duration makes 4 segments and the frames 3.
+#[test]
+fn a_stated_duration_past_a_boundary_counts_one_segment_too_many() {
+    let mut lazy = media::Track::default();
+    lazy.media_info.timescale = 1000;
+    lazy.total_frames_duration = 6035;
+    let count = |t: &media::Track| {
+        transcode_durations(
+            transcode_total_millis(2000, 0, std::slice::from_ref(t)),
+            2000,
+        )
+        .segment_count
+    };
+    assert_eq!(count(&lazy), 4, "no stored last frame: the stated duration");
+    lazy.last_frame = Some(media::LastFrame::Starts(5958));
+    assert_eq!(count(&lazy), 3);
+    lazy.last_frame = Some(media::LastFrame::Starts(6000));
+    assert_eq!(
+        count(&lazy),
+        4,
+        "a frame that starts on the boundary has its segment"
+    );
+    // A frame past the stated end still counts.
+    lazy.last_frame = Some(media::LastFrame::Starts(8000));
+    assert_eq!(count(&lazy), 5);
+    lazy.last_frame = Some(media::LastFrame::NoFrames);
+    assert_eq!(
+        transcode_total_millis(2000, 0, std::slice::from_ref(&lazy)),
+        0
+    );
+}
+
 /// The verify-kownip film: E-AC-3 at 44.1 kHz in Matroska, whose video has
 /// two frames of B-frame delay, so `shift_tracks` serves every track 84 ms
 /// late. Its 459 frames end at 15987 ms in the source, which is 4 segments
@@ -542,4 +624,191 @@ fn every_listed_transcode_segment_answers() {
         }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+}
+
+/// Every segment `playlist` lists answers 200, requested in order from the
+/// first, as a player that plays to the end asks for them.
+fn every_segment_answers_in_order(rig: &Rig, base: &str, playlist: &str) -> Result<usize, String> {
+    let (status, text) = rig.get(&format!("{base}{playlist}"));
+    if status != 200 {
+        return Err(format!("{playlist}: {status} {text}"));
+    }
+    let segments: Vec<String> = uris(&text)
+        .into_iter()
+        .filter(|u| !u.starts_with("init-"))
+        .collect();
+    for segment in &segments {
+        let (status, body) = rig.get(&format!("{base}{segment}"));
+        if status != 200 {
+            return Err(format!(
+                "{playlist} lists {segment} of {}, which answers {status}: {body}",
+                segments.len()
+            ));
+        }
+    }
+    Ok(segments.len())
+}
+
+/// The number of segments `playlist` lists.
+fn listed(rig: &Rig, base: &str, playlist: &str) -> usize {
+    let (status, text) = rig.get(&format!("{base}{playlist}"));
+    assert_eq!(status, 200, "{playlist}: {text}");
+    uris(&text)
+        .into_iter()
+        .filter(|u| !u.starts_with("init-"))
+        .count()
+}
+
+/// Stored probes, by id, as the media server keeps them: the JSON of
+/// `api::MediaInfo`.
+#[derive(Default)]
+struct JsonProbes(std::sync::Mutex<std::collections::HashMap<String, String>>);
+
+impl crate::api::ProbeStore for JsonProbes {
+    fn get(&self, id: &crate::source::Id) -> crate::error::Result<Option<crate::api::MediaInfo>> {
+        let probes = self.0.lock().unwrap();
+        Ok(probes
+            .get(id.as_str().unwrap())
+            .map(|json| serde_json::from_str(json).unwrap()))
+    }
+}
+
+/// A rig whose Matroska files all load through their Cues, as a file of
+/// 256 MB or more does, reading stored probes from `probes` when given.
+fn cues_rig(
+    root: &std::path::Path,
+    ffmpeg: &str,
+    segment_ms: u64,
+    probes: Option<Arc<JsonProbes>>,
+) -> Rig {
+    let mut rig = Rig::new(root, ffmpeg, segment_ms);
+    let engine = Arc::get_mut(&mut rig.engine).unwrap();
+    engine.set_mkv_cues_min_size(0);
+    if let Some(probes) = probes {
+        engine.set_stored_probe(Arc::new(crate::api::StoredProbes(probes)));
+    }
+    rig
+}
+
+/// A Matroska file served through its Cues (the path of a file of 256 MB or
+/// more) whose stated duration ends just past a segment boundary that no
+/// frame reaches: with its stored probe, each transcoded playlist lists the
+/// segments the whole-file parse lists, and every one answers, in order and
+/// from the tail. Without it, the count came from the duration: one segment
+/// more, which answered 404 at the end of the film.
+#[test]
+fn a_cues_loaded_file_lists_only_the_segments_the_encoder_writes() {
+    let Some(ffmpeg) = find_bin("ffmpeg") else {
+        return;
+    };
+    if !has_encoders(&ffmpeg, &["libx264", "eac3", "ac3", "aac"]) {
+        return;
+    }
+    // b: the video's last frame starts before 6 s and the audio runs past
+    // it; d: the audio's last frame starts before 6 s and the video runs
+    // past it; tracks.mkv: the verify-kownip film, at 16021 ms.
+    let sources = [
+        Source {
+            name: "b.mkv",
+            video_s: "6",
+            audio_s: "6.03",
+            audio: "eac3",
+            rate: "48000",
+            fps: "24",
+        },
+        Source {
+            name: "d.mkv",
+            video_s: "6.04",
+            audio_s: "5.95",
+            audio: "aac",
+            rate: "48000",
+            fps: "25",
+        },
+    ];
+    let dir = tempfile::tempdir().unwrap();
+    for s in &sources {
+        make(&ffmpeg, dir.path(), s);
+    }
+    make_tracks_movie(&ffmpeg, dir.path());
+    let names = ["b.mkv", "d.mkv", "tracks.mkv"];
+
+    // The probe, as moss runs it and stores its answer.
+    let probes = Arc::new(JsonProbes::default());
+    let prober = cues_rig(dir.path(), &ffmpeg, 2000, None);
+    let ctx = crate::context::Context::background();
+    for name in names {
+        let (asset, version) = prober.engine.probe_asset(&ctx, name).unwrap();
+        assert!(asset.mkv_lazy.is_some(), "{name} loads through its Cues");
+        let info = crate::api::media_info_from_asset(&asset, &version);
+        for track in info.tracks.iter().filter(|t| t.track_type != "subtitle") {
+            assert!(
+                matches!(
+                    track.last_frame_start,
+                    Some(crate::api::LastFrameStart::At { .. })
+                ),
+                "{name}: {track:?}"
+            );
+        }
+        probes
+            .0
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), serde_json::to_string(&info).unwrap());
+    }
+    drop(prober);
+
+    let transcoded = [
+        ("hlsfmp4", "index-a1-qaac2r160.m3u8"),
+        ("hlsfmp4", "index-v1-a1-qh0r0.m3u8"),
+        ("hls", "index-v1-a1-qh0r0.m3u8"),
+    ];
+    let remuxed = [("hls", "index-v1-a1.m3u8"), ("hlsfmp4", "index-v1-a1.m3u8")];
+    let whole = Rig::new(dir.path(), &ffmpeg, 2000);
+    let unprobed = cues_rig(dir.path(), &ffmpeg, 2000, None);
+    let mut over = 0;
+    let mut failures = Vec::new();
+    for name in names {
+        for (proto, playlist) in transcoded.iter().chain(&remuxed) {
+            let base = format!("/{proto}/{name}/");
+            let want = listed(&whole, &base, playlist);
+            // A fresh engine for each order, so no segment is cached.
+            let in_order = cues_rig(dir.path(), &ffmpeg, 2000, Some(probes.clone()));
+            let tail_first = cues_rig(dir.path(), &ffmpeg, 2000, Some(probes.clone()));
+            // An audio-only run from the first segment sometimes stops one
+            // segment short whichever way the file loads (docs/backlog.md,
+            // "Transcode: an audio-only run sometimes stops one segment
+            // short"): its playlists are requested from the tail only, as
+            // `every_listed_transcode_segment_answers` requests them.
+            let in_order = if playlist.starts_with("index-a1-") {
+                every_segment_answers(&in_order, &base, playlist)
+            } else {
+                every_segment_answers_in_order(&in_order, &base, playlist)
+            };
+            let got = (
+                in_order,
+                every_segment_answers(&tail_first, &base, playlist),
+            );
+            match got {
+                (Ok(a), Ok(b))
+                    if transcoded.contains(&(proto, playlist)) && (a, b) != (want, want) =>
+                {
+                    failures.push(format!(
+                        "{name} {proto} {playlist}: lists {a}, the whole-file parse {want}"
+                    ))
+                }
+                (Ok(_), Ok(_)) => {}
+                (a, b) => failures.push(format!("{name} {proto} {playlist}: {a:?} {b:?}")),
+            }
+            if transcoded.contains(&(proto, playlist)) && listed(&unprobed, &base, playlist) > want
+            {
+                over += 1;
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n\n"));
+    // The files reproduce the over-count the stored probe removes.
+    assert!(
+        over >= 4,
+        "only {over} playlists over-count without the stored probe"
+    );
 }

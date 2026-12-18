@@ -15,6 +15,12 @@
       "language": "und",
       "default": false,
       "duration_ms": 12021,
+      "last_frame_start": {
+        "at": {
+          "ticks": 11967,
+          "timescale": 1000
+        }
+      },
       "bitrate_bps": 1997742,
       "video": {
         "width": 640,
@@ -32,6 +38,12 @@
       "language": "und",
       "default": false,
       "duration_ms": 12021,
+      "last_frame_start": {
+        "at": {
+          "ticks": 12010,
+          "timescale": 1000
+        }
+      },
       "bitrate_bps": 128093,
       "audio": {
         "channels": 2,
