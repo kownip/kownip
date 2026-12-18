@@ -16,7 +16,7 @@ use super::missing::Missing;
 use super::pool::{
     health_reserve, join_all, Account, Command, Failure, Pool, PoolConfig, Tag, STREAM_WAIT,
 };
-use super::{ClientOptions, Error, Provider, Stage};
+use super::{ClientOptions, Error, Provider, Stage, Step};
 
 /// Sees every body a request returns, with the message-id, who asked, and whether the
 /// caller had already left (the reply was drained to keep the connection in sync).
@@ -39,8 +39,8 @@ pub struct BodyOpts {
     pub size: Option<u32>,
     /// Receives decoded bytes as they arrive, once wanted.
     pub progress: Option<Progress>,
-    /// Told each [`Stage`] the request reaches.
-    pub stage: Option<Arc<watch::Sender<Stage>>>,
+    /// Told each [`Step`] the request takes.
+    pub stage: Option<Arc<watch::Sender<Step>>>,
 }
 
 /// One provider's pool, as [`Client::providers`] reports it.

@@ -1,6 +1,7 @@
 // Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk crates/stream/src/cache.rs at aef7af05. See LICENSES/infinidysk-MIT.txt.
 //! Segment cache shared by every reader: decoded bodies by message-id in memory, and one
-//! fetch in flight per article that concurrent readers join instead of repeating.
+//! fetch in flight per article that concurrent readers join instead of repeating, and
+//! one hedge racing it.
 //!
 //! Readers of one file (a remux and a transcode's ffmpeg, a probe and the playback after
 //! it) read the same articles one after the other, some way apart. The memory keeps an
@@ -24,14 +25,14 @@ use bytes::Bytes;
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
 use tokio::sync::watch;
 
-use crate::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
+use crate::nntp::{BodyOpts, Client, Error, Progress, Step, Workload};
 
 pub(super) type Body = Result<Bytes, Arc<Error>>;
 type Flight = Shared<BoxFuture<'static, Body>>;
 
 pub(super) enum FlightLookup {
     Hit(Bytes),
-    Join(Flight, watch::Receiver<Stage>),
+    Join(Flight, watch::Receiver<Step>),
     Start(Flight),
 }
 
@@ -121,12 +122,30 @@ struct Inflight {
     generation: u64,
     /// Weak, so a fetch every reader abandoned is dropped (and its request cancelled).
     flights: HashMap<Arc<str>, WeakFlight>,
+    /// Hedges racing a slow flight, likewise.
+    hedges: HashMap<Arc<str>, WeakFlight>,
+}
+
+impl Inflight {
+    fn of(&mut self, kind: Kind) -> &mut HashMap<Arc<str>, WeakFlight> {
+        match kind {
+            Kind::Fetch => &mut self.flights,
+            Kind::Hedge => &mut self.hedges,
+        }
+    }
+}
+
+/// What a flight in [`Inflight`] is.
+#[derive(Clone, Copy)]
+enum Kind {
+    Fetch,
+    Hedge,
 }
 
 struct WeakFlight {
     generation: u64,
     flight: WeakShared<BoxFuture<'static, Body>>,
-    stage: watch::Receiver<Stage>,
+    stage: watch::Receiver<Step>,
     workload: Workload,
 }
 
@@ -342,7 +361,7 @@ impl Cache {
         workload: Workload,
         begin: Option<u64>,
         place: Option<Place>,
-        stage: Option<Arc<watch::Sender<Stage>>>,
+        stage: Option<Arc<watch::Sender<Step>>>,
         progress: Option<Progress>,
     ) -> Body {
         let hit = self.memory().get(message_id);
@@ -375,31 +394,46 @@ impl Cache {
             std::future::pending::<()>().await;
         };
         let data = tokio::select! {
-            data = flight => data?,
+            data = flight => data,
             () = forward => unreachable!("forwarding never ends on its own"),
         };
+        if let Some(stage) = &stage {
+            stage.send_replace(*leader.borrow());
+        }
+        let data = data?;
         self.served(&self.joined, &data);
         Ok(data)
     }
 
-    /// Races a slow fetch from providers outside any shared flight, keeping the result.
+    /// Races a slow fetch of the article from providers, outside its flight, keeping the
+    /// result as read at `place`. One hedge per article: a reader hedging an article
+    /// another reader already hedges joins that hedge.
     pub(super) async fn hedge(
-        &self,
-        client: &Client,
+        self: &Arc<Self>,
+        client: &Arc<Client>,
         message_id: &str,
         workload: Workload,
         begin: Option<u64>,
         place: Option<Place>,
     ) -> Body {
-        self.misses.fetch_add(1, Ordering::Relaxed);
+        let hit = self.memory().get(message_id);
+        if let Some(data) = hit {
+            self.served(&self.memory_hits, &data);
+            return Ok(data);
+        }
         let opts = BodyOpts {
             begin,
             ..BodyOpts::default()
         };
-        let body = client.provider_hedge(message_id, workload, opts).await;
-        let data = body.map_err(Arc::new)?.data;
-        self.keep(message_id, data.clone(), place);
-        Ok(data)
+        match self.start(client, message_id, workload, Kind::Hedge, opts, place) {
+            FlightLookup::Hit(data) => Ok(data),
+            FlightLookup::Start(flight) => flight.await,
+            FlightLookup::Join(flight, _) => {
+                let data = flight.await?;
+                self.served(&self.joined, &data);
+                Ok(data)
+            }
+        }
     }
 
     fn served(&self, counter: &AtomicU64, data: &Bytes) {
@@ -421,12 +455,32 @@ impl Cache {
         workload: Workload,
         begin: Option<u64>,
         place: Option<Place>,
-        stage: Option<Arc<watch::Sender<Stage>>>,
+        stage: Option<Arc<watch::Sender<Step>>>,
         progress: Option<Progress>,
+    ) -> FlightLookup {
+        let opts = BodyOpts {
+            begin,
+            size: None,
+            progress,
+            stage,
+        };
+        self.start(client, message_id, workload, Kind::Fetch, opts, place)
+    }
+
+    /// The `kind` of flight in progress for `message_id`, joined; a memory hit; or a new
+    /// one, registered for others to join.
+    fn start(
+        self: &Arc<Self>,
+        client: &Arc<Client>,
+        message_id: &str,
+        workload: Workload,
+        kind: Kind,
+        opts: BodyOpts,
+        place: Option<Place>,
     ) -> FlightLookup {
         let mut inflight = self.inflight.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some((flight, leader)) = inflight
-            .flights
+            .of(kind)
             .get(message_id)
             .filter(|running| running.workload.lane() <= workload.lane())
             .and_then(|running| Some((running.flight.upgrade()?, running.stage.clone())))
@@ -442,27 +496,34 @@ impl Cache {
         }
         inflight.generation += 1;
         let generation = inflight.generation;
-        let stage = stage.unwrap_or_else(|| Arc::new(watch::channel(Stage::Queued).0));
+        let stage = opts
+            .stage
+            .clone()
+            .unwrap_or_else(|| Arc::new(watch::channel(Step::default()).0));
         let leader = stage.subscribe();
         let landing = Landing {
             cache: Arc::downgrade(self),
             key: message_id.into(),
+            kind,
             generation,
         };
         let (cache, client) = (Arc::clone(self), Arc::clone(client));
+        let opts = BodyOpts {
+            stage: Some(stage),
+            ..opts
+        };
         let flight = async move {
             cache.misses.fetch_add(1, Ordering::Relaxed);
-            let opts = BodyOpts {
-                begin,
-                size: None,
-                progress,
-                stage: Some(stage),
-            };
-            let body = client
-                .provider_body_with(&landing.key, workload, opts)
-                .await
-                .map_err(Arc::new)
-                .map(|body| body.data);
+            let body = match kind {
+                Kind::Fetch => {
+                    client
+                        .provider_body_with(&landing.key, workload, opts)
+                        .await
+                }
+                Kind::Hedge => client.provider_hedge(&landing.key, workload, opts).await,
+            }
+            .map_err(Arc::new)
+            .map(|body| body.data);
             if let Ok(data) = &body {
                 cache.keep(&landing.key, data.clone(), place);
             }
@@ -472,7 +533,7 @@ impl Cache {
         .boxed()
         .shared();
         if let Some(weak) = flight.downgrade() {
-            inflight.flights.insert(
+            inflight.of(kind).insert(
                 message_id.into(),
                 WeakFlight {
                     generation,
@@ -491,6 +552,7 @@ impl Cache {
 struct Landing {
     cache: std::sync::Weak<Cache>,
     key: Arc<str>,
+    kind: Kind,
     generation: u64,
 }
 
@@ -503,12 +565,12 @@ impl Drop for Landing {
             .inflight
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if inflight
-            .flights
+        let flights = inflight.of(self.kind);
+        if flights
             .get(&self.key)
             .is_some_and(|running| running.generation == self.generation)
         {
-            inflight.flights.remove(&self.key);
+            flights.remove(&self.key);
         }
     }
 }

@@ -31,7 +31,7 @@ use cache::{Cursor, Place};
 pub use gaps::Gaps;
 
 use crate::layout::{Layout, Segment};
-use crate::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
+use crate::nntp::{BodyOpts, Client, Error, Progress, Step, Workload};
 
 /// Cap on initial segment bytes queued before sequential reading ramps up.
 const INITIAL_AHEAD_BYTES: u64 = 16 * 1024 * 1024;
@@ -39,12 +39,17 @@ const INITIAL_AHEAD_BYTES: u64 = 16 * 1024 * 1024;
 const RAMP_SEGMENT_BYTES: u64 = 1024 * 1024;
 /// Reads shorter than this (to end of file) do not prewarm connections.
 const MIN_PREWARM_BYTES: u64 = 8 * 1024 * 1024;
-/// A head fetch slower than this multiple of the reader's median fetch time, and at
-/// least [`MIN_HEDGE_DELAY`], is raced by a duplicate once a later segment has arrived,
-/// or sooner while it still waits for a response and the preferred provider has room.
+/// A head fetch whose request has not moved on its connection (no reply ahead of it
+/// ended, no byte of its own came) for this multiple of the median fetch time, and at
+/// least [`MIN_HEDGE_DELAY`], is raced by a duplicate once a later segment has arrived, or
+/// sooner while it still waits for a response and the preferred provider has room. A
+/// fetch still waiting for budget or a connection is not slow: its clock starts when its
+/// request is sent. A body still coming in is not slow either, unless it trickles: on its
+/// connection for [`TRICKLE_FACTOR`] times that threshold.
 const HEDGE_FACTOR: u32 = 2;
 const MIN_HEDGE_DELAY: Duration = Duration::from_millis(500);
-/// Fetch times kept for the median.
+const TRICKLE_FACTOR: u32 = 4;
+/// Fetch times kept for the median: from the request's send to its end.
 const LATENCY_SAMPLES: usize = 32;
 /// How often a late head checks again for a later arrival or spare capacity.
 const HEDGE_RECHECK: Duration = Duration::from_millis(50);
@@ -282,18 +287,18 @@ impl Lease {
 type Fetched = (Bytes, Option<OwnedSemaphorePermit>, bool);
 
 struct Fetch {
-    /// Also yields how long the request itself took, for the hedge threshold.
-    task: JoinHandle<io::Result<(Fetched, Duration)>>,
-    started: Instant,
+    task: JoinHandle<io::Result<Fetched>>,
     /// The reader has needed this fetch as its head.
     waited: bool,
+    /// A hedge raced it: it is not raced again.
+    hedged: bool,
     /// Bytes of a fetch the reader was already waiting on when it started, served
     /// before the whole article is in.
     partial: Option<Partial>,
     /// Its lease's [`Lease::urgent`], until fired.
     urgent: Option<Arc<Notify>>,
-    /// Where its request is, for pre-response hedging.
-    stage: Option<watch::Receiver<Stage>>,
+    /// Where its request is and since when, for hedging.
+    stage: Option<watch::Receiver<Step>>,
 }
 
 struct Partial {
@@ -588,7 +593,7 @@ impl SegmentReader {
             && fetch
                 .stage
                 .as_ref()
-                .is_some_and(|stage| stage.borrow().sent());
+                .is_some_and(|stage| stage.borrow().stage.sent());
         if !streamed && !sent {
             fetch.task.abort();
         }
@@ -654,10 +659,10 @@ impl SegmentReader {
                     task: tokio::spawn(async move {
                         let (data, filled) =
                             fetch(&spec, index, Mode::Direct, None, None, &hole).await?;
-                        Ok(((data, None, filled), Duration::ZERO))
+                        Ok((data, None, filled))
                     }),
-                    started: Instant::now(),
                     waited: false,
+                    hedged: false,
                     partial: None,
                     urgent: None,
                     stage: None,
@@ -676,7 +681,7 @@ impl SegmentReader {
                 acquired,
                 urgent: Arc::clone(&urgent),
             };
-            let (stage, watching) = watch::channel(Stage::Queued);
+            let (stage, watching) = watch::channel(Step::default());
             let stage = Arc::new(stage);
             let (progress, partial) = if spec.strict {
                 (None, None)
@@ -688,16 +693,15 @@ impl SegmentReader {
             self.pending.push_back(Fetch {
                 task: tokio::spawn(async move {
                     let permit = lease.acquire().await;
-                    let started = Instant::now();
                     let (data, filled) =
                         fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
                     if let Some(served) = served {
                         check_served(&served, &data, &hole);
                     }
-                    Ok(((data, permit, filled), started.elapsed()))
+                    Ok((data, permit, filled))
                 }),
-                started: Instant::now(),
                 waited: false,
+                hedged: false,
                 partial,
                 urgent: Some(urgent),
                 stage: Some(watching),
@@ -759,7 +763,8 @@ impl SegmentReader {
     /// waits on may, and streams in unless strict.
     fn refetch_head(&mut self) {
         let (spec, hole, index) = (self.spec(), self.hole(self.head), self.head);
-        let (stage, watching) = watch::channel(Stage::Queued);
+        let (stage, watching) = watch::channel(Step::default());
+        let stage = Arc::new(stage);
         let (progress, partial) = if spec.strict {
             (None, None)
         } else {
@@ -769,20 +774,12 @@ impl SegmentReader {
         };
         let served = partial.as_ref().map(|partial| Arc::clone(&partial.served));
         let task = tokio::spawn(async move {
-            let started = Instant::now();
-            let (data, filled) = fetch(
-                &spec,
-                index,
-                Mode::Shared,
-                Some(Arc::new(stage)),
-                progress,
-                &hole,
-            )
-            .await?;
+            let (data, filled) =
+                fetch(&spec, index, Mode::Shared, Some(stage), progress, &hole).await?;
             if let Some(served) = served {
                 check_served(&served, &data, &hole);
             }
-            Ok(((data, None, filled), started.elapsed()))
+            Ok((data, None, filled))
         });
         self.drop_hedge();
         self.recheck = None;
@@ -792,8 +789,8 @@ impl SegmentReader {
             .expect("called with the failed head fetch still queued");
         *head = Fetch {
             task,
-            started: Instant::now(),
             waited: true,
+            hedged: false,
             partial,
             urgent: None,
             stage: Some(watching),
@@ -812,11 +809,8 @@ impl SegmentReader {
         }
         let first = !head.waited;
         head.waited = true;
-        let started = head.started;
-        let waiting_for_response = head
-            .stage
-            .as_ref()
-            .is_some_and(|stage| stage.borrow().awaiting_reply());
+        let step = head.stage.as_ref().map(|stage| *stage.borrow());
+        let hedged = head.hedged;
         if let Poll::Ready(result) = Pin::new(&mut head.task).poll(cx) {
             let transient = matches!(&result, Ok(Err(error)) if is_transient(error));
             if first && transient {
@@ -824,10 +818,13 @@ impl SegmentReader {
                 cx.waker().wake_by_ref();
                 return Poll::Pending;
             }
-            self.pending.pop_front();
+            let ended = self
+                .pending
+                .pop_front()
+                .and_then(|head| head.stage?.borrow().took());
             self.drop_hedge();
-            let (fetched, took) = result.map_err(io::Error::other)??;
-            if !fetched.2 {
+            let fetched = result.map_err(io::Error::other)??;
+            if let Some(took) = ended.filter(|_| !fetched.2) {
                 if self.latencies.len() == LATENCY_SAMPLES {
                     self.latencies.pop_front();
                 }
@@ -855,13 +852,30 @@ impl SegmentReader {
             }
             return Poll::Pending;
         }
-        let due = started + self.hedge_delay();
+        if hedged {
+            return Poll::Pending;
+        }
+        // A request not on a connection yet is not slow; checked again once it can be.
+        let delay = self.hedge_delay();
+        let sent = step.filter(|step| step.stage.sent());
+        let due = sent.map_or(now + delay, |step| {
+            let on = step.sent.unwrap_or(step.moved);
+            (step.moved + delay).min(on + delay * TRICKLE_FACTOR)
+        });
         let later =
             self.pending.len() == 1 || self.pending.iter().skip(1).any(|f| f.task.is_finished());
         let size = u32::try_from(self.layout.segments()[self.head].size).unwrap_or(u32::MAX);
-        if now >= due && (later || (waiting_for_response && self.client.can_hedge(size))) {
+        let waiting_for_response = sent.is_some_and(|step| step.stage.awaiting_reply());
+        if sent.is_some()
+            && now >= due
+            && (later || (waiting_for_response && self.client.can_hedge(size)))
+        {
             let (spec, hole, index) = (self.spec(), self.hole(self.head), self.head);
             tracing::debug!(segment = index, "hedging slow segment");
+            self.pending
+                .front_mut()
+                .expect("the head fetch is still queued")
+                .hedged = true;
             self.hedge = Some(tokio::spawn(async move {
                 fetch(&spec, index, Mode::Hedge, None, None, &hole).await
             }));
@@ -1078,7 +1092,7 @@ enum Mode {
     /// Through the cache when there is one, joining a fetch already in flight.
     Shared,
     /// Racing a slow fetch: from providers even when a fetch is in flight, keeping the
-    /// result when cached.
+    /// result when cached; through the cache, one hedge per article.
     Hedge,
 }
 
@@ -1100,7 +1114,7 @@ async fn body(
     begin: Option<u64>,
     place: Option<Place>,
     mode: Mode,
-    stage: Option<Arc<watch::Sender<Stage>>>,
+    stage: Option<Arc<watch::Sender<Step>>>,
     progress: Option<Progress>,
 ) -> Result<Bytes, Arc<Error>> {
     let workload = spec.workload;
@@ -1153,7 +1167,7 @@ async fn fetch(
     spec: &Spec,
     index: usize,
     mode: Mode,
-    stage: Option<Arc<watch::Sender<Stage>>>,
+    stage: Option<Arc<watch::Sender<Step>>>,
     progress: Option<Progress>,
     hole: &Hole,
 ) -> io::Result<(Bytes, bool)> {

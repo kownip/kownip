@@ -8,7 +8,9 @@ use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio_util::sync::CancellationToken;
 
-use super::{BlockingReader, Budget, Cache, Fault, Filler, Gaps, ReaderOpts, SegmentReader};
+use super::{
+    BlockingReader, Budget, Cache, Fault, Filler, Gaps, ReaderOpts, SegmentReader, MIN_HEDGE_DELAY,
+};
 use crate::layout::Layout;
 use crate::nntp::Client;
 use crate::testkit::{self, Corpus, LoopbackServer};
@@ -658,6 +660,250 @@ async fn readers_that_seek_together_fetch_each_article_once_after_the_seek() {
     assert!(
         after <= len + len / 20,
         "the readers fetched {after} articles for the {len} after the seek"
+    );
+}
+
+/// A playback reader on `client` through `cache`, with `budget` and up to `window`
+/// segments in flight.
+fn hedging(
+    client: &Arc<Client>,
+    layout: &Arc<Layout>,
+    cache: &Arc<Cache>,
+    window: usize,
+    budget: Budget,
+) -> SegmentReader {
+    SegmentReader::new(
+        Arc::clone(client),
+        Arc::clone(layout),
+        playback(window),
+        budget,
+    )
+    .with_cache(Arc::clone(cache))
+}
+
+/// Reads article `index` of `data` with `reader` in a task of its own.
+fn read_in_task(
+    mut reader: SegmentReader,
+    data: &[u8],
+    index: usize,
+) -> tokio::task::JoinHandle<SegmentReader> {
+    let data = data.to_vec();
+    tokio::spawn(async move {
+        read_article(&mut reader, &data, index).await;
+        reader
+    })
+}
+
+/// Lets the runtime run until it has nothing to do but wait for a timer, and again, while
+/// the paused clock moves 1 µs each time: the loopback sockets carry their bytes and no
+/// timer of the code under test comes due. Awaiting anything else would let the clock jump
+/// to the next timer, a hedge's included, whenever the sockets are quiet for a moment.
+async fn tick() {
+    tokio::time::sleep(Duration::from_micros(1)).await;
+}
+
+/// Ticks until the runtime has settled: a hedge due now has reached the provider.
+async fn settle() {
+    for _ in 0..32 {
+        tick().await;
+    }
+}
+
+/// Awaits `fut`, ticking.
+async fn still<F: std::future::Future>(fut: F) -> F::Output {
+    let mut fut = std::pin::pin!(fut);
+    loop {
+        tokio::select! {
+            biased;
+            out = &mut fut => return out,
+            () = tick() => {}
+        }
+    }
+}
+
+/// Ticks until `done`.
+async fn still_until(mut done: impl FnMut() -> bool) {
+    while !done() {
+        tick().await;
+    }
+}
+
+/// Moves the clock on in 10 ms steps, settling after each, until `done`.
+async fn step_until(mut done: impl FnMut() -> bool) {
+    while !done() {
+        tokio::time::advance(Duration::from_millis(10)).await;
+        settle().await;
+    }
+}
+
+/// Whether the cache holds any of `articles`: a fetch behind the head has landed.
+fn landed(cache: &Cache, articles: &[testkit::Article]) -> bool {
+    articles
+        .iter()
+        .any(|article| cache.holds(&article.message_id))
+}
+
+/// A fetch that waits for its connection is not slow: its hedge clock starts when its
+/// request is sent. Here the provider lets the connections in after 2 s, and answers the
+/// head well within the hedge delay after that. Before, the clock started when the fetch
+/// was queued, so a head that waited out a connect was raced by a duplicate as soon as
+/// its request went out (kn-dev, U23: the cold starts' repeats).
+#[tokio::test(start_paused = true)]
+async fn a_fetch_waiting_for_its_connection_is_not_hedged() {
+    let corpus = Corpus::generate(1101, 16, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let cache = Arc::new(Cache::new(64 << 20));
+    let head = &corpus.articles[0].message_id;
+    let (arrived, release) = server.hold_article(head);
+    server.hold_greetings();
+
+    let read = read_in_task(
+        hedging(&client, &layout, &cache, 8, budget()),
+        &corpus.data,
+        0,
+    );
+    still_until(|| server.open_connections() > 0).await;
+    tokio::time::advance(Duration::from_secs(2)).await;
+    server.greet();
+    still(arrived).await.unwrap();
+    still_until(|| landed(&cache, &corpus.articles[1..8])).await;
+    tokio::time::advance(MIN_HEDGE_DELAY / 2).await;
+    settle().await;
+    release.send(()).unwrap();
+    still(read).await.unwrap();
+
+    assert_eq!(server.body_commands_for(head), 1, "the head once, unhedged");
+}
+
+/// Likewise a fetch that waits for budget while the reader stays on the segment before
+/// it: its clock starts once the reader moves on and its request is sent.
+#[tokio::test(start_paused = true)]
+async fn a_fetch_waiting_for_budget_is_not_hedged() {
+    let corpus = Corpus::generate(1102, 16, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let cache = Arc::new(Cache::new(64 << 20));
+    let next = &corpus.articles[1].message_id;
+    let (arrived, release) = server.hold_article(next);
+    // Room for one article: the read-ahead waits until the reader moves on.
+    let reader = hedging(&client, &layout, &cache, 8, Budget::new(ARTICLE_SIZE));
+
+    let reader = still(read_in_task(reader, &corpus.data, 0)).await.unwrap();
+    tokio::time::advance(Duration::from_secs(2)).await;
+    assert_eq!(server.body_commands_for(next), 0, "waiting for budget");
+    let read = read_in_task(reader, &corpus.data, 1);
+    still(arrived).await.unwrap();
+    tokio::time::advance(MIN_HEDGE_DELAY / 2).await;
+    settle().await;
+    release.send(()).unwrap();
+    still(read).await.unwrap();
+
+    assert_eq!(
+        server.body_commands_for(next),
+        1,
+        "the next article once, unhedged"
+    );
+}
+
+/// Two readers of one file stuck on the same article (a remux and a transcode's ffmpeg)
+/// race it with one hedge between them: the second joins the first's. Before, hedges went
+/// round the shared fetch and each reader sent its own (kn-dev, U23: one article hedged
+/// twice, 0.5 s apart).
+#[tokio::test(start_paused = true)]
+async fn readers_stuck_on_one_article_hedge_it_once() {
+    let corpus = Corpus::generate(1103, 16, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup_timed(&corpus, &[&server], Duration::from_secs(30));
+    let cache = Arc::new(Cache::new(64 << 20));
+    let stuck = &corpus.articles[0].message_id;
+    // The fetch and the first hedge both stall.
+    server.stall_article(stuck, 2, Duration::from_secs(10));
+
+    let reads: Vec<_> = (0..2)
+        .map(|_| {
+            read_in_task(
+                hedging(&client, &layout, &cache, 8, budget()),
+                &corpus.data,
+                0,
+            )
+        })
+        .collect();
+    step_until(|| server.stalled(stuck) == 2).await;
+    tokio::time::advance(Duration::from_secs(10)).await;
+    for read in reads {
+        still(read).await.unwrap();
+    }
+
+    assert_eq!(
+        server.body_commands_for(stuck),
+        2,
+        "one fetch and one hedge for both readers"
+    );
+}
+
+/// The hedge still races a request that is really stuck, and wins: a reply that never
+/// comes, and a body that stops halfway.
+#[tokio::test(start_paused = true)]
+async fn a_stuck_request_is_still_hedged_and_the_hedge_wins() {
+    let corpus = Corpus::generate(1104, 16, ARTICLE_SIZE);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, layout) = setup(&corpus, &[&server]);
+    let cache = Arc::new(Cache::new(64 << 20));
+    let stuck = &corpus.articles[0].message_id;
+    let (arrived, _never) = server.hold_article(stuck);
+
+    let started = tokio::time::Instant::now();
+    let read = read_in_task(
+        hedging(&client, &layout, &cache, 8, budget()),
+        &corpus.data,
+        0,
+    );
+    still(arrived).await.unwrap();
+    step_until(|| read.is_finished()).await;
+    assert!(
+        started.elapsed() < 2 * MIN_HEDGE_DELAY,
+        "raced at the hedge delay"
+    );
+    assert_eq!(
+        server.body_commands_for(stuck),
+        2,
+        "the fetch and its hedge"
+    );
+
+    // The first body halfway, then nothing for 10 s.
+    let corpus = Corpus::generate(1105, 16, ARTICLE_SIZE);
+    let server =
+        LoopbackServer::start_stalling_midway(corpus.articles.clone(), 0, Duration::from_secs(10))
+            .await
+            .unwrap();
+    let (client, layout) = setup_timed(&corpus, &[&server], Duration::from_secs(30));
+    let cache = Arc::new(Cache::new(64 << 20));
+
+    // One segment in flight, so the stalled body is the head's.
+    let started = tokio::time::Instant::now();
+    let read = read_in_task(
+        hedging(&client, &layout, &cache, 1, budget()),
+        &corpus.data,
+        0,
+    );
+    step_until(|| read.is_finished()).await;
+    assert!(
+        started.elapsed() < 2 * MIN_HEDGE_DELAY,
+        "raced at the hedge delay"
+    );
+    assert_eq!(
+        server.body_commands_for(&corpus.articles[0].message_id),
+        2,
+        "the fetch and its hedge"
     );
 }
 

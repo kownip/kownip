@@ -84,6 +84,7 @@ async fn start_impaired_delays_handshake_and_body() {
         handshake_delay: Duration::from_millis(25),
         response_delay: Duration::from_millis(25),
         bandwidth: None,
+        slow_start: None,
     };
     let server = LoopbackServer::start_impaired(articles, impairment)
         .await

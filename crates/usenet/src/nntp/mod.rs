@@ -27,6 +27,8 @@ mod tests;
 use std::fmt;
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 pub use article::{Body, MAX_DECODED_LEN};
 pub use client::{BodyOpts, BodySink, Client, ProviderState, RepairFuture, RepairLookup};
 pub use connection::Progress;
@@ -104,8 +106,7 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// Where one request is, for a caller that watches it (a reader deciding whether to
-/// hedge, a health check reporting progress). Sent on a `tokio::sync::watch` channel.
+/// Where one request is (a [`Step`] holds it).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Stage {
     /// Not yet admitted.
@@ -137,6 +138,55 @@ impl Stage {
     #[must_use]
     pub const fn sent(self) -> bool {
         matches!(self, Self::Pipeline | Self::Reply | Self::Transfer)
+    }
+}
+
+/// Where one request is and since when, for a caller that watches it (a reader deciding
+/// whether to hedge). Sent on a `tokio::sync::watch` channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Step {
+    pub stage: Stage,
+    /// When the request last moved: reached `stage`, saw the reply ahead of it on its
+    /// connection end, or received body bytes. A request that has not moved for long is
+    /// stuck.
+    pub moved: Instant,
+    /// When it was handed to the connection it is on, or was on when it ended.
+    pub sent: Option<Instant>,
+}
+
+impl Default for Step {
+    fn default() -> Self {
+        Self {
+            stage: Stage::Queued,
+            moved: Instant::now(),
+            sent: None,
+        }
+    }
+}
+
+impl Step {
+    /// How long the request took from its send to its end, once it ended; `None` while it
+    /// runs, or when it was never sent.
+    #[must_use]
+    pub fn took(&self) -> Option<Duration> {
+        let sent = self.sent.filter(|_| self.stage == Stage::Done)?;
+        Some(self.moved - sent)
+    }
+
+    /// The step after moving to `stage` now.
+    #[must_use]
+    pub fn to(self, stage: Stage) -> Self {
+        let now = Instant::now();
+        let sent = match stage {
+            Stage::Done => self.sent,
+            stage if stage.sent() => self.sent.filter(|_| self.stage.sent()).or(Some(now)),
+            _ => None,
+        };
+        Self {
+            stage,
+            moved: now,
+            sent,
+        }
     }
 }
 

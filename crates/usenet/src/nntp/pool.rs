@@ -17,7 +17,7 @@ use super::connection::validate_message_id;
 use super::connection::{Connection, Endpoint, Progress};
 use super::downloads::{Downloads, Permit};
 use super::metrics::{Meter, Outcome, Reason, Workload};
-use super::{Error, Stage};
+use super::{Error, Stage, Step};
 
 /// Retries after this request's own read failed at the connection level (stale idle
 /// socket, stall) before giving up.
@@ -243,7 +243,7 @@ pub(crate) struct Tag {
     pub(crate) meter: Option<Meter>,
     /// Expected decoded size, for the request's weight.
     pub(crate) size: Option<u32>,
-    pub(crate) stage: Option<Arc<watch::Sender<Stage>>>,
+    pub(crate) stage: Option<Arc<watch::Sender<Step>>>,
     pub(crate) progress: Option<Progress>,
     /// Expected `=ypart` offset; see [`Connection::read_body_with`].
     pub(crate) begin: Option<u64>,
@@ -270,7 +270,7 @@ impl Tag {
 
     pub(crate) fn stage(&self, stage: Stage) {
         if let Some(tx) = &self.stage {
-            tx.send_replace(stage);
+            tx.send_modify(|step| *step = step.to(stage));
         }
     }
 }
@@ -1108,6 +1108,10 @@ async fn run(
             continue;
         };
         request.tag.stage(Stage::Reply);
+        // The requests behind it moved up: a slow article ahead of them is not theirs.
+        for behind in &in_flight {
+            behind.tag.stage(Stage::Pipeline);
+        }
         let result = match request.command {
             Command::Body => conn
                 .read_body_with(request.tag.progress.as_ref(), request.tag.begin, || {
