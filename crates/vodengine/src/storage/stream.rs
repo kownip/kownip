@@ -104,6 +104,11 @@ pub trait Stream: AsyncRead + AsyncSeek + Send {
     fn set_end(self: Pin<&mut Self>, end: u64) {
         let _ = end;
     }
+
+    /// The player went elsewhere in the file, so this stream may not be read
+    /// on: take back what it asked for ahead and is not under way. A read that
+    /// comes after all asks for it again. The default does nothing.
+    fn stop_ahead(self: Pin<&mut Self>) {}
 }
 
 /// An in-memory stream.
@@ -317,6 +322,12 @@ pub const POOL_STREAMS: usize = 4;
 /// read-ahead covers it, or reaches it soon).
 pub const NEAR_AHEAD: u64 = 64 << 20;
 
+/// A read further than this from every stream's last read is a seek. The
+/// readers of one place in the film are nearer each other: a segment build steps
+/// back less, and what a reader of one track skips between its samples is less
+/// (a film's tracks are interleaved, in Matroska in clusters of about 5 MB).
+const SEEK_DISTANCE: u64 = 8 << 20;
+
 /// A read this far before a stream's last read still goes to that stream (a
 /// small step back is served from what it already holds).
 pub const NEAR_BEHIND: u64 = 1 << 20;
@@ -420,6 +431,15 @@ impl Pool {
             })
             .min()
             .map(|(_, id)| id)
+    }
+
+    /// Whether a read at `offset` is at a new place: no slot, busy or idle, read
+    /// near it last.
+    fn is_seek(&self, offset: u64) -> bool {
+        self.slots
+            .iter()
+            .filter_map(|s| s.end)
+            .all(|end| end.abs_diff(offset) > SEEK_DISTANCE)
     }
 
     /// Takes out an idle slot never read, for the point stream.
@@ -655,6 +675,9 @@ impl BlockingReader {
     }
 
     /// Picks the stream for the read `offset..offset + len` and marks it busy.
+    ///
+    /// When the read is a seek ([`Pool::is_seek`]), every other stream stops
+    /// reading ahead ([`Stream::stop_ahead`]).
     fn pick(&self, offset: u64, len: u64) -> std::io::Result<(u64, SharedStream)> {
         let end = offset + len;
         let mut may_open = self.reopen.is_some();
@@ -664,6 +687,7 @@ impl BlockingReader {
                 return Err(std::io::Error::other("the file is closed"));
             }
             if let Some(id) = pool.nearest_idle(offset) {
+                self.stop_others(&pool, id, offset);
                 return Ok((id, pool.take(id, end)));
             }
             if may_open && pool.slots.len() + pool.opening < self.max_streams {
@@ -677,6 +701,7 @@ impl BlockingReader {
                 match opened {
                     Ok(stream) if !pool.closed => {
                         let id = pool.push(stream, now_on(&self.runtime));
+                        self.stop_others(&pool, id, offset);
                         return Ok((id, pool.take(id, end)));
                     }
                     Ok(_) => continue,
@@ -688,6 +713,7 @@ impl BlockingReader {
                 }
             }
             if let Some(id) = pool.least_recent() {
+                self.stop_others(&pool, id, offset);
                 return Ok((id, pool.take(id, end)));
             }
             // The pool is empty (its streams closed idle) and may open no
@@ -700,6 +726,19 @@ impl BlockingReader {
                 .opened
                 .wait(pool)
                 .unwrap_or_else(|e| e.into_inner());
+        }
+    }
+
+    /// When the read at `offset`, which `id` takes, is a seek: tells every other
+    /// read-ahead stream to stop reading ahead, one being read once that read ends.
+    fn stop_others(&self, pool: &Pool, id: u64, offset: u64) {
+        if !pool.is_seek(offset) {
+            return;
+        }
+        for slot in pool.slots.iter().filter(|s| s.id != id) {
+            let stream = Arc::clone(&slot.stream);
+            self.runtime
+                .spawn(async move { stream.lock().await.as_mut().stop_ahead() });
         }
     }
 
@@ -875,6 +914,7 @@ mod tests {
         bytes: Arc<std::sync::atomic::AtomicUsize>,
         size: u64,
         closed: Arc<tokio::sync::watch::Sender<usize>>,
+        released: Arc<tokio::sync::watch::Sender<usize>>,
     }
 
     impl Drop for Counted {
@@ -919,7 +959,11 @@ mod tests {
         }
     }
 
-    impl Stream for Counted {}
+    impl Stream for Counted {
+        fn stop_ahead(self: Pin<&mut Self>) {
+            self.released.send_modify(|n| *n += 1);
+        }
+    }
 
     struct Counters {
         opened: Arc<std::sync::atomic::AtomicUsize>,
@@ -927,6 +971,8 @@ mod tests {
         bytes: Arc<std::sync::atomic::AtomicUsize>,
         /// Streams dropped so far.
         closed: Arc<tokio::sync::watch::Sender<usize>>,
+        /// Times a stream was told to stop reading ahead.
+        released: Arc<tokio::sync::watch::Sender<usize>>,
     }
 
     /// A pooled reader over a [`Counted`] file of `size` bytes.
@@ -941,12 +987,14 @@ mod tests {
             jumps: Arc::default(),
             bytes: Arc::default(),
             closed: Arc::new(tokio::sync::watch::Sender::new(0)),
+            released: Arc::new(tokio::sync::watch::Sender::new(0)),
         };
-        let (opened, jumps, bytes, closed) = (
+        let (opened, jumps, bytes, closed, released) = (
             Arc::clone(&counters.opened),
             Arc::clone(&counters.jumps),
             Arc::clone(&counters.bytes),
             Arc::clone(&counters.closed),
+            Arc::clone(&counters.released),
         );
         let open = move || -> Pin<Box<dyn Stream>> {
             opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -957,6 +1005,7 @@ mod tests {
                 bytes: Arc::clone(&bytes),
                 size,
                 closed: Arc::clone(&closed),
+                released: Arc::clone(&released),
             })
         };
         let first = open();
@@ -1024,6 +1073,46 @@ mod tests {
         assert!(
             reader.read_at(&mut buf, 0).is_err(),
             "a closed reader fails"
+        );
+    }
+
+    /// A seek: the read far from every stream makes the others take back what
+    /// they asked for ahead, so the old place is not downloaded on. Reading on,
+    /// or a step near a stream, tells none.
+    #[tokio::test(start_paused = true)]
+    async fn a_seek_stops_the_read_ahead_of_the_other_streams() {
+        let (reader, counters) = counted_reader_on(tokio::runtime::Handle::current(), 1 << 30);
+        let reader = Arc::new(reader);
+        let chunk = 1usize << 20;
+        let told = |n: usize| {
+            let mut released = counters.released.subscribe();
+            async move {
+                tokio::time::timeout(Duration::from_millis(1), released.wait_for(|r| *r >= n))
+                    .await
+                    .map(|r| *r.unwrap())
+            }
+        };
+        for at in 0..8 {
+            read_checked(&reader, at << 20, chunk, false).await;
+        }
+        assert!(told(1).await.is_err(), "reading on is no seek");
+
+        read_checked(&reader, 500 << 20, chunk, false).await;
+        assert_eq!(told(1).await, Ok(1), "the stream at the old place");
+        read_checked(&reader, 900 << 20, chunk, false).await;
+        assert_eq!(told(3).await, Ok(3), "both streams before it");
+        read_checked(&reader, 503 << 20, chunk, false).await;
+        assert!(told(4).await.is_err(), "a stream reads on");
+        read_checked(&reader, 530 << 20, chunk, false).await;
+        assert_eq!(
+            told(5).await,
+            Ok(5),
+            "a short seek, which a stream near it takes"
+        );
+        read_checked(&reader, 527 << 20, chunk, false).await;
+        assert!(
+            told(6).await.is_err(),
+            "a step back, though another stream takes it"
         );
     }
 

@@ -5,11 +5,18 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use tokio::sync::oneshot;
 
 use super::metrics::Workload;
+use super::Need;
 
 /// Request slots shared by every provider pool of a [`Client`](super::Client). A freed
-/// slot goes to the oldest waiter of the most urgent [`Workload`] (playback, then probes,
-/// then the download queue, then health checks), so background work never makes a
-/// stream wait behind it; requests already admitted run to completion.
+/// slot goes to the most urgent [`Workload`] that waits (playback, then probes, then the
+/// download queue, then health checks), so background work never makes a stream wait
+/// behind it; requests already admitted run to completion. Within a workload the oldest
+/// request a read waits for ([`Need`]) goes first, then the oldest: a read at a new place
+/// does not wait behind what was asked for ahead of an old one.
+///
+/// Playback's read-ahead holds only part of a pool's slots ([`Self::set_ahead`]): enough
+/// to keep its connections busy, so what is sent and cannot be taken back stays small.
+/// While that alone keeps a stream waiting, its lane still blocks less urgent ones.
 ///
 /// One exception keeps health checks from starving behind a long download queue: the
 /// queue never holds the last `health_reserve` slots. A queue waiter held back only by
@@ -20,7 +27,35 @@ pub(crate) struct Downloads {
     lanes: Mutex<Lanes>,
 }
 
-type Waiter = (usize, oneshot::Sender<Permit>);
+/// What a request asks for.
+#[derive(Clone, Debug)]
+pub(crate) struct Ask {
+    /// The pool it is for, from [`Downloads::join`].
+    pub(crate) pool: usize,
+    pub(crate) workload: Workload,
+    pub(crate) weight: usize,
+    pub(crate) need: Need,
+}
+
+impl Ask {
+    /// Whether it counts as playback's read-ahead.
+    fn ahead(&self) -> bool {
+        self.workload == Workload::Stream && !self.need.is_now()
+    }
+}
+
+#[derive(Debug)]
+struct Waiter {
+    ask: Ask,
+    tx: oneshot::Sender<Permit>,
+}
+
+/// The slots playback's read-ahead may hold in one pool, and holds.
+#[derive(Clone, Copy, Debug)]
+struct Ahead {
+    cap: usize,
+    held: usize,
+}
 
 #[derive(Debug)]
 struct Lanes {
@@ -30,6 +65,8 @@ struct Lanes {
     queue_cap: usize,
     /// Slots the download queue holds.
     queue_held: usize,
+    /// By pool.
+    ahead: Vec<Ahead>,
     /// Indexed by [`Workload::lane`].
     waiting: [VecDeque<Waiter>; Workload::ALL.len()],
 }
@@ -51,43 +88,85 @@ impl Lanes {
             && (workload != Workload::Queue || self.queue_held + weight <= self.queue_cap)
     }
 
-    /// Whether the waiters of `lane` hold back less urgent lanes. The download queue's
-    /// do not while only the health reserve keeps its oldest waiter out.
-    fn blocks(&self, lane: Workload) -> bool {
-        self.waiting[lane.lane()]
-            .front()
-            .is_some_and(|&(weight, _)| {
-                lane != Workload::Queue || self.queue_held + weight <= self.queue_cap
+    /// Whether `ask` is not held back by the read-ahead limit of its pool, which always
+    /// lets one through.
+    fn ahead_fits(&self, ask: &Ask) -> bool {
+        let Ahead { cap, held } = self.ahead[ask.pool];
+        !ask.ahead() || held == 0 || held + ask.weight <= cap
+    }
+
+    /// The waiter of `lane` to serve next: the oldest a read waits for, else the oldest
+    /// with room in its pool's read-ahead.
+    fn next(&self, lane: Workload) -> Option<usize> {
+        let waiting = &self.waiting[lane.lane()];
+        waiting
+            .iter()
+            .position(|waiter| waiter.ask.need.is_now())
+            .or_else(|| {
+                waiting
+                    .iter()
+                    .position(|waiter| self.ahead_fits(&waiter.ask))
             })
     }
 
-    /// Whether a request of `workload` must queue behind waiters: more urgent ones that
-    /// block it, or older ones of its own lane.
-    fn queued(&self, workload: Workload) -> bool {
-        !self.waiting[workload.lane()].is_empty()
-            || Workload::ALL[..workload.lane()]
-                .iter()
-                .any(|&lane| self.blocks(lane))
+    /// Whether the waiters of `lane` hold back less urgent lanes. The download queue's
+    /// do not while only the health reserve keeps its oldest waiter out.
+    fn blocks(&self, lane: Workload) -> bool {
+        self.waiting[lane.lane()].front().is_some_and(|waiter| {
+            lane != Workload::Queue || self.queue_held + waiter.ask.weight <= self.queue_cap
+        })
     }
 
-    fn take(&mut self, workload: Workload, weight: usize) {
-        self.free -= weight;
-        if workload == Workload::Queue {
-            self.queue_held += weight;
+    fn take(&mut self, held: Held) {
+        self.free -= held.weight;
+        if held.workload == Workload::Queue {
+            self.queue_held += held.weight;
+        }
+        if let Some(pool) = held.ahead {
+            self.ahead[pool].held += held.weight;
+        }
+    }
+
+    /// Takes back what [`take`](Self::take) gave.
+    fn give(&mut self, held: Held) {
+        self.free += held.weight;
+        if held.workload == Workload::Queue {
+            self.queue_held -= held.weight;
+        }
+        if let Some(pool) = held.ahead {
+            self.ahead[pool].held -= held.weight;
         }
     }
 }
 
-/// One admitted request of `.2` holding `.1` slots; dropping it hands them to the next
-/// waiters.
+/// The slots of one admitted request.
+#[derive(Clone, Copy, Debug)]
+struct Held {
+    workload: Workload,
+    weight: usize,
+    /// The pool whose read-ahead they count in.
+    ahead: Option<usize>,
+}
+
+/// One admitted request; dropping it hands its slots to the next waiters.
 #[derive(Debug)]
-pub(crate) struct Permit(Option<Arc<Downloads>>, usize, Workload);
+pub(crate) struct Permit(Option<Arc<Downloads>>, Held);
 
 impl Drop for Permit {
     fn drop(&mut self) {
         if let Some(owner) = self.0.take() {
-            owner.release(self.2, self.1);
+            owner.lock().give(self.1);
+            owner.hand_out();
         }
+    }
+}
+
+/// Hands out the free slots when a waiter leaves.
+struct HandOn<'a>(&'a Arc<Downloads>);
+
+impl Drop for HandOn<'_> {
+    fn drop(&mut self) {
+        self.0.hand_out();
     }
 }
 
@@ -102,9 +181,26 @@ impl Downloads {
                 free: permits,
                 queue_cap: permits - reserve,
                 queue_held: 0,
+                ahead: Vec::new(),
                 waiting: Default::default(),
             }),
         })
+    }
+
+    /// Adds a pool whose read-ahead may hold `ahead` slots; its [`Ask::pool`].
+    pub(crate) fn join(&self, ahead: usize) -> usize {
+        let mut lanes = self.lock();
+        lanes.ahead.push(Ahead {
+            cap: ahead,
+            held: 0,
+        });
+        lanes.ahead.len() - 1
+    }
+
+    /// Changes how many slots the read-ahead in `pool` may hold.
+    pub(crate) fn set_ahead(self: &Arc<Self>, pool: usize, ahead: usize) {
+        self.lock().ahead[pool].cap = ahead;
+        self.hand_out();
     }
 
     /// Slots nobody holds.
@@ -113,77 +209,79 @@ impl Downloads {
         self.lock().free
     }
 
-    /// Whether [`Self::acquire`] would admit this request right now. A snapshot, not a
-    /// reservation.
+    /// Whether [`Self::acquire`] would admit a request a read waits for right now. A
+    /// snapshot, not a reservation.
     pub(crate) fn can_acquire(&self, workload: Workload, weight: usize) -> bool {
         let lanes = self.lock();
         let weight = lanes.weight(workload, weight);
-        !lanes.queued(workload) && lanes.fits(workload, weight)
+        let needed = |waiter: &Waiter| waiter.ask.need.is_now();
+        lanes.fits(workload, weight)
+            && !lanes.waiting[workload.lane()].iter().any(needed)
+            && !Workload::ALL[..workload.lane()]
+                .iter()
+                .any(|&lane| lanes.blocks(lane))
     }
 
-    /// Waits for `weight` slots (capped at the total, or for the download queue at the
-    /// total less the health reserve). Waiters of a more urgent workload are served
-    /// first, each lane strictly in order.
-    /// Cancel-safe: slots granted to a waiter that left are handed on.
-    pub(crate) async fn acquire(
-        self: &Arc<Self>,
-        workload: Workload,
-        weight: usize,
-    ) -> Option<Permit> {
-        let rx = {
+    /// Waits for `ask.weight` slots (capped at the total, or for the download queue at
+    /// the total less the health reserve), in the order the type describes.
+    /// Cancel-safe: slots granted to a waiter that left are handed on, and so are free
+    /// ones it kept from a less urgent workload.
+    pub(crate) async fn acquire(self: &Arc<Self>, mut ask: Ask) -> Option<Permit> {
+        let need = ask.need.clone();
+        // Declared before `rx`, so it runs after it is gone.
+        let _leaves = HandOn(self);
+        let (tx, mut rx) = oneshot::channel();
+        {
             let mut lanes = self.lock();
-            let weight = lanes.weight(workload, weight);
-            if !lanes.queued(workload) && lanes.fits(workload, weight) {
-                lanes.take(workload, weight);
-                return Some(Permit(Some(Arc::clone(self)), weight, workload));
+            ask.weight = lanes.weight(ask.workload, ask.weight);
+            lanes.waiting[ask.workload.lane()].push_back(Waiter { ask, tx });
+        }
+        self.hand_out();
+        if !need.is_now() {
+            tokio::select! {
+                biased;
+                permit = &mut rx => return permit.ok(),
+                // It goes first now, also past the read-ahead limit.
+                () = need.raised() => self.hand_out(),
             }
-            let (tx, rx) = oneshot::channel();
-            let lane = &mut lanes.waiting[workload.lane()];
-            if lane.len() >= 64 && lane.len().is_power_of_two() {
-                lane.retain(|(_, w)| !w.is_closed());
-            }
-            lane.push_back((weight, tx));
-            rx
-        };
+        }
         rx.await.ok()
     }
 
-    fn release(self: Arc<Self>, workload: Workload, weight: usize) {
-        let (mut returned, mut returned_by) = (weight, workload);
+    /// Gives the free slots to the waiters they fit.
+    fn hand_out(self: &Arc<Self>) {
         loop {
             let mut lanes = self.lock();
-            lanes.free += returned;
-            if returned_by == Workload::Queue {
-                lanes.queue_held -= returned;
-            }
             for lane in &mut lanes.waiting {
-                while lane.front().is_some_and(|(_, w)| w.is_closed()) {
-                    lane.pop_front();
-                }
+                lane.retain(|w| !w.tx.is_closed());
             }
             // The most urgent lane with a waiter that is not held back by the reserve
-            // alone; it is served strictly in order.
-            let Some(next_by) = Workload::ALL.into_iter().find(|&lane| lanes.blocks(lane)) else {
+            // alone.
+            let Some(lane) = Workload::ALL.into_iter().find(|&lane| lanes.blocks(lane)) else {
                 return;
             };
-            let lane = next_by.lane();
-            match lanes.waiting[lane].front() {
-                Some(&(next, _)) if lanes.fits(next_by, next) => lanes.take(next_by, next),
-                _ => return,
+            let Some(at) = lanes.next(lane) else {
+                return;
+            };
+            let ask = &lanes.waiting[lane.lane()][at].ask;
+            let held = Held {
+                workload: lane,
+                weight: ask.weight,
+                ahead: ask.ahead().then_some(ask.pool),
+            };
+            if !lanes.fits(lane, held.weight) {
+                return;
             }
-            let (next, waiter) = lanes.waiting[lane]
-                .pop_front()
-                .expect("front was just checked");
+            lanes.take(held);
+            let waiter = lanes.waiting[lane.lane()]
+                .remove(at)
+                .expect("the waiter was just found");
             drop(lanes);
-            (returned, returned_by) =
-                match waiter.send(Permit(Some(Arc::clone(&self)), next, next_by)) {
-                    Ok(()) => (0, next_by),
-                    // That waiter left; disarm so its slots are handed on here, not recursively.
-                    Err(mut permit) => {
-                        permit.0 = None;
-                        (next, next_by)
-                    }
-                };
+            if let Err(mut permit) = waiter.tx.send(Permit(Some(Arc::clone(self)), held)) {
+                // That waiter left; disarm so its slots are handed on here, not recursively.
+                permit.0 = None;
+                self.lock().give(held);
+            }
         }
     }
 

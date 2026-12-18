@@ -3,6 +3,7 @@
 
 mod client;
 mod connection;
+mod downloads;
 mod pool;
 
 use std::collections::HashMap;

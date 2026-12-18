@@ -14,10 +14,10 @@ use super::article::Body;
 use super::client::BodySink;
 #[cfg(test)]
 use super::connection::validate_message_id;
-use super::connection::{Connection, Endpoint, Progress};
-use super::downloads::{Downloads, Permit};
+use super::connection::{Commands, Connection, Endpoint, Progress, Replies};
+use super::downloads::{Ask, Downloads, Permit};
 use super::metrics::{Meter, Outcome, Reason, Workload};
-use super::{Error, Stage, Step};
+use super::{Error, Need, Stage, Step};
 
 /// Retries after this request's own read failed at the connection level (stale idle
 /// socket, stall) before giving up.
@@ -90,6 +90,77 @@ pub(crate) struct PoolConfig {
     pub min_connections: usize,
 }
 
+/// How deep read-ahead must pipeline to keep a pool's connections busy: one reply coming
+/// in, and as many requests on their way as a round trip takes replies. What is sent
+/// cannot be taken back, so more only makes a read at a new place wait longer, and is
+/// wasted when the reader went there for good.
+struct Pace {
+    downloads: Arc<Downloads>,
+    /// The pool's place in `downloads`.
+    pool: usize,
+    config: PoolConfig,
+    measured: Mutex<Measured>,
+}
+
+#[derive(Default)]
+struct Measured {
+    /// From a request's send to its reply, on a connection that had no other reply to
+    /// wait for.
+    latency: Option<Duration>,
+    /// From a body's first bytes to its last.
+    transfer: Option<Duration>,
+}
+
+impl Measured {
+    /// Each sample moves the average by an eighth of the difference.
+    fn average(old: &mut Option<Duration>, sample: Duration) {
+        *old = Some(old.map_or(sample, |old| (old * 7 + sample) / 8));
+    }
+
+    /// Requests to keep on each connection, `most` until measured.
+    fn depth(&self, most: usize) -> usize {
+        let (Some(latency), Some(transfer)) = (self.latency, self.transfer) else {
+            return most;
+        };
+        let on_their_way = latency
+            .as_nanos()
+            .div_ceil(transfer.as_nanos().max(1))
+            .clamp(1, most as u128);
+        (1 + usize::try_from(on_their_way).unwrap_or(most)).min(most)
+    }
+}
+
+impl Pace {
+    fn new(config: PoolConfig, downloads: &Arc<Downloads>) -> Self {
+        Self {
+            pool: downloads.join(config.max_connections * config.pipeline_depth),
+            downloads: Arc::clone(downloads),
+            config,
+            measured: Mutex::default(),
+        }
+    }
+
+    /// Takes the times of one body: `latency` when its request waited for no other reply.
+    fn body(&self, latency: Option<Duration>, transfer: Duration) {
+        let most = self.config.pipeline_depth;
+        let depth = {
+            let mut measured = self.measured.lock().unwrap_or_else(PoisonError::into_inner);
+            let before = measured.depth(most);
+            if let Some(latency) = latency {
+                Measured::average(&mut measured.latency, latency);
+            }
+            Measured::average(&mut measured.transfer, transfer);
+            let depth = measured.depth(most);
+            drop(measured);
+            (depth != before).then_some(depth)
+        };
+        if let Some(depth) = depth {
+            self.downloads
+                .set_ahead(self.pool, self.config.max_connections * depth);
+        }
+    }
+}
+
 /// Connections to one provider. Each connection is owned by its own task, which
 /// pipelines requests and reads every reply to completion, so a caller that stops
 /// waiting never desynchronises the connection.
@@ -97,6 +168,7 @@ pub(crate) struct Pool {
     endpoint: Endpoint,
     config: PoolConfig,
     downloads: Arc<Downloads>,
+    pace: Arc<Pace>,
     /// Requests holding a ticket.
     busy: Arc<AtomicUsize>,
     /// Connection tasks running.
@@ -252,10 +324,12 @@ pub(crate) struct Tag {
     /// Waits for a connection with nothing in flight rather than pipeline behind
     /// another request: a hedge queued behind a slow article is as slow as it.
     pub(crate) fresh: bool,
+    /// Whether a read waits for it, which lets it go before read-ahead.
+    pub(crate) need: Need,
 }
 
 impl Tag {
-    pub(crate) const fn new(workload: Workload) -> Self {
+    pub(crate) fn new(workload: Workload) -> Self {
         Self {
             workload,
             meter: None,
@@ -265,6 +339,7 @@ impl Tag {
             begin: None,
             sink: None,
             fresh: false,
+            need: Need::now(),
         }
     }
 
@@ -287,6 +362,8 @@ struct Request {
     reply: Option<oneshot::Sender<Reply>>,
     tag: Tag,
     started: Instant,
+    /// When it was sent, if its connection had no other reply to wait for.
+    alone: Option<Instant>,
     recorded: bool,
     _ticket: Ticket,
 }
@@ -344,8 +421,9 @@ impl Drop for Request {
 
 /// Held for exactly the life of one request; dropping it is the completion.
 struct Ticket {
-    _download: Permit,
+    /// Before the permit: the request it lets in looks for the least loaded connection.
     _load: Load,
+    _download: Permit,
     _busy: Load,
 }
 
@@ -386,6 +464,7 @@ impl Pool {
         Ok(Self {
             endpoint,
             config,
+            pace: Arc::new(Pace::new(config, &downloads)),
             downloads,
             busy: Arc::default(),
             live: Arc::default(),
@@ -581,7 +660,12 @@ impl Pool {
             let admitted = tokio::time::Instant::now();
             let deadline = stream.then(|| admitted + budget);
             tag.stage(Stage::Permit);
-            let acquire = self.downloads.acquire(tag.workload, self.weight(tag.size));
+            let acquire = self.downloads.acquire(Ask {
+                pool: self.pace.pool,
+                workload: tag.workload,
+                weight: self.weight(tag.size),
+                need: tag.need.clone(),
+            });
             let download = match deadline {
                 Some(deadline) => tokio::time::timeout_at(deadline, acquire)
                     .await
@@ -594,8 +678,8 @@ impl Pool {
             budget = budget.saturating_sub(admitted.elapsed());
             tag.stage(Stage::Pipeline);
             let ticket = Ticket {
-                _download: download,
                 _load: load,
+                _download: download,
                 _busy: Load::acquire(&self.busy),
             };
             let request = Request {
@@ -604,6 +688,7 @@ impl Pool {
                 reply: None,
                 tag: tag.clone(),
                 started: Instant::now(),
+                alone: None,
                 recorded: false,
                 _ticket: ticket,
             };
@@ -768,6 +853,7 @@ impl Pool {
         let (endpoint, config) = (self.endpoint.clone(), self.config);
         let live = Arc::clone(&self.live);
         let retired = Arc::clone(&self.retired);
+        let pace = Arc::clone(&self.pace);
         let meter = self.meter.clone();
         async move {
             let mut connecting = connecting;
@@ -872,7 +958,7 @@ impl Pool {
                 Live::acquire(&live, connecting.slot.take()),
                 conn,
                 rx,
-                config,
+                pace,
                 Retiring {
                     pool: retired,
                     load: Arc::clone(&load),
@@ -1035,10 +1121,11 @@ async fn run(
     mut live: Live,
     mut conn: Connection,
     mut rx: mpsc::Receiver<Request>,
-    config: PoolConfig,
+    pace: Arc<Pace>,
     retiring: Retiring,
     host: String,
 ) {
+    let config = pace.config;
     let mut in_flight = VecDeque::with_capacity(config.pipeline_depth);
     loop {
         if in_flight.is_empty() {
@@ -1077,7 +1164,7 @@ async fn run(
                 Err(_) => timeout(config.idle_timeout, rx.recv()).await,
             };
             match next {
-                Ok(Some(request)) => enqueue(&mut conn, &mut in_flight, request),
+                Ok(Some(request)) => enqueue(conn.halves().0, &mut in_flight, request, true),
                 Ok(None) => return,
                 Err(_) if live.retire(if retiring { 0 } else { config.min_connections }) => {
                     return;
@@ -1092,11 +1179,15 @@ async fn run(
         }
         while in_flight.len() < config.pipeline_depth {
             match rx.try_recv() {
-                Ok(request) => enqueue(&mut conn, &mut in_flight, request),
+                Ok(request) => {
+                    let alone = in_flight.is_empty();
+                    enqueue(conn.halves().0, &mut in_flight, request, alone);
+                }
                 Err(_) => break,
             }
         }
-        if let Err(error) = conn.flush().await {
+        let (commands, replies) = conn.halves();
+        if let Err(error) = commands.flush().await {
             let head = in_flight.pop_front();
             dropped(&host, &error, in_flight.len() + rx.len());
             if let Some(request) = head {
@@ -1112,20 +1203,33 @@ async fn run(
         for behind in &in_flight {
             behind.tag.stage(Stage::Pipeline);
         }
-        let result = match request.command {
-            Command::Body => conn
-                .read_body_with(request.tag.progress.as_ref(), request.tag.begin, || {
-                    request.tag.stage(Stage::Transfer);
-                })
-                .await
-                .map(Some),
-            Command::Stat => conn.read_stat().await.map(|()| None),
+        let (result, began) = {
+            let mut reply = pin!(read_reply(replies, &request));
+            loop {
+                tokio::select! {
+                    biased;
+                    result = &mut reply => break result,
+                    // Sent at once, not after this reply, so its answer is on its way
+                    // by then.
+                    Some(next) = rx.recv(), if in_flight.len() + 1 < config.pipeline_depth => {
+                        enqueue(commands, &mut in_flight, next, false);
+                        // A few hundred bytes at most: the socket takes them without the
+                        // provider reading on, so the reply does not wait long.
+                        if let Err(error) = commands.flush().await {
+                            break (Err(error), None);
+                        }
+                    }
+                }
+            }
         };
         let reusable = result
             .as_ref()
             .map_or_else(Error::is_connection_reusable, |_| true);
         if let (false, Err(error)) = (reusable, &result) {
             dropped(&host, error, in_flight.len() + rx.len());
+        }
+        if let (Ok(Some(_)), Some(began)) = (&result, began) {
+            pace.body(request.alone.map(|sent| began - sent), began.elapsed());
         }
         // A dropped receiver means the caller was cancelled; the reply is drained anyway.
         request.answer(result);
@@ -1135,12 +1239,35 @@ async fn run(
     }
 }
 
+/// Reads the reply to `request`, telling its stages; and when a body began.
+async fn read_reply(replies: &mut Replies, request: &Request) -> (Reply, Option<Instant>) {
+    let tag = &request.tag;
+    let mut began = None;
+    let reply = match request.command {
+        Command::Body => replies
+            .read_body_with(tag.progress.as_ref(), tag.begin, || {
+                began.get_or_insert_with(Instant::now);
+                tag.stage(Stage::Transfer);
+            })
+            .await
+            .map(Some),
+        Command::Stat => replies.read_stat().await.map(|()| None),
+    };
+    (reply, began)
+}
+
 /// Expected now and then (provider resets, stalls); the requests are re-dispatched.
 fn dropped(host: &str, error: &Error, requeued: usize) {
     tracing::debug!(host, reason = %error, requeued, "provider connection dropped");
 }
 
-fn enqueue(conn: &mut Connection, in_flight: &mut VecDeque<Request>, request: Request) {
+/// Queues `request` to be sent; `alone` when no reply is outstanding.
+fn enqueue(
+    commands: &mut Commands,
+    in_flight: &mut VecDeque<Request>,
+    mut request: Request,
+    alone: bool,
+) {
     // The caller left while it was queued: sending it would only delay the requests
     // behind it. Dropping records it cancelled.
     if request
@@ -1150,9 +1277,10 @@ fn enqueue(conn: &mut Connection, in_flight: &mut VecDeque<Request>, request: Re
     {
         return;
     }
+    request.alone = alone.then(Instant::now);
     let sent = match request.command {
-        Command::Body => conn.send_body(&request.message_id),
-        Command::Stat => conn.send_stat(&request.message_id),
+        Command::Body => commands.send_body(&request.message_id),
+        Command::Stat => commands.send_stat(&request.message_id),
     };
     match sent {
         Ok(()) => in_flight.push_back(request),
@@ -1163,6 +1291,24 @@ fn enqueue(conn: &mut Connection, in_flight: &mut VecDeque<Request>, request: Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One reply coming in and enough requests on their way to cover the round trip.
+    #[test]
+    fn read_ahead_is_as_deep_as_the_round_trip_needs() {
+        let depth = |latency, transfer| {
+            Measured {
+                latency: Some(Duration::from_millis(latency)),
+                transfer: Some(Duration::from_millis(transfer)),
+            }
+            .depth(4)
+        };
+        assert_eq!(Measured::default().depth(4), 4, "not measured yet");
+        assert_eq!(depth(20, 85), 2, "near");
+        assert_eq!(depth(130, 140), 2, "far, 5 MB/s a connection");
+        assert_eq!(depth(130, 80), 3);
+        assert_eq!(depth(130, 35), 4, "far and fast: the whole pipeline");
+        assert_eq!(depth(130, 0), 4);
+    }
 
     /// Looks at the socket from the other end at the moment it is woken.
     struct SocketProbe {

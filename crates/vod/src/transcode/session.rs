@@ -458,6 +458,8 @@ pub(crate) struct RunFields {
     /// Segments it may get ahead of `last_k` before it pauses: `max_ahead`, or
     /// [`ON_DEMAND_MAX_AHEAD`] once the launch found an on-demand source.
     max_ahead: i64,
+    /// The launch found an on-demand source: what it reads is downloaded.
+    on_demand: bool,
     stopping: bool,
     stop_reason: String,
     ended: bool,
@@ -836,9 +838,18 @@ impl Manager {
         let runs: Vec<_> = s.runs.lock().unwrap().clone();
         for r in runs {
             let f = r.fields();
-            if f.waiters == 0 && f.init_waiters == 0 && f.used == 0 {
+            if f.waiters > 0 || f.init_waiters > 0 {
+                continue;
+            }
+            if f.used == 0 {
                 drop(f);
                 self.stop_locked(state, &r, REASON_SEEK);
+            } else if !init_only && f.on_demand && !f.stopping && !key.encoder.hardware() {
+                // The player went elsewhere: the rest of the lead would be
+                // downloaded for nobody. Another viewer's next request at
+                // this run resumes it. (A hardware run would be stopped.)
+                drop(f);
+                self.pause_locked(state, &r);
             }
         }
         if let Some(d) = state.runs.iter().find(|r| r.fields().stopping) {
@@ -914,6 +925,7 @@ impl Manager {
                 first_done: false,
                 paused: false,
                 max_ahead: self.cfg.max_ahead,
+                on_demand: false,
                 stopping: false,
                 stop_reason: String::new(),
                 ended: false,
@@ -980,6 +992,7 @@ impl Manager {
         *r.release.lock().unwrap() = Some(release);
         if f.on_demand() {
             let mut fields = r.fields();
+            fields.on_demand = true;
             fields.max_ahead = fields.max_ahead.min(ON_DEMAND_MAX_AHEAD);
         }
         let f: Arc<dyn File> = Arc::new(WatchedFile {

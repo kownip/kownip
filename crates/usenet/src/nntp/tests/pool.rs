@@ -91,3 +91,41 @@ async fn connects_that_succeed_after_a_refusal_raise_the_limit_again() {
         "three connects succeeded, so the dropped one is replaced"
     );
 }
+
+/// A request handed to a connection that waits for a reply goes out at once. The server
+/// here answers the first request only when it has the second. Before, a connection sent
+/// what came in meanwhile only after the reply, so the next answer came a round trip
+/// later than it could.
+#[tokio::test]
+async fn a_request_goes_out_while_the_reply_before_it_is_awaited() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let (arrived, first) = tokio::sync::oneshot::channel();
+    tokio::spawn(async move {
+        let mut stream = BufReader::new(listener.accept().await.unwrap().0);
+        stream.get_mut().write_all(b"200 ready\r\n").await.unwrap();
+        let mut line = String::new();
+        stream.read_line(&mut line).await.unwrap();
+        arrived.send(()).unwrap();
+        stream.read_line(&mut line).await.unwrap();
+        assert_eq!(line, "STAT <a@test>\r\nSTAT <b@test>\r\n");
+        let replies = b"223 0 <a@test>\r\n223 0 <b@test>\r\n";
+        stream.get_mut().write_all(replies).await.unwrap();
+        let _ = stream.read_line(&mut line).await;
+    });
+    let pool = pool_with(
+        port,
+        config(1, 2, Duration::from_secs(30)),
+        Downloads::new(2, 0),
+    );
+    let second = async {
+        first.await.unwrap();
+        pool.stat("b@test").await
+    };
+    let both = async { tokio::join!(pool.stat("a@test"), second) };
+    let (a, b) = tokio::time::timeout(Duration::from_secs(3), both)
+        .await
+        .expect("the second request reaches the server before the first reply");
+    a.unwrap();
+    b.unwrap();
+}
