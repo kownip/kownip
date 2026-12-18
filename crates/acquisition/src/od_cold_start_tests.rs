@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use moss_download::engine_usenet::{StoredLayout, UsenetRuntime, UsenetRuntimes};
 use moss_download::usenet_testkit::{
-    account, downloader, plain_layout, post, Impairment, LoopbackServer,
+    account, downloader, plain_layout, post, Article, Impairment, LoopbackServer,
 };
 use moss_vodengine::storage::stream::{CheckError, OnDemand, OpenError, Opener, Stream};
 use moss_vodengine::VodRequest;
@@ -44,6 +44,7 @@ struct Watched {
     inner: Pin<Box<dyn Stream>>,
     pos: u64,
     read: Read,
+    article: usize,
 }
 
 impl AsyncRead for Watched {
@@ -56,8 +57,8 @@ impl AsyncRead for Watched {
         let polled = self.inner.as_mut().poll_read(cx, buf);
         let got = (buf.filled().len() - before) as u64;
         if let (Poll::Ready(Ok(())), true) = (&polled, got > 0) {
-            let first = self.pos as usize / ARTICLE;
-            let last = (self.pos + got - 1) as usize / ARTICLE;
+            let first = self.pos as usize / self.article;
+            let last = (self.pos + got - 1) as usize / self.article;
             self.read.lock().unwrap().extend(first..=last);
             self.pos += got;
         }
@@ -91,6 +92,7 @@ struct UsenetOpener {
     layout: StoredLayout,
     handle: tokio::runtime::Handle,
     read: Read,
+    article: usize,
 }
 
 #[async_trait::async_trait]
@@ -111,6 +113,7 @@ impl Opener for UsenetOpener {
             inner,
             pos: 0,
             read: Arc::clone(&self.read),
+            article: self.article,
         };
         Ok((Box::pin(watched), self.handle.clone()))
     }
@@ -123,10 +126,10 @@ fn ffmpeg() -> Option<std::path::PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// A film-shaped Matroska file: 150 s of constant 2.4 Mbit/s H.264 with a key
+/// A film-shaped Matroska file: `ms` of constant 2.4 Mbit/s H.264 with a key
 /// frame every 2 s, and AC-3 audio (Chrome cannot play it, so it is
 /// transcoded), with the Cues at the end as a muxer writes them.
-fn film(ffmpeg: &std::path::Path, dir: &std::path::Path) -> Vec<u8> {
+fn film(ffmpeg: &std::path::Path, dir: &std::path::Path, ms: u64) -> Vec<u8> {
     let out = dir.join("film.mkv");
     let status = std::process::Command::new(ffmpeg)
         .args([
@@ -140,7 +143,7 @@ fn film(ffmpeg: &std::path::Path, dir: &std::path::Path) -> Vec<u8> {
         ])
         .arg("testsrc2=size=320x180:rate=24,noise=alls=40:allf=t")
         .args(["-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000"])
-        .args(["-t", &(FILM_MS / 1000).to_string()])
+        .args(["-t", &(ms / 1000).to_string()])
         .args(["-c:v", "libx264", "-preset", "ultrafast"])
         .args(["-b:v", "2400k", "-minrate", "2400k", "-maxrate", "2400k"])
         .args(["-bufsize", "2400k", "-g", "48", "-keyint_min", "48"])
@@ -214,125 +217,182 @@ fn quoted<'a>(text: &'a str, key: &str) -> Option<&'a str> {
     text.split(key).nth(1)?.split('"').next()
 }
 
+/// The film posted in `article`-sized articles on a loopback provider some way off,
+/// opened by vod through a downloader with the article memory bounded to `cache`
+/// bytes (the product's is 256 MiB).
+struct Rig {
+    nntp: LoopbackServer,
+    articles: Vec<Article>,
+    runtime: Arc<UsenetRuntime>,
+    engine: moss_vodengine::adapter::VodAdapter,
+    read: Read,
+    _dirs: [tempfile::TempDir; 3],
+    _runtimes: UsenetRuntimes,
+}
+
+impl Rig {
+    async fn new(data: &[u8], article: usize, cache: Option<u64>, ffmpeg: &std::path::Path) -> Rig {
+        let articles = post("f", "film.mkv", data, article);
+        // A provider some way off: each answer waits, each connection is limited.
+        let nntp = LoopbackServer::start_impaired(
+            articles.clone(),
+            Impairment {
+                response_delay: Duration::from_millis(20),
+                bandwidth: Some(8 << 20),
+                ..Impairment::default()
+            },
+        )
+        .await
+        .unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
+        if let Some(cache) = cache {
+            runtimes.set_segment_cache_capacity(cache);
+        }
+        let runtime = runtimes
+            .ensure(&downloader(
+                "od",
+                vec![account("a", nntp.addr().port(), 10, 0)],
+            ))
+            .await
+            .unwrap();
+        let layout =
+            StoredLayout::from_json(&plain_layout(&articles, data.len(), article)).unwrap();
+        let root = tempfile::tempdir().unwrap();
+        // The opener ignores the marker: any on-demand kind opens the film.
+        let marker = OnDemand::Torrent {
+            hash: "film".into(),
+            file: 0,
+            size: data.len() as u64,
+            name: "film.mkv".into(),
+            client: None,
+        };
+        let read = Read::default();
+        let source = moss_vodengine::storage::local::new(Arc::new(
+            moss_vodengine::storage::local::Fixed::default().with_stream(
+                "f1",
+                root.path().to_str().unwrap(),
+                "film.mkv",
+                marker,
+            ),
+        ))
+        .with_opener(Arc::new(UsenetOpener {
+            runtime: Arc::clone(&runtime),
+            layout,
+            handle: tokio::runtime::Handle::current(),
+            read: Arc::clone(&read),
+            article,
+        }));
+        let work = tempfile::tempdir().unwrap();
+        let engine = moss_vodengine::adapter::open_engine(moss_vodengine::adapter::EngineOptions {
+            source: Arc::new(source),
+            segment_duration_ms: SEGMENT_MS,
+            // Served through its Cues, as a film is (vod's default is 256 MiB).
+            mkv_cues_min_size: 1 << 20,
+            transcode: moss_vodengine::TranscodeOptions {
+                ffmpeg_path: ffmpeg.to_str().unwrap().into(),
+                work_dir: work.path().to_str().unwrap().into(),
+                ..moss_vodengine::TranscodeOptions::default()
+            },
+            ..moss_vodengine::adapter::EngineOptions::default()
+        })
+        .unwrap();
+        Rig {
+            nntp,
+            articles,
+            runtime,
+            engine,
+            read,
+            _dirs: [folder, root, work],
+            _runtimes: runtimes,
+        }
+    }
+
+    /// The master playlist `master`, then each track's playlist; their text, and the
+    /// bytes sent.
+    async fn playlists(&self, master: &str) -> (Vec<String>, usize) {
+        let engine: &dyn moss_vodengine::Engine = &self.engine;
+        let master = String::from_utf8(get(engine, &format!("{BASE}{master}")).await).unwrap();
+        let mut delivered = master.len();
+        let mut playlists = vec![uris(&master)
+            .into_iter()
+            .find(|u| u.contains("index-v"))
+            .unwrap()];
+        playlists.extend(
+            master
+                .lines()
+                .filter(|l| l.starts_with("#EXT-X-MEDIA:TYPE=AUDIO"))
+                .filter_map(|l| quoted(l, "URI=\""))
+                .map(str::to_string),
+        );
+        let mut tracks = Vec::new();
+        for playlist in &playlists {
+            let text = String::from_utf8(get(engine, &format!("{BASE}{playlist}")).await).unwrap();
+            delivered += text.len();
+            tracks.push(text);
+        }
+        (tracks, delivered)
+    }
+
+    /// Each track's init segment; the bytes sent.
+    async fn inits(&self, tracks: &[String]) -> usize {
+        let mut delivered = 0;
+        for text in tracks {
+            let init = quoted(text, "#EXT-X-MAP:URI=\"").unwrap();
+            delivered += get(&self.engine, &format!("{BASE}{init}")).await.len();
+        }
+        delivered
+    }
+
+    /// Segment `i` of every track at once, as a player asks for them; the bytes sent.
+    async fn segments(&self, tracks: &[String], i: usize) -> usize {
+        let paths: Vec<String> = tracks
+            .iter()
+            .map(|text| format!("{BASE}{}", uris(text)[i]))
+            .collect();
+        let bodies =
+            futures_util::future::join_all(paths.iter().map(|p| get(&self.engine, p))).await;
+        bodies.iter().map(Vec::len).sum()
+    }
+
+    /// Waits until no request has been on a connection for a while: the read-ahead is
+    /// full and a transcode run is paused.
+    async fn settle(&self) {
+        let mut last = (self.nntp.body_commands(), tokio::time::Instant::now());
+        while last.1.elapsed() < Duration::from_secs(2) {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let busy: usize = self
+                .runtime
+                .snapshot()
+                .await
+                .servers
+                .iter()
+                .map(|s| s.connections.busy)
+                .sum();
+            let fetched = self.nntp.body_commands();
+            if fetched != last.0 || busy > 0 {
+                last = (fetched, tokio::time::Instant::now());
+            }
+        }
+    }
+}
+
+const BASE: &str = "/hlsfmp4/f1/";
+
 /// A cold start as a player makes it: the master playlist `master`, the video
 /// (and audio) playlist, the init segments, then the first 3 segments of each
 /// track together. Then it waits until the engine stops asking the provider.
 async fn cold_start(data: &[u8], master: &str, ffmpeg: &std::path::Path) -> Start {
-    let articles = post("f", "film.mkv", data, ARTICLE);
-    // A provider some way off: each answer waits, each connection is limited.
-    let nntp = LoopbackServer::start_impaired(
-        articles.clone(),
-        Impairment {
-            response_delay: Duration::from_millis(20),
-            bandwidth: Some(8 << 20),
-            ..Impairment::default()
-        },
-    )
-    .await
-    .unwrap();
-    let folder = tempfile::tempdir().unwrap();
-    let runtimes = UsenetRuntimes::new(folder.path().to_path_buf());
-    let runtime = runtimes
-        .ensure(&downloader(
-            "od",
-            vec![account("a", nntp.addr().port(), 10, 0)],
-        ))
-        .await
-        .unwrap();
-    let layout = StoredLayout::from_json(&plain_layout(&articles, data.len(), ARTICLE)).unwrap();
-    let root = tempfile::tempdir().unwrap();
-    // The opener ignores the marker: any on-demand kind opens the film.
-    let marker = OnDemand::Torrent {
-        hash: "film".into(),
-        file: 0,
-        size: data.len() as u64,
-        name: "film.mkv".into(),
-        client: None,
-    };
-    let read = Read::default();
-    let source = moss_vodengine::storage::local::new(Arc::new(
-        moss_vodengine::storage::local::Fixed::default().with_stream(
-            "f1",
-            root.path().to_str().unwrap(),
-            "film.mkv",
-            marker,
-        ),
-    ))
-    .with_opener(Arc::new(UsenetOpener {
-        runtime: Arc::clone(&runtime),
-        layout,
-        handle: tokio::runtime::Handle::current(),
-        read: Arc::clone(&read),
-    }));
-    let work = tempfile::tempdir().unwrap();
-    let engine = moss_vodengine::adapter::open_engine(moss_vodengine::adapter::EngineOptions {
-        source: Arc::new(source),
-        segment_duration_ms: SEGMENT_MS,
-        // Served through its Cues, as a film is (vod's default is 256 MiB).
-        mkv_cues_min_size: 1 << 20,
-        transcode: moss_vodengine::TranscodeOptions {
-            ffmpeg_path: ffmpeg.to_str().unwrap().into(),
-            work_dir: work.path().to_str().unwrap().into(),
-            ..moss_vodengine::TranscodeOptions::default()
-        },
-        ..moss_vodengine::adapter::EngineOptions::default()
-    })
-    .unwrap();
-    let engine: &dyn moss_vodengine::Engine = &engine;
-
-    let base = "/hlsfmp4/f1/";
-    let master = String::from_utf8(get(engine, &format!("{base}{master}")).await).unwrap();
-    let mut delivered = master.len();
-    let mut playlists = vec![uris(&master)
-        .into_iter()
-        .find(|u| u.contains("index-v"))
-        .unwrap()];
-    playlists.extend(
-        master
-            .lines()
-            .filter(|l| l.starts_with("#EXT-X-MEDIA:TYPE=AUDIO"))
-            .filter_map(|l| quoted(l, "URI=\""))
-            .map(str::to_string),
-    );
-    let mut tracks = Vec::new();
-    for playlist in &playlists {
-        let text = String::from_utf8(get(engine, &format!("{base}{playlist}")).await).unwrap();
-        delivered += text.len();
-        tracks.push(text);
-    }
-    for text in &tracks {
-        let init = quoted(text, "#EXT-X-MAP:URI=\"").unwrap();
-        delivered += get(engine, &format!("{base}{init}")).await.len();
-    }
+    let rig = Rig::new(data, ARTICLE, None, ffmpeg).await;
+    let (tracks, mut delivered) = rig.playlists(master).await;
+    delivered += rig.inits(&tracks).await;
     for i in 0..3 {
-        let paths: Vec<String> = tracks
-            .iter()
-            .map(|text| format!("{base}{}", uris(text)[i]))
-            .collect();
-        let bodies = futures_util::future::join_all(paths.iter().map(|p| get(engine, p))).await;
-        delivered += bodies.iter().map(Vec::len).sum::<usize>();
+        delivered += rig.segments(&tracks, i).await;
     }
-
-    // The engine is done when no request has been on a connection for a while:
-    // the read-ahead is full and a transcode run is paused.
-    let mut last = (nntp.body_commands(), tokio::time::Instant::now());
-    while last.1.elapsed() < Duration::from_secs(2) {
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let busy: usize = runtime
-            .snapshot()
-            .await
-            .servers
-            .iter()
-            .map(|s| s.connections.busy)
-            .sum();
-        let fetched = nntp.body_commands();
-        if fetched != last.0 || busy > 0 {
-            last = (fetched, tokio::time::Instant::now());
-        }
-    }
-    let read = read.lock().unwrap();
+    rig.settle().await;
+    let read = rig.read.lock().unwrap();
     Start {
-        fetched: nntp.body_commands(),
+        fetched: rig.nntp.body_commands(),
         read: read.len(),
         read_through: read.iter().zip(0..).take_while(|(a, i)| *a == i).count(),
         delivered,
@@ -348,7 +408,7 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
         return;
     };
     let dir = tempfile::tempdir().unwrap();
-    let data = film(&ffmpeg, dir.path());
+    let data = film(&ffmpeg, dir.path(), FILM_MS);
     // Articles of the film's first `n` segments (it is constant bitrate).
     let segments =
         |n: u64| (data.len() as u64 * n * SEGMENT_MS / FILM_MS).div_ceil(ARTICLE as u64) as usize;
@@ -397,5 +457,66 @@ async fn a_cold_start_fetches_about_what_the_player_asked_for() {
         "Chrome's cold start fetched {} articles, more than the {run_end} its run needs \
          plus one window ({bound})",
         chrome.fetched
+    );
+}
+
+/// Articles of the long play: small, so the read-ahead window (64 articles) is 4 MiB
+/// and a film of five minutes is several times the article memory.
+const LONG_ARTICLE: usize = 64 << 10;
+const LONG_FILM_MS: u64 = 300_000;
+const LONG_CACHE: u64 = 16 << 20;
+
+/// Chrome plays a film several times the article memory through, with a seek: video
+/// remuxed, audio transcoded. The remux and the audio run's ffmpeg both read the
+/// interleaved film, a few segments apart; the provider is asked for each article once,
+/// before and after the seek. Before, the memory kept a body read once for about 3% of
+/// its size once full, so the second reader fetched every article again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_long_play_with_a_transcode_fetches_each_article_once() {
+    let Some(ffmpeg) = ffmpeg() else {
+        eprintln!("skipped: no ffmpeg on PATH to make the film");
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let data = film(&ffmpeg, dir.path(), LONG_FILM_MS);
+    assert!(
+        data.len() as u64 > 5 * LONG_CACHE,
+        "the film is several times the memory"
+    );
+    let rig = Rig::new(&data, LONG_ARTICLE, Some(LONG_CACHE), &ffmpeg).await;
+    let (tracks, _) = rig.playlists("master-v1-a1-t-qaac1r96.m3u8").await;
+    assert_eq!(tracks.len(), 2, "a video and a transcoded audio track");
+    rig.inits(&tracks).await;
+    let count = uris(&tracks[0]).len();
+    let (stop, seek) = (count * 2 / 5, count * 3 / 5);
+    for i in (0..stop).chain(seek..count) {
+        rig.segments(&tracks, i).await;
+    }
+    rig.settle().await;
+
+    // Constant bitrate: segment `seek` starts about this far into the file.
+    let after_seek = data.len() * seek / count / LONG_ARTICLE;
+    let fetches = |articles: &[Article]| {
+        let counts: Vec<usize> = articles
+            .iter()
+            .map(|a| rig.nntp.body_commands_for(&a.message_id))
+            .collect();
+        let distinct = counts.iter().filter(|&&n| n > 0).count();
+        (counts.iter().sum::<usize>(), distinct)
+    };
+    let (all, distinct) = fetches(&rig.articles);
+    let (after, after_distinct) = fetches(&rig.articles[after_seek..]);
+    eprintln!(
+        "long play: {all} fetches of {distinct} articles ({} in the file); after the seek \
+         {after} of {after_distinct}",
+        rig.articles.len()
+    );
+    assert!(
+        all - distinct <= distinct / 20,
+        "{all} fetches for {distinct} articles: the readers fetched each other's again"
+    );
+    assert!(
+        after - after_distinct <= after_distinct / 20,
+        "after the seek, {after} fetches for {after_distinct} articles"
     );
 }

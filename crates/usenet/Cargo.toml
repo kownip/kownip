@@ -18,7 +18,6 @@ futures-util.workspace = true
 hmac.workspace = true
 lzma-rs.workspace = true
 moss-par2.workspace = true
-quick_cache.workspace = true
 quick-xml.workspace = true
 rcgen = { workspace = true, optional = true }
 regex.workspace = true

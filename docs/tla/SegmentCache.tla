@@ -4,7 +4,7 @@
 (* for one article. Articles do not interact, so one is enough.            *)
 (*                                                                         *)
 (* Shared state, as in the code:                                           *)
-(*   memory   the body is in the memory tier (quick_cache, no lock of ours) *)
+(*   memory   the body is in the memory tier (its own lock, not inflight) *)
 (*   entry    the in-flight map's entry for the article (0 = none), read   *)
 (*            and written only under the `inflight` mutex                  *)
 (*   flights  each fetch: fetching -> inserted -> gone, or fetching -> gone *)

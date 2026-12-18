@@ -179,6 +179,7 @@ tag and notes; a release build pushes `:X.Y.Z`, `:X.Y` and `:stable` next to `:u
 - Item 3: a profile that excludes WebVTT gets no WebVTT rendition; gate is a selection test.
 - Item 5: spec decision first (new profile fields), then tests.
 - Item 6: a kow test or a manual check that the specs label matches the stream moss selects.
+- **An insights proptest fails now and then.** `prop_starts_cover_the_range_in_any_zone` (moss-admin) failed once on 2026-12-18 for a time-zone bucket in Antarctica/Vostok and passed on rerun. Find the case (the proptest seed is in the run log of the U20 work) and fix the bucket rule.
 
 ## Transcode: an audio-only run sometimes stops one segment short
 
@@ -288,14 +289,8 @@ implementation items. The first four need the release choice work first, because
   in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
   nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
 - **MKV with many tracks fails to parse.** A Dr. Strangelove release fails with `mkv_metadata_parse: track count exceeded` (seen on kn-dev 2026-12-17, U17 run). Find the limit and whether it is a real format limit.
-- **U20. Two readers of one on-demand file fetch it twice.** On kn-dev 2026-12-18 (after U17, PR #99), steady playback
-  of an on-demand film with video remux + audio transcode fetched ~1.9× the film's bitrate (37.1 Mbit/s for 18.0 Mbit/s
-  delivered): the remux and the transcode each read the same file, and once the 256 MB article cache fills (~280 s)
-  about half their reads are fetched again. After a seek the readers read 133–148 MB for 28 MB delivered for the same
-  reason. Make readers of one file share fetched articles (a shared in-flight fetch, or cache sized and kept for what
-  both readers will read). Gate: on the fake server, two readers of one file fetch each article once over a long play;
-  kn-dev steady fetch rate ≤ ~1.2× bitrate. Evidence: `.agents/reports/u17-over-read-2026-12-17/kn-dev-after/`
-  (workspace).
+- **U21. A cold start fetches its first articles 2–3 times.** Before the cache is full, the first ~22 articles of a cold on-demand start are fetched 2–3 times (on main before U20 too): probably the probe's fetches, which playback readers do not join. Find which reads fetch them and make them share one fetch.
+- **U22. The remux's step back resets its read-ahead.** The remux steps back ~325 KB at each segment to re-read a segment's start; `align` treats any step back as leaving the window and cancels in-flight fetches. Mostly harmless with ~700 KB production articles; check on kn-dev and keep the window on a small step back if it costs fetches.
 
 ## Quality profiles: follow-ups from item 2
 
