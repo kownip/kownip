@@ -19884,8 +19884,15 @@ components:
             when, such as "the film was deleted from the library by Alice on
             2026-12-17" or "E3–E5 were deleted from the library by Alice on
             2026-12-17". The title can be requested again. A request in
-            another state is not changed by a delete. A file that leaves
-            the disk outside kownip changes no request.
+            another state is not changed by a delete.
+
+            A file that leaves the disk outside kownip changes no request
+            while it can come back. When a scan removes it for good (after
+            the grace period), an `available` request that has nothing else
+            for it goes back to `wanted`, with a `reason` such as "E3 is gone
+            from disk". When another open request of the title asks for the
+            same season (or the film), that one takes the lost episodes and
+            this one becomes `cancelled` with the reason `duplicate`.
         reason: { type: string, nullable: true }
         grab_id: { type: string, nullable: true, description: The open or last download of the request. }
         approved_by: { type: string, nullable: true }

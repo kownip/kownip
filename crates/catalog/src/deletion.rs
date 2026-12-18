@@ -7,7 +7,9 @@
 //! ([`Store::delete_library`]), and files ([`Store::mark_files_deleted`]: the
 //! admin file delete, and the files a title delete removed before it stopped).
 //! A file the scan finds gone, or one a health check or a removed download
-//! source takes away, tells nothing.
+//! source takes away, tells nothing at that time: it can come back. When the
+//! purge deletes its row for good ([`Store::purge_removed`]), the hook is told
+//! what the title has no file of any more ([`Purge`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -71,14 +73,32 @@ pub struct Deletion {
     pub by: DeletedBy,
 }
 
-/// Work that follows what an administrator deletes from a library, in the
-/// delete's own transaction, so a crash leaves both or neither.
+/// What a library has no file of any more, because the files were gone from
+/// disk for so long that the purge deleted their rows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Purge {
+    /// The library it was in.
+    pub library_id: String,
+    /// [`Deleted::FilmFiles`] or [`Deleted::Episodes`]: a film or episodes
+    /// left with no file row at all.
+    pub gone: Deleted,
+    /// When the last of the files was found gone.
+    pub removed_at: Timestamp,
+    /// When the purge ran.
+    pub at: Timestamp,
+}
+
+/// Work that follows what leaves a library, in the delete's own transaction,
+/// so a crash leaves both or neither.
 #[async_trait]
 pub trait DeleteHook: Send + Sync {
     /// `deletion` happened in `tx`; the rows are gone (or the files marked
     /// removed) there.
     async fn deleted(&self, tx: &mut Tx, deletion: &Deletion)
         -> std::result::Result<(), db::Error>;
+
+    /// The purge in `tx` deleted the last file rows of what `purge` names.
+    async fn purged(&self, tx: &mut Tx, purge: &Purge) -> std::result::Result<(), db::Error>;
 }
 
 impl Store {
@@ -149,7 +169,12 @@ impl Store {
             });
         }
         self.reindex(&mut tx, &refs).await?;
-        for deletion in emptied(&mut tx, &owners, &by).await? {
+        for (library_id, deleted) in emptied(&mut tx, &owners).await? {
+            let deletion = Deletion {
+                library_id,
+                deleted,
+                by: by.clone(),
+            };
             self.tell_deleted(&mut tx, deletion).await?;
         }
         tx.commit().await?;
@@ -182,12 +207,13 @@ struct EmptiedShow {
 }
 
 /// The films and episodes among `owners` (with how many of their files went)
-/// that have no live file left, as deletions: one per film, one per show.
-async fn emptied(
+/// that have no live file left, each with its library: one per film
+/// ([`Deleted::FilmFiles`]), one per show ([`Deleted::Episodes`]). A title
+/// with no guide row is left out.
+pub(crate) async fn emptied(
     tx: &mut Tx,
     owners: &BTreeMap<(String, String), usize>,
-    by: &DeletedBy,
-) -> Result<Vec<Deletion>> {
+) -> Result<Vec<(String, Deleted)>> {
     let mut out = Vec::new();
     // By series id.
     let mut shows: BTreeMap<String, EmptiedShow> = BTreeMap::new();
@@ -211,14 +237,13 @@ async fn emptied(
             else {
                 continue;
             };
-            out.push(Deletion {
-                library_id: row.get("library_id")?,
-                deleted: Deleted::FilmFiles {
+            out.push((
+                row.get("library_id")?,
+                Deleted::FilmFiles {
                     metadata_id,
                     files: *files,
                 },
-                by: by.clone(),
-            });
+            ));
         } else if kind == OWNER_EPISODE {
             // `has_file` was just synced from the live files.
             let row = tx
@@ -274,15 +299,14 @@ async fn emptied(
                 emptied_seasons.push(season);
             }
         }
-        out.push(Deletion {
-            library_id: show.library_id,
-            deleted: Deleted::Episodes {
+        out.push((
+            show.library_id,
+            Deleted::Episodes {
                 metadata_id: show.metadata_id,
                 episodes,
                 emptied_seasons,
             },
-            by: by.clone(),
-        });
+        ));
     }
     Ok(out)
 }

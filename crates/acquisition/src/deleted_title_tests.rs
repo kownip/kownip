@@ -1,7 +1,9 @@
 //! An administrator's delete cancels the `available` requests for what it
 //! deleted, in the delete's own transaction (backlog U19): a film, a show, a
 //! whole season, part of a season, a library. Requests in other states stay
-//! as they are, and the film can be requested again.
+//! as they are, and the film can be requested again. A file that is gone
+//! from disk changes nothing until the purge deletes its row: then the
+//! request is wanted again.
 
 use std::sync::Arc;
 
@@ -456,6 +458,14 @@ impl moss_catalog::DeleteHook for Failing {
     ) -> Result<(), db::Error> {
         Err(db::Error::Message("the hook failed".into()))
     }
+
+    async fn purged(
+        &self,
+        _tx: &mut db::Tx,
+        _purge: &moss_catalog::Purge,
+    ) -> Result<(), db::Error> {
+        Err(db::Error::Message("the hook failed".into()))
+    }
 }
 
 #[tokio::test]
@@ -490,4 +500,265 @@ async fn a_failed_request_update_keeps_what_was_to_be_deleted() {
         .await
         .unwrap()
         .removed());
+}
+
+#[tokio::test]
+async fn unmonitoring_with_a_delete_takes_only_what_lost_its_last_file() {
+    let mut env = env().await;
+    let films = env.library("Films", KIND_MOVIES).await;
+    let shows = env.library("Shows", KIND_SHOWS).await;
+    let movie = env.film(&films).await;
+    let a = env.film_file(&films, &movie, "The Movie.mkv").await;
+    let b = env.film_file(&films, &movie, "The Movie 4K.mkv").await;
+    let (_, eps) = env.show(&shows, &[(1, 1), (1, 2), (1, 3)]).await;
+    for table in ["movies", "episodes"] {
+        env.exec(&format!("UPDATE {table} SET monitored = TRUE"), &[])
+            .await;
+    }
+    let film = || env.monitored("movies", &movie.id);
+    let episode = |key: &str| env.monitored("episodes", &eps[key].0.id);
+
+    env.delete_files_with(&films, &[&a], true).await;
+    assert!(film().await, "the film keeps its 4K file");
+    env.delete_files_with(&films, &[&b], true).await;
+    assert!(!film().await);
+
+    env.delete_files_with(&shows, &[&eps["1.1"].1], true).await;
+    env.delete_files_with(&shows, &[&eps["1.2"].1], false).await;
+    assert!(!episode("1.1").await);
+    assert!(episode("1.2").await, "not asked to unmonitor");
+    assert!(episode("1.3").await, "keeps its file");
+}
+
+// --- gone from disk ---------------------------------------------------------
+
+impl Env {
+    async fn monitored(&self, table: &str, id: &str) -> bool {
+        let sql = format!("SELECT monitored FROM {table} WHERE id = ?");
+        let row = self.db.db().query(&sql).bind(id).fetch_one(self.db.db());
+        row.await.unwrap().get("monitored").unwrap()
+    }
+}
+
+/// When a scan found the files gone, and a purge that is past the grace.
+const GONE: Timestamp = Timestamp(1_000);
+const PURGE: Timestamp = Timestamp(2_000);
+
+impl Env {
+    /// A scan finds `file` gone at [`GONE`].
+    async fn goes_missing(&self, file: &VideoFile) {
+        self.catalog
+            .mark_file_removed(&file.id, GONE)
+            .await
+            .unwrap();
+    }
+
+    async fn purge(&self, library: &Library) {
+        self.catalog
+            .purge_removed(&library.id, PURGE)
+            .await
+            .unwrap();
+    }
+
+    /// Every episode aired long ago.
+    async fn aired(&self) {
+        self.exec("UPDATE episodes SET air_date = '2020-01-01'", &[])
+            .await;
+    }
+
+    /// An imported grab of request `r` for `target`, imported at `at`.
+    async fn imported(
+        &self,
+        r: &RequestRecord,
+        target: serde_json::Value,
+        at: Timestamp,
+    ) -> String {
+        let id = moss_catalog::new_id();
+        self.db
+            .db()
+            .query(
+                "INSERT INTO grabs (id, client_name, client_item_id, protocol, release_title, guid, \
+                 target, state, created_at, updated_at, request_id) \
+                 VALUES (?, 'c', 'i', 'usenet', 'R', 'g', ?, 'imported', 0, ?, ?)",
+            )
+            .bind(id.as_str())
+            .bind(target.to_string())
+            .bind(at.0)
+            .bind(r.id.as_str())
+            .execute(self.db.db())
+            .await
+            .unwrap();
+        self.exec(
+            "UPDATE requests SET grab_id = ? WHERE id = ?",
+            &[&id, &r.id],
+        )
+        .await;
+        id
+    }
+
+    fn service(&self) -> Requests {
+        Requests::from_db(
+            self.db.db().clone(),
+            Arc::clone(&self.catalog),
+            moss_platform::background::Background::new(),
+            crate::poll::PollWaker::default(),
+        )
+    }
+}
+
+fn wanted(reason: &str) -> (String, Option<String>) {
+    (state::WANTED.to_string(), Some(reason.to_string()))
+}
+
+#[tokio::test]
+async fn a_film_gone_from_disk_is_wanted_again_when_its_last_row_is_purged() {
+    let mut env = env().await;
+    let films = env.library("Films", KIND_MOVIES).await;
+    let movie = env.film(&films).await;
+    let a = env.film_file(&films, &movie, "The Movie.mkv").await;
+    let b = env.film_file(&films, &movie, "The Movie 4K.mkv").await;
+    let request = env
+        .request("tm-film", &films, None, &[], state::AVAILABLE)
+        .await;
+    let closed = env
+        .request("tm-film", &films, None, &[], state::CANCELLED)
+        .await;
+
+    // One version of two gone for good: the other satisfies the request.
+    env.goes_missing(&a).await;
+    env.purge(&films).await;
+    assert_eq!(env.now(&request).await, available());
+
+    // The last one only missing for now.
+    env.goes_missing(&b).await;
+    env.catalog.purge_removed(&films.id, GONE).await.unwrap();
+    assert_eq!(env.now(&request).await, available());
+
+    env.purge(&films).await;
+    assert_eq!(
+        env.now(&request).await,
+        wanted("the film's file is gone from disk")
+    );
+    assert_eq!(env.now(&closed).await.0, state::CANCELLED);
+}
+
+#[tokio::test]
+async fn a_purged_episode_reopens_the_requests_that_ask_for_it() {
+    let mut env = env().await;
+    let shows = env.library("Shows", KIND_SHOWS).await;
+    let (_, eps) = env.show(&shows, &[(1, 1), (1, 2), (1, 3), (2, 1)]).await;
+    // Matched, so the guide keeps the episodes without files.
+    env.exec("UPDATE episodes SET match_status = 'matched'", &[])
+        .await;
+    env.aired().await;
+    env.exec(
+        "UPDATE episodes SET air_date = '2999-01-01' WHERE id = ?",
+        &[&eps["2.1"].0.id],
+    )
+    .await;
+    let one = env
+        .request("tm-show", &shows, Some(1), &[], state::AVAILABLE)
+        .await;
+    let third = env
+        .request("tm-show", &shows, Some(1), &[3], state::AVAILABLE)
+        .await;
+    let unaired = env
+        .request("tm-show", &shows, Some(2), &[], state::AVAILABLE)
+        .await;
+    let grab = env
+        .imported(
+            &one,
+            serde_json::json!({"kind": "episode", "library_id": shows.id, "tvdb_id": 81189, "season": 1}),
+            Timestamp(500),
+        )
+        .await;
+
+    for e in ["1.1", "1.2", "2.1"] {
+        env.goes_missing(&eps[e].1).await;
+    }
+    env.purge(&shows).await;
+
+    assert_eq!(
+        env.now(&one).await,
+        wanted("E1\u{2013}E2 are gone from disk")
+    );
+    assert_eq!(env.now(&third).await, available());
+    assert_eq!(env.now(&unaired).await, available());
+    // The pack it was imported from does not stand in for the lost files.
+    let held = crate::grab::GrabStore::new(env.db.db().clone())
+        .request_of(&grab)
+        .await
+        .unwrap();
+    assert_eq!(held, None);
+    let one = env.requests.get(&one.id).await.unwrap().unwrap();
+    let coverage = env.service().coverage(&one).await.unwrap();
+    assert_eq!((coverage.covered, coverage.missing), (1, vec![1, 2]));
+}
+
+#[tokio::test]
+async fn an_import_after_the_file_was_gone_keeps_the_request_available() {
+    let mut env = env().await;
+    let shows = env.library("Shows", KIND_SHOWS).await;
+    let (_, eps) = env.show(&shows, &[(1, 1), (1, 2)]).await;
+    env.aired().await;
+    let request = env
+        .request("tm-show", &shows, Some(1), &[], state::AVAILABLE)
+        .await;
+    let target = |n: i64| {
+        serde_json::json!({"kind": "episode", "library_id": shows.id, "tvdb_id": 81189,
+            "season": 1, "episodes": [{"number": n}]})
+    };
+    env.imported(&request, target(1), Timestamp(1_500)).await;
+    env.goes_missing(&eps["1.1"].1).await;
+    env.purge(&shows).await;
+    assert_eq!(env.now(&request).await, available());
+
+    // It brought E1 only.
+    env.goes_missing(&eps["1.2"].1).await;
+    env.purge(&shows).await;
+    assert_eq!(env.now(&request).await, wanted("E2 is gone from disk"));
+}
+
+#[tokio::test]
+async fn a_purged_episode_joins_the_open_request_of_its_season() {
+    let mut env = env().await;
+    let shows = env.library("Shows", KIND_SHOWS).await;
+    let (_, eps) = env.show(&shows, &[(1, 1), (1, 2), (1, 3)]).await;
+    env.aired().await;
+    let old = env
+        .request("tm-show", &shows, Some(1), &[1, 2], state::AVAILABLE)
+        .await;
+    let open = env
+        .request("tm-show", &shows, Some(1), &[9], state::WANTED)
+        .await;
+    env.goes_missing(&eps["1.2"].1).await;
+    env.purge(&shows).await;
+
+    assert_eq!(
+        env.now(&old).await,
+        (state::CANCELLED.to_string(), Some("duplicate".to_string()))
+    );
+    let open = env.requests.get(&open.id).await.unwrap().unwrap();
+    assert_eq!((open.state.as_str(), open.episodes), ("wanted", vec![2, 9]));
+}
+
+#[tokio::test]
+async fn a_failed_request_update_keeps_the_rows_to_purge() {
+    let db = dbtest::open_test_db().await;
+    let mut catalog = Store::new(db.db().clone());
+    catalog.set_delete_hook(Some(Arc::new(Failing)));
+    let env = Env {
+        requests: RequestStore::new(db.db().clone()),
+        catalog: Arc::new(catalog),
+        db,
+        roots: Vec::new(),
+    };
+    let films = fixtures::library(&env.catalog).await;
+    let movie = env.film(&films).await;
+    let file = fixtures::file(&env.catalog, &films, &movie, "The Movie.mkv").await;
+    env.goes_missing(&file).await;
+
+    assert!(env.catalog.purge_removed(&films.id, PURGE).await.is_err());
+    assert!(env.catalog.get_video_file(&file.id).await.is_ok());
+    assert!(env.catalog.get_movie(&movie.id).await.is_ok());
 }
