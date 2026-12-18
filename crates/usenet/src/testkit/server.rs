@@ -491,7 +491,12 @@ async fn serve<S: AsyncRead + AsyncWrite>(
                     if let Some((_, duration, false)) = stall {
                         delay(duration).await;
                     }
-                    sleep_until(at + impairment.response_delay).await;
+                    // A timer already due still waits for the clock to move on, which a
+                    // paused one does not.
+                    let due = at + impairment.response_delay;
+                    if Instant::now() < due {
+                        sleep_until(due).await;
+                    }
                     let id = arg.trim().trim_start_matches('<').trim_end_matches('>');
                     *limit
                         .asked
