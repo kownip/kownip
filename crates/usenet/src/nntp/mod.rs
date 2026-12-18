@@ -131,6 +131,13 @@ impl Stage {
     pub const fn awaiting_reply(self) -> bool {
         matches!(self, Self::Pipeline | Self::Reply)
     }
+
+    /// Handed to a provider connection and not yet ended: the request is sent, or is
+    /// about to be, and once sent its reply is read even if the caller stops waiting.
+    #[must_use]
+    pub const fn sent(self) -> bool {
+        matches!(self, Self::Pipeline | Self::Reply | Self::Transfer)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
