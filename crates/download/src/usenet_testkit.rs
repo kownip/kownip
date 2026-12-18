@@ -56,6 +56,7 @@ pub fn downloader(id: &str, servers: Vec<Server>) -> DownloaderConfig {
     DownloaderConfig {
         id: id.into(),
         servers,
+        active_jobs: crate::ActiveJobs::All,
         pause: None,
         speed_limit: None,
     }

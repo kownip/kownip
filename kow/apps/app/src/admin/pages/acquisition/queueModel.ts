@@ -1,5 +1,5 @@
 import { type Grab, type QueueEntry } from '../../api/queries/downloads'
-import { PROVIDER_WAIT_STEP } from '../../../title/acquisition'
+import { PROVIDER_WAIT_STEP, TURN_WAIT_STEPS, WORK_STEPS } from '../../../title/acquisition'
 
 /** `1.4 GB`, `700 MB`; empty when unknown. */
 export function bytes(n?: number | null): string {
@@ -38,6 +38,13 @@ type QueueLive = NonNullable<QueueEntry['live']>
 /** True while the built-in Usenet engine waits for its provider; `eta_seconds` is the time to the next try. */
 export const providerWait = (live: QueueLive | null | undefined): boolean => live?.status === 'checking' && live.step === PROVIDER_WAIT_STEP
 
+/** What the release waits for while the built-in Usenet engine works on others first, else undefined. */
+export const turnWait = (live: QueueLive | null | undefined): string | undefined =>
+  live?.step && (live.status === 'checking' || live.status === 'queued') ? TURN_WAIT_STEPS[live.step] : undefined
+
+/** The word of a check: the engine's own for a repair or an extraction, else Verifying. */
+const checkWord = (live: QueueLive): string => (live.step && WORK_STEPS[live.step] ? live.step : 'Verifying')
+
 /** The seconds left, as the client estimates them. Null while the engine waits for its provider (`eta_seconds` is then
     the time to the next try), and when the client gives no estimate. */
 export const secondsLeft = (live: QueueLive | null | undefined): number | null => (!live || providerWait(live) ? null : live.eta_seconds)
@@ -47,11 +54,12 @@ export const queueEta = (entry: QueueEntry): string => duration(secondsLeft(entr
 
 /** The client's word for a download, in the stage names of the title page. */
 const liveLabel = (entry: QueueRow, live: QueueLive): string => {
+  if (live.step && turnWait(live)) return live.step
   switch (live.status) {
     case 'queued': return `Sent to ${entry.client_name}`
     case 'checking':
       if (providerWait(live)) return ['Verifying', live.step, live.eta_seconds ? `retrying in ${duration(live.eta_seconds)}` : ''].filter(Boolean).join(' · ')
-      return ['Verifying', live.step, typeof live.step_percent === 'number' ? `${Math.floor(live.step_percent)}%` : ''].filter(Boolean).join(' · ')
+      return [checkWord(live), checkWord(live) === live.step ? '' : live.step, typeof live.step_percent === 'number' ? `${Math.floor(live.step_percent)}%` : ''].filter(Boolean).join(' · ')
     case 'downloading': return 'Downloading'
     case 'paused': return 'Paused'
     case 'completed': return 'Importing'
@@ -78,7 +86,7 @@ export function queueStatus(entry: QueueEntry): string {
     check's percent). */
 export function progress(entry: QueueEntry): string {
   const live = entry.live
-  if (!live?.total_bytes || live.status === 'checking') return ''
+  if (!live?.total_bytes || live.status === 'checking' || turnWait(live)) return ''
   const done = live.total_bytes - (live.remaining_bytes ?? 0)
   return `${Math.floor((done / live.total_bytes) * 100)}% of ${bytes(live.total_bytes)}`
 }
@@ -127,8 +135,8 @@ export const episodeSort = (target: Grab['target']): number => {
 export function statusWord(entry: QueueEntry): string {
   const status = queueStatus(entry)
   const live = entry.live
-  if (live && status === liveLabel(entry, live)) {
-    if (live.status === 'checking') return 'Verifying'
+  if (live && !turnWait(live) && status === liveLabel(entry, live)) {
+    if (live.status === 'checking') return checkWord(live)
     if (live.status === 'queued') return 'Sent to client'
   }
   return status
@@ -158,7 +166,7 @@ export function statusTone(entry: QueueEntry): StatusTone {
 export function progressPercent(entry: QueueEntry): number | null {
   if (entry.state === 'import_failed') return null
   const live = entry.live
-  if (!live) return null
+  if (!live || turnWait(live)) return null
   if (live.status === 'checking') return !providerWait(live) && typeof live.step_percent === 'number' ? Math.floor(live.step_percent) : null
   if (!live.total_bytes) return null
   return Math.floor(((live.total_bytes - (live.remaining_bytes ?? 0)) / live.total_bytes) * 100)
@@ -184,9 +192,11 @@ export function statusDetail(entry: QueueEntry): { text: string; error: boolean 
   const live = entry.live
   if (!live) return entry.client_error ? { text: entry.client_error, error: true } : { text: '', error: false }
   if (live.status === 'failed') return { text: live.message ?? '', error: true }
+  const turn = turnWait(live)
+  if (turn) return { text: turn, error: false }
   if (live.status === 'checking') {
     const retry = providerWait(live) && live.eta_seconds ? `retrying in ${duration(live.eta_seconds)}` : ''
-    return { text: [live.step, retry].filter(Boolean).join(DETAIL_SEP), error: false }
+    return { text: [(live.step && WORK_STEPS[live.step]) || live.step, retry].filter(Boolean).join(DETAIL_SEP), error: false }
   }
   if (live.status === 'queued') return { text: [entry.client_name, bytes(live.total_bytes)].filter(Boolean).join(DETAIL_SEP), error: false }
   const size = live.total_bytes ? bytesOf(live.total_bytes - (live.remaining_bytes ?? 0), live.total_bytes) : ''

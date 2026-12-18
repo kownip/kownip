@@ -49,6 +49,8 @@ pub struct DownloaderConfig {
     pub id: String,
     /// The enabled accounts.
     pub servers: Vec<Server>,
+    /// How many jobs are active at once.
+    pub active_jobs: crate::ActiveJobs,
     /// The pause the downloader starts with. A running downloader takes a new
     /// one through [`super::UsenetRuntime::apply_controls`].
     pub pause: Option<super::Pause>,
@@ -64,6 +66,7 @@ impl DownloaderConfig {
         DownloaderConfig {
             id: connection.client_id.clone(),
             servers: connection.servers.clone(),
+            active_jobs: connection.active_jobs,
             pause: connection.pause,
             speed_limit: connection.speed_limit,
         }

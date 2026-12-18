@@ -379,6 +379,57 @@ async fn a_speed_limit_saved_on_one_downloader_limits_it_alone() {
 }
 
 #[tokio::test]
+async fn active_jobs_is_a_setting_of_each_usenet_downloader_in_download_mode() {
+    let env = env().await;
+    // Left out: 2.
+    let created = env.create(idle_usenet("News")).await;
+    assert_eq!(created["active_jobs"], "2");
+    let id = created["id"].as_str().unwrap();
+
+    let mut changed = idle_usenet("News");
+    changed["accounts"][0]["id"] = created["accounts"][0]["id"].clone();
+    for value in ["1", "2", "3", "4", "all"] {
+        changed["active_jobs"] = json!(value);
+        let (status, body) = env
+            .admin(Method::PUT, &client_uri(id), Some(changed.clone()))
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["active_jobs"], value);
+    }
+    for bad in ["5", "0", "none", ""] {
+        changed["active_jobs"] = json!(bad);
+        let (status, body) = env
+            .admin(Method::PUT, &client_uri(id), Some(changed.clone()))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}: {body}");
+        assert_eq!(code(&body), "invalid_download_client");
+        assert_eq!(body["error"]["details"]["field"], "active_jobs");
+        assert_eq!(
+            body["error"]["details"]["allowed"],
+            json!(["1", "2", "3", "4", "all"])
+        );
+    }
+
+    // No other mode or kind has it.
+    let accounts = vec![cold_account("Main", "news.invalid", 563)];
+    let stream = usenet("Stream", "on_demand", accounts);
+    let others = [
+        (stream, "field_not_for_mode"),
+        (torrent("Torrents", "download"), "invalid_download_client"),
+        (external("SAB"), "invalid_download_client"),
+    ];
+    for (mut other, refusal) in others {
+        let created = env.create(other.clone()).await;
+        assert!(created.get("active_jobs").is_none(), "{created}");
+        other["name"] = json!("Other");
+        other["active_jobs"] = json!("2");
+        let (_, body) = env.admin(Method::POST, CLIENTS, Some(other)).await;
+        assert_eq!(code(&body), refusal, "{body}");
+        assert_eq!(body["error"]["details"]["field"], "active_jobs");
+    }
+}
+
+#[tokio::test]
 async fn only_a_built_in_client_in_download_mode_pauses_and_only_a_built_in_one_is_live() {
     let env = env().await;
     let on_demand = env

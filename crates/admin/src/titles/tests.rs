@@ -398,6 +398,7 @@ async fn the_tags_route_counts_every_use() {
         mode: None,
         accounts: Vec::new(),
         speed_limit_bytes_per_second: None,
+        active_jobs: None,
         verify: None,
         repair: None,
         on_unhealthy: None,

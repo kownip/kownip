@@ -114,6 +114,7 @@ export function downloaderInput(client: Downloader): DownloadClientInput {
     ...(usenet ? { accounts: accountInputs(client) } : {}),
     ...(client.speed_limit_bytes_per_second !== undefined ? { speed_limit_bytes_per_second: client.speed_limit_bytes_per_second } : {}),
     ...(usenet && client.verify ? { verify: client.verify } : {}),
+    ...(client.active_jobs ? { active_jobs: client.active_jobs } : {}),
     ...(client.repair ? { repair: client.repair } : {}),
     ...(client.on_unhealthy ? { on_unhealthy: client.on_unhealthy } : {}),
     ...(!usenet && client.seed_ratio != null ? { seed_ratio: client.seed_ratio } : {}),

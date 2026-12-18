@@ -71,6 +71,10 @@ export interface EpisodeActivity {
   series?: boolean
   /** Verifying: the engine waits for the Usenet provider and tries again in `etaSeconds`. */
   providerWait?: boolean
+  /** Queued or verifying: the engine works on a few releases at once and this one waits for its turn. */
+  turnWait?: boolean
+  /** The engine's own word for the stage (`Waiting to verify`, `Repairing`), shown in place of the stage's name. */
+  word?: string
   /** Searching: the last release failed, for this reason, and moss looks for another. Its grab is over, so the
       activity has none. */
   failure?: string
@@ -78,6 +82,18 @@ export interface EpisodeActivity {
 
 /** The step the built-in Usenet engine shows while the provider is down and it waits to try again. */
 export const PROVIDER_WAIT_STEP = 'Waiting for the Usenet provider'
+
+/** The steps the built-in Usenet engine shows while a release waits for its turn, each with what it waits for. */
+export const TURN_WAIT_STEPS: Readonly<Record<string, string>> = {
+  'Waiting to verify': 'Other releases are checked first',
+  'Waiting to download': 'Other releases are downloaded first',
+}
+
+/** The steps of the built-in Usenet engine that are more than a check, each with what it does. */
+export const WORK_STEPS: Readonly<Record<string, string>> = {
+  Repairing: 'Rebuilding the missing parts',
+  Extracting: 'Unpacking the archive',
+}
 
 /** Whether the item covers the episode (or the film, when both are null). An item with no episodes covers the whole
     season, but its grab only covers the episodes the release holds (`grab.episodes`; empty when unknown, then the
@@ -135,6 +151,10 @@ export function episodeActivity(items: readonly TitleAcquisition[], season: numb
     case 'importing':
     case 'completed': return { ...base, kind: 'importing' }
   }
+  const turn = live?.step ? TURN_WAIT_STEPS[live.step] : undefined
+  if (live?.step && turn && (live.status === 'queued' || live.status === 'checking')) {
+    return { ...base, kind: live.status === 'queued' ? 'queued' : 'verifying', turnWait: true, word: live.step, totalBytes: total }
+  }
   switch (live?.status) {
     case 'completed': return { ...base, kind: 'importing' }
     case 'checking': {
@@ -142,8 +162,10 @@ export function episodeActivity(items: readonly TitleAcquisition[], season: numb
         return { ...base, kind: 'verifying', providerWait: true, totalBytes: total, etaSeconds: eta && eta > 0 ? eta : undefined, message: live.step }
       }
       const step = live.step_percent
+      const work = live.step ? WORK_STEPS[live.step] : undefined
       return {
-        ...base, kind: 'verifying', totalBytes: total, etaSeconds: eta && eta > 0 ? eta : undefined, message: live.step ?? undefined,
+        ...base, kind: 'verifying', totalBytes: total, etaSeconds: eta && eta > 0 ? eta : undefined, message: work ?? live.step ?? undefined,
+        ...(work && live.step ? { word: live.step } : {}),
         progress: typeof step === 'number' ? Math.min(1, Math.max(0, step / 100)) : undefined,
       }
     }
@@ -162,6 +184,7 @@ export const hasProgress = (a: EpisodeActivity) => a.progress !== undefined && (
 export type BarMode = 'progress' | 'indeterminate' | 'none'
 export function barMode(a: EpisodeActivity): BarMode {
   if (a.kind === 'searching' || a.kind === 'importing' || a.kind === 'adding') return 'indeterminate'
+  if (a.turnWait) return 'none'
   if (a.kind === 'verifying') return a.progress !== undefined ? 'progress' : 'indeterminate'
   return hasProgress(a) ? 'progress' : 'none'
 }
@@ -209,6 +232,7 @@ const capital = (t: string) => t.charAt(0).toUpperCase() + t.slice(1)
     title page; the admin portal uses the same words. */
 export function activityLabel(a: EpisodeActivity): string {
   const pc = a.progress !== undefined ? percent(a.progress) : ''
+  if (a.word) return a.word
   switch (a.kind) {
     case 'requested': return 'Waiting for approval'
     case 'searching': return 'Searching'
@@ -256,6 +280,7 @@ export function detailLine(a: EpisodeActivity, now = Date.now()): string {
 }
 
 function stageDetail(a: EpisodeActivity, now: number): string {
+  if (a.turnWait && a.word) return TURN_WAIT_STEPS[a.word] ?? ''
   switch (a.kind) {
     case 'requested': return requesterLine(a.request)
     case 'searching': return a.failure ? 'The last release failed · looking for another' : 'Searching indexers…'

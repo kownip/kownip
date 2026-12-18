@@ -17182,7 +17182,7 @@ components:
         state:
           type: string
           enum: [waiting, checking, downloading, completed, failed]
-          description: "`waiting`: held by a pause, or waiting to ask the servers again."
+          description: "`waiting`: held by a pause, waiting for its turn (`active_jobs`), or waiting to ask the servers again."
         step:
           type: [string, "null"]
           description: What the check is doing, or `Paused` while held; as `DownloadLive.step`.
@@ -18632,6 +18632,19 @@ components:
             A grab with an article gone fails and its release is blocklisted.
             A stream file imported after a `full` check counts as
             health-checked at import.
+        active_jobs:
+          type: string
+          enum: ["1", "2", "3", "4", all]
+          default: "2"
+          description: |
+            `usenet` in `download` mode only. How many grabs the client works
+            on at once. A grab is active from the start of its article check
+            until it is done: downloaded, repaired and extracted. The others
+            wait, in the order they were added, so the first episodes of a
+            season finish first (their `step` says "Waiting to verify").
+            `all` sets no limit. A grab that waits to try the providers again
+            does not count. A change applies at once: active grabs go on, the
+            next ones start up to the new limit.
         repair:
           type: string
           enum: ["on", "off"]
@@ -18817,6 +18830,10 @@ components:
           type: string
           enum: [header, full]
           description: "`usenet` only."
+        active_jobs:
+          type: string
+          enum: ["1", "2", "3", "4", all]
+          description: "`usenet` in `download` mode only. How many grabs are active at once."
         repair:
           type: string
           enum: ["on", "off"]

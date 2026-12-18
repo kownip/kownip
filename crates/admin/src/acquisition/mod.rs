@@ -190,6 +190,9 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     if usenet {
         settings.verify = Some(settings.verify.unwrap_or_default());
     }
+    if usenet && mode == Some(Mode::Download) {
+        settings.active_jobs = Some(settings.active_jobs.unwrap_or_default());
+    }
     if usenet && mode == Some(Mode::OnDemand) {
         settings.repair = Some(settings.repair.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());

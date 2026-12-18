@@ -39,6 +39,7 @@
 //! other file starts from its first byte. The job's progress starts from what is kept.
 //! A removed job (its partials) and a failed one (its partial) are deleted instead.
 
+mod active;
 mod client;
 mod control;
 #[cfg(test)]
@@ -88,13 +89,14 @@ pub use snapshot::{
     ServerState, UsenetSnapshot,
 };
 
+use active::{JobQueue, Place};
 use client::release_from_plan;
 use rate::RateMeter;
 use runtime::{Flow, Settled, Signals};
 
 use super::{
-    ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
-    ItemStatus, Verify,
+    ActiveJobs, ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab,
+    GrabSource, ItemStatus, Verify,
 };
 
 /// The output path prefix of an on-demand Usenet job.
@@ -114,6 +116,14 @@ pub const PROVIDER_RETRY_DELAYS: [Duration; 6] = [
 
 /// The step a job shows while it waits to try the providers again.
 pub const WAITING_STEP: &str = "Waiting for the Usenet provider";
+
+/// The step a job shows while it waits for a place among the `active_jobs` to be
+/// checked.
+pub const QUEUED_STEP: &str = "Waiting to verify";
+
+/// The step a job shows while it waits for a place among the `active_jobs` to go on
+/// with the download a restart stopped.
+pub const QUEUED_DOWNLOAD_STEP: &str = "Waiting to download";
 
 /// The import rules for `verify`: `full` checks every segment; `header`
 /// checks none beyond the head and tail probes every plan makes. `passwords` are tried
@@ -412,6 +422,8 @@ pub struct UsenetEngine {
     /// jobs (the downloader was deleted): the engine then saves and adds nothing.
     disk_lock: Mutex<bool>,
     retry_delays: Mutex<Vec<Duration>>,
+    /// The line of active jobs: at most `active_jobs` work at once.
+    queue: JobQueue,
     /// The bytes a download writes between two checkpoints: [`CHECKPOINT_BYTES`].
     checkpoint_bytes: AtomicU64,
     stopped: tokio_util::sync::CancellationToken,
@@ -460,7 +472,7 @@ impl Drop for UsenetEngine {
 
 impl UsenetEngine {
     fn start_on(
-        id: &str,
+        config: &DownloaderConfig,
         folder: PathBuf,
         client: Arc<Client>,
         budget: Budget,
@@ -469,13 +481,14 @@ impl UsenetEngine {
         on_settled: Arc<RwLock<Option<Settled>>>,
     ) -> Arc<UsenetEngine> {
         let engine = Arc::new(UsenetEngine {
-            id: id.to_string(),
+            id: config.id.clone(),
             client,
             budget,
             folder,
             jobs: Mutex::new(BTreeMap::new()),
             disk_lock: Mutex::new(false),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
+            queue: JobQueue::new(config.active_jobs),
             checkpoint_bytes: AtomicU64::new(CHECKPOINT_BYTES),
             stopped: tokio_util::sync::CancellationToken::new(),
             in_flight: Arc::default(),
@@ -530,6 +543,18 @@ impl UsenetEngine {
         *self.retry_delays.lock().expect("retry delays") = delays;
     }
 
+    /// How many jobs are active at once from now on: active ones go on, the next ones
+    /// start up to the new limit.
+    pub(super) fn set_active_jobs(&self, active_jobs: ActiveJobs) {
+        self.queue.set_limit(active_jobs);
+    }
+
+    /// A signal that moves whenever a job's state or its place in the line changes:
+    /// wait on it, then read [`UsenetEngine::items`].
+    pub fn changes(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.queue.subscribe()
+    }
+
     /// Tests: the bytes a download writes between two checkpoints.
     #[cfg(test)]
     pub(super) fn set_checkpoint_bytes(&self, bytes: u64) {
@@ -559,6 +584,7 @@ impl UsenetEngine {
             job.progress = None;
         }
         self.save(id);
+        self.queue.changed();
         true
     }
 
@@ -592,7 +618,11 @@ impl UsenetEngine {
         if *disk {
             return Err(Error::Refused("the downloader was deleted".into()));
         }
-        self.jobs.lock().expect("jobs").insert(
+        let mut jobs = self.jobs.lock().expect("jobs");
+        // The time added is also the order of the line of active jobs, so two jobs
+        // added in one millisecond still get different ones.
+        let last = jobs.values().map(|j| j.added_ms).max().unwrap_or(0);
+        jobs.insert(
             id.clone(),
             Job {
                 name,
@@ -613,7 +643,7 @@ impl UsenetEngine {
                 retry_attempt: 0,
                 retry_at: None,
                 retryable: false,
-                added_ms: unix_ms(),
+                added_ms: unix_ms().max(last + 1),
                 finished_ms: None,
                 held: false,
                 articles: 0,
@@ -623,13 +653,16 @@ impl UsenetEngine {
                 task: None,
             },
         );
+        drop(jobs);
         self.write(&id);
         drop(disk);
         self.spawn_run(&id, work.also());
         Ok(id)
     }
 
-    /// Runs job `id` in a task of its own, counted in flight by `work`.
+    /// Runs job `id` in a task of its own, counted in flight by `work`. The job takes its
+    /// place in the line here, not in the task, so jobs started together keep their
+    /// order; one that waits to try the providers again joins when that wait is over.
     fn spawn_run(self: &Arc<Self>, id: &str, work: Working) {
         let mut jobs = self.jobs.lock().expect("jobs");
         let Some(job) = jobs.get_mut(id) else {
@@ -638,8 +671,12 @@ impl UsenetEngine {
         let cancel = job.cancel.clone();
         let engine = Arc::clone(self);
         let job_id = id.to_string();
+        let place = job
+            .retry_at
+            .is_none_or(|at| at <= unix_ms())
+            .then(|| self.queue.join(id));
         let handle = tokio::spawn(async move {
-            engine.run(job_id, cancel).await;
+            engine.run(job_id, cancel, place).await;
             drop(work);
         });
         job.task = Some(
@@ -651,7 +688,15 @@ impl UsenetEngine {
         );
     }
 
-    async fn run(self: Arc<Self>, job_id: String, cancel: tokio_util::sync::CancellationToken) {
+    /// Checks job `job_id`, then downloads it. The job is active (it holds `place`) from
+    /// the start of its check to its end, but not while it waits to try the providers
+    /// again.
+    async fn run(
+        self: Arc<Self>,
+        job_id: String,
+        cancel: tokio_util::sync::CancellationToken,
+        mut place: Option<Place>,
+    ) {
         let engine = self;
         let Some(job) = engine.jobs.lock().expect("jobs").get(&job_id).cloned() else {
             return;
@@ -902,7 +947,8 @@ impl UsenetEngine {
         let Ok(entries) = std::fs::read_dir(self.jobs_dir()) else {
             return;
         };
-        let mut unfinished = Vec::new();
+        let mut unfinished: Vec<(i64, String)> = Vec::new();
+        let mut work: Vec<PathBuf> = Vec::new();
         for entry in entries.flatten() {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) != Some("json") {
@@ -943,8 +989,9 @@ impl UsenetEngine {
                 _ => State::Importing,
             };
             let settled = matches!(state, State::Completed | State::Failed(_));
+            let added_ms = saved.added_ms.unwrap_or(saved_at);
             if !settled {
-                unfinished.push(id.clone());
+                unfinished.push((added_ms, id.clone()));
             }
             self.jobs.lock().expect("jobs").insert(
                 id,
@@ -967,7 +1014,7 @@ impl UsenetEngine {
                     retry_attempt: saved.retry_attempt,
                     retry_at: saved.retry_at,
                     retryable: saved.retryable,
-                    added_ms: saved.added_ms.unwrap_or(saved_at),
+                    added_ms,
                     finished_ms: saved.finished_ms.or(settled.then_some(saved_at)),
                     held: false,
                     articles: 0,
@@ -1027,6 +1074,7 @@ impl UsenetEngine {
         }
         if changed {
             self.save(id);
+            self.queue.changed();
         }
         if settled_now {
             if let Some(hook) = self.on_settled.read().expect("settled hook").clone() {
@@ -1388,7 +1436,7 @@ impl UsenetEngine {
         let jobs = self.jobs.lock().expect("jobs");
         jobs.iter()
             .filter(|(_, j)| j.category == category)
-            .map(|(id, j)| item_of(id, j, now))
+            .map(|(id, j)| item_of(id, j, self.queue.is_waiting(id), now))
             .collect()
     }
 
@@ -1475,8 +1523,9 @@ fn remove_partials(job: &Job) {
     }
 }
 
-/// Job `id` as a client item, with the time left measured at `now`.
-fn item_of(id: &str, j: &Job, now: Instant) -> DownloadItem {
+/// Job `id` as a client item, with the time left measured at `now`. `queued`: it waits
+/// for a place among the active jobs.
+fn item_of(id: &str, j: &Job, queued: bool, now: Instant) -> DownloadItem {
     let snapshot = match &j.state {
         State::Importing => j.progress.as_ref().map(|p| p.snapshot()),
         _ => None,
@@ -1484,7 +1533,11 @@ fn item_of(id: &str, j: &Job, now: Instant) -> DownloadItem {
     let (status, remaining, message) = match &j.state {
         State::Importing => (ItemStatus::Checking, None, None),
         State::Downloading { done } => (
-            ItemStatus::Downloading,
+            if queued {
+                ItemStatus::Queued
+            } else {
+                ItemStatus::Downloading
+            },
             Some(j.total.saturating_sub(*done)),
             None,
         ),

@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 use moss_download::engine_usenet::Server;
 use moss_download::indexer::{check_base_url, Feed, IndexerKind};
 use moss_download::{
-    ClientKind, Connection, OnImportFailure, OnUnhealthy, PathMapping, Repair, Verify,
+    ActiveJobs, ClientKind, Connection, OnImportFailure, OnUnhealthy, PathMapping, Repair, Verify,
     DEFAULT_CATEGORY,
 };
 
@@ -218,6 +218,10 @@ pub struct ClientSettings {
     /// The built-in Usenet client: how many articles a grab checks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verify: Option<Verify>,
+    /// The built-in Usenet client in download mode: how many grabs are active at
+    /// once. `None` for a client saved before the setting (it works as `2`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub active_jobs: Option<ActiveJobs>,
     /// The built-in Usenet client on demand: whether a failed health check
     /// repairs from PAR2 first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -443,6 +447,12 @@ impl ClientSettings {
                 Vec::new()
             },
             verify: self.verify.unwrap_or_default(),
+            // An on-demand grab only reads its headers: nothing to queue for.
+            active_jobs: if self.pausable() {
+                self.active_jobs.unwrap_or_default()
+            } else {
+                ActiveJobs::All
+            },
             enabled: self.enabled,
             pause: if self.pausable() {
                 self.pause(now).engine()
@@ -573,6 +583,8 @@ pub struct ClientInput {
     speed_limit_bytes_per_second: Option<i64>,
     #[serde(default)]
     verify: Option<String>,
+    #[serde(default)]
+    active_jobs: Option<String>,
     #[serde(default)]
     repair: Option<String>,
     #[serde(default)]
@@ -1160,6 +1172,7 @@ impl ClientInput {
         let usenet_only = [
             ("accounts", self.accounts.is_some()),
             ("verify", self.verify.is_some()),
+            ("active_jobs", self.active_jobs.is_some()),
             ("repair", self.repair.is_some()),
             ("on_unhealthy", self.on_unhealthy.is_some()),
         ];
@@ -1176,15 +1189,22 @@ impl ClientInput {
                 ("repair", self.repair.is_some()),
                 ("on_unhealthy", self.on_unhealthy.is_some()),
             ];
+            let download_only = [
+                (
+                    "speed_limit_bytes_per_second",
+                    self.speed_limit_bytes_per_second.is_some(),
+                ),
+                ("active_jobs", self.active_jobs.is_some()),
+            ];
             let wrong = match mode {
                 Mode::Download => on_demand_only
                     .iter()
                     .find(|(_, sent)| *sent)
                     .map(|(f, _)| *f),
-                Mode::OnDemand => self
-                    .speed_limit_bytes_per_second
-                    .is_some()
-                    .then_some("speed_limit_bytes_per_second"),
+                Mode::OnDemand => download_only
+                    .iter()
+                    .find(|(_, sent)| *sent)
+                    .map(|(f, _)| *f),
             };
             if let Some(field) = wrong {
                 return Err(not_for_mode(field, mode));
@@ -1230,6 +1250,17 @@ impl ClientInput {
                     Verify::default(),
                     Verify::ALL,
                     Verify::key,
+                )?)
+            } else {
+                None
+            },
+            active_jobs: if usenet && pausable {
+                Some(downloader::choice(
+                    "active_jobs",
+                    self.active_jobs.as_deref(),
+                    ActiveJobs::default(),
+                    ActiveJobs::ALL,
+                    ActiveJobs::key,
                 )?)
             } else {
                 None

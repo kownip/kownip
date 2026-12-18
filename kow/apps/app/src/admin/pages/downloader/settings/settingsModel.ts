@@ -50,6 +50,12 @@ export const VERIFY_CHOICES: { value: Verify; label: string; hint: string }[] = 
   { value: 'full', label: 'Full', hint: 'Checks every article of every playable file first. Slower to start, safer.' },
 ]
 
+export type ActiveJobs = NonNullable<Downloader['active_jobs']>
+
+export const ACTIVE_JOBS_CHOICES: { value: ActiveJobs; label: string }[] = [
+  { value: '1', label: '1' }, { value: '2', label: '2' }, { value: '3', label: '3' }, { value: '4', label: '4' }, { value: 'all', label: 'All' },
+]
+
 export interface SeedingForm { seedRatio: string; seedMinutes: string }
 
 export const seedingOf = (c: Downloader): SeedingForm => ({

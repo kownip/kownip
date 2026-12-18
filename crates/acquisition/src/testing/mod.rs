@@ -51,6 +51,7 @@ pub fn usenet_client(name: &str, mode: Mode, accounts: Vec<Account>) -> ClientSe
         seed_ratio: None,
         seed_minutes: None,
         speed_limit_bytes_per_second: None,
+        active_jobs: None,
         verify: Some(moss_download::Verify::default()),
         repair: on_demand.then(moss_download::Repair::default),
         on_unhealthy: on_demand.then(moss_download::OnUnhealthy::default),

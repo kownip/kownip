@@ -76,7 +76,8 @@ pub struct ServerSnapshot {
 /// What a job is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum JobState {
-    /// Held by a pause, or waiting to ask the servers again.
+    /// Waiting for a place among the active jobs, held by a pause, or waiting to ask the
+    /// servers again (`step` says which).
     Waiting,
     Checking,
     Downloading,
@@ -219,9 +220,10 @@ fn at_unix_ms(ms: i64) -> SystemTime {
     SystemTime::UNIX_EPOCH + Duration::from_millis(u64::try_from(ms).unwrap_or(0))
 }
 
-fn job_snapshot(id: &str, j: &Job, now: Instant) -> JobSnapshot {
-    let item = item_of(id, j, now);
+fn job_snapshot(id: &str, j: &Job, queued: bool, now: Instant) -> JobSnapshot {
+    let item = item_of(id, j, queued, now);
     let state = match &j.state {
+        State::Importing | State::Downloading { .. } if queued => JobState::Waiting,
         State::Importing if j.held || j.retry_at.is_some() => JobState::Waiting,
         State::Importing => JobState::Checking,
         State::Downloading { .. } if j.held => JobState::Waiting,
@@ -269,7 +271,7 @@ impl UsenetEngine {
             .sum();
         let snapshots = jobs
             .iter()
-            .map(|(id, j)| job_snapshot(id, j, now))
+            .map(|(id, j)| job_snapshot(id, j, self.queue.is_waiting(id), now))
             .collect();
         (snapshots, pending)
     }

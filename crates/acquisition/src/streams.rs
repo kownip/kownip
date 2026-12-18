@@ -353,6 +353,7 @@ mod tests {
                     idle_connections: 0,
                     priority: 0,
                 }],
+                active_jobs: moss_download::ActiveJobs::All,
                 pause: None,
                 speed_limit: None,
             })

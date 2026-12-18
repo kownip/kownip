@@ -404,6 +404,20 @@ describe('the settings of a downloader', () => {
     expect(dialog.getByLabelText('Newshosting')).toHaveProperty('value', '2')
   })
 
+  test('download mode: Downloads sets how many grabs are active at once', async () => {
+    const fake = fakeServer({ live: LIVE, clients: [downloader({ active_jobs: '3' })] })
+    use(fake)
+    renderPage('/download/clients/d1?settings=downloads')
+    const dialog = within(await screen.findByRole('dialog', { name: 'Usenet download settings' }))
+    const jobs = dialog.getByLabelText('Active jobs')
+    expect(jobs).toHaveValue('3')
+    expect([...(jobs as HTMLSelectElement).options].map((o) => o.value)).toEqual(['1', '2', '3', '4', 'all'])
+    fireEvent.change(jobs, { target: { value: 'all' } })
+    fireEvent.click(dialog.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(fake.sent('PUT', '/api/v1/admin/download-clients/d1')).toHaveLength(1))
+    expect(fake.sent('PUT', '/api/v1/admin/download-clients/d1')[0]!.body).toMatchObject({ active_jobs: 'all', verify: 'header' })
+  })
+
   test('saving General sends the whole downloader with the new name and limit', async () => {
     use(fakeServer({ live: LIVE }))
     renderPage('/download/clients/d1?settings=general')

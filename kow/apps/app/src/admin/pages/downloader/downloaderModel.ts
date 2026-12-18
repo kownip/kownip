@@ -2,6 +2,7 @@
 import { bytes, duration } from '../acquisition/queueModel'
 import type { StatusTone } from '../acquisition/queueModel'
 import { MIN_SPEED_LIMIT, type TorrentJob, type UsenetAccountState, type UsenetJob, type UsenetSnapshot, type UsenetStream } from '../../api/queries/downloader'
+import { TURN_WAIT_STEPS, WORK_STEPS } from '../../../title/acquisition'
 import type { DownloadClient } from '../../api/queries/downloadClients'
 
 /** `10 MB`, not `10.0 MB`. */
@@ -76,8 +77,10 @@ const stepLabel = (step: string | null) => (!step || step.toLowerCase() === 'che
 /** The word of a job's state and its tone. A check names the step it is on (`Checking · PAR2`), and a job that waits says so. */
 export function jobWord(job: Pick<UsenetJob, 'state' | 'step'>): { word: string; tone: StatusTone } {
   switch (job.state) {
-    case 'waiting': return { word: 'Waiting', tone: 'warning' }
-    case 'checking': return { word: ['Checking', stepLabel(job.step)].filter(Boolean).join(' · '), tone: 'muted' }
+    case 'waiting': return job.step && TURN_WAIT_STEPS[job.step] ? { word: job.step, tone: 'muted' } : { word: 'Waiting', tone: 'warning' }
+    case 'checking':
+      if (job.step && WORK_STEPS[job.step]) return { word: job.step, tone: 'muted' }
+      return { word: ['Checking', stepLabel(job.step)].filter(Boolean).join(' · '), tone: 'muted' }
     case 'downloading': return { word: 'Downloading', tone: 'positive' }
     case 'completed': return { word: 'Done', tone: 'muted' }
     case 'failed': return { word: 'Failed', tone: 'negative' }
