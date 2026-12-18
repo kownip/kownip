@@ -10,7 +10,7 @@ use super::capability::{
 };
 use super::hwaccel::{new_hw_state, validate_hw_settings, HWState};
 use super::location::location;
-use super::probe::media_info_from_asset_extra;
+use super::probe::{media_info_from_asset_extra, ProbeStore};
 use super::types::*;
 use crate::error::{Error, Result};
 use crate::httpx;
@@ -107,6 +107,13 @@ pub struct Options {
     /// nginx-vod-module's `vod_ignore_edit_list`. False (the default) honours
     /// MP4 edit lists: empty edits and a positive media time shape the timeline.
     pub ignore_edit_list: bool,
+    /// Where the media server keeps what [`Engine::probe`] answered. A large
+    /// Matroska file (one that loads through its Cues) reads its tracks' last
+    /// frames from it to count its transcode segments; without it, or
+    /// without a stored probe of the file's version, the count comes from the
+    /// file's stated duration and can list one segment the encoder never
+    /// writes.
+    pub probe_store: Option<Arc<dyn ProbeStore>>,
 }
 
 /// TranscodeOptions configures on-demand transcoding. Every zero value is the
@@ -477,6 +484,9 @@ pub fn new(opts: Options) -> Result<Engine> {
         )
     })?;
     engine.set_ignore_edit_list(opts.ignore_edit_list);
+    if let Some(store) = opts.probe_store.clone() {
+        engine.set_stored_probe(Arc::new(super::probe::StoredProbes(store)));
+    }
     match opts.revalidate_after {
         Revalidate::Default => engine.set_revalidate_after(Some(Duration::ZERO)),
         Revalidate::Every => engine.set_revalidate_after(None),

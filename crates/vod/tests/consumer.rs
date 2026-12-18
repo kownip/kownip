@@ -462,10 +462,21 @@ fn public_output_matches_go_recordings() {
         .expect("Probe avc_aac_2audio");
     info.version = "normalised".into();
     let got = serde_json::to_value(&info).expect("encode MediaInfo");
-    let golden = include_str!("../testdata/probe/avc_aac_2audio.mp4.json");
+    let mut golden: serde_json::Value =
+        serde_json::from_str(include_str!("../testdata/probe/avc_aac_2audio.mp4.json")).unwrap();
+    // The golden is the default (edit list honoured) probe, and the recording
+    // has no last frame starts. The edit list of each AAC track cuts its 1024
+    // priming samples; ignored, they stay on the timeline, so the last frame
+    // starts 1024 ticks later.
+    for track in golden["tracks"].as_array_mut().unwrap() {
+        if track["codec"].as_str().unwrap().starts_with("mp4a") {
+            let ticks = &mut track["last_frame_start"]["at"]["ticks"];
+            *ticks = (ticks.as_i64().unwrap() + 1024).into();
+        }
+    }
     assert_eq!(
         json_numbers_as_f64(got),
-        json_numbers_as_f64(serde_json::from_str(golden).unwrap()),
+        json_numbers_as_f64(golden),
         "MediaInfo JSON differs from the recording"
     );
 

@@ -193,7 +193,9 @@ pub mod state {
     pub const AVAILABLE: &str = "available";
     /// Declined by an administrator.
     pub const DECLINED: &str = "declined";
-    /// Cancelled by the requester or an administrator.
+    /// Cancelled by the requester or an administrator; or, from
+    /// `available`, because an administrator deleted what it had (see
+    /// `cancel_deleted`).
     pub const CANCELLED: &str = "cancelled";
     /// Every state, in the order a request moves through them.
     pub const ALL: [&str; 6] = [PENDING, WANTED, GRABBED, AVAILABLE, DECLINED, CANCELLED];
@@ -1635,6 +1637,148 @@ impl moss_catalog::RegroupHook for RequestStore {
         remap_requests(tx, series_id, moves, Timestamp::now()).await?;
         super::grab_regroup::remap_grabs(tx, series_id, moves).await
     }
+}
+
+#[async_trait::async_trait]
+impl moss_catalog::DeleteHook for RequestStore {
+    async fn deleted(
+        &self,
+        tx: &mut db::Tx,
+        deletion: &moss_catalog::Deletion,
+    ) -> Result<(), db::Error> {
+        cancel_deleted(tx, deletion).await
+    }
+}
+
+/// What an administrator's delete does to requests, in the delete's
+/// transaction `tx`: an `available` request no longer has what it asked
+/// for, so it becomes `cancelled`, with a reason that says what was deleted,
+/// by whom and when ([`deleted_reason`]). It is not searched again, and the
+/// title can be requested again. A request in another state is left as it
+/// is: an open one goes on searching for what it still misses.
+async fn cancel_deleted(
+    tx: &mut db::Tx,
+    deletion: &moss_catalog::Deletion,
+) -> Result<(), db::Error> {
+    use moss_catalog::Deleted;
+    let title = match &deletion.deleted {
+        Deleted::Film { metadata_id } | Deleted::FilmFiles { metadata_id, .. } => {
+            Some((metadata_id, "movie"))
+        }
+        Deleted::Show { metadata_id } | Deleted::Episodes { metadata_id, .. } => {
+            Some((metadata_id, "episode"))
+        }
+        Deleted::Library { .. } => None,
+    };
+    let mut sql = format!("SELECT {COLUMNS} FROM requests WHERE library_id = ? AND state = ?");
+    if title.is_some() {
+        sql.push_str(" AND metadata_id = ? AND kind = ?");
+    }
+    sql.push_str(" ORDER BY created_at, id");
+    let mut query = tx
+        .query(&sql)
+        .bind(deletion.library_id.as_str())
+        .bind(state::AVAILABLE);
+    if let Some((metadata_id, kind)) = title {
+        query = query.bind(metadata_id.as_str()).bind(kind);
+    }
+    let rows = query.fetch_all_tx(tx).await?;
+    for row in &rows {
+        let r = scan(row)?;
+        let Some(reason) = deleted_reason(&r, deletion) else {
+            continue;
+        };
+        tx.query(
+            "UPDATE requests SET state = ?, reason = ?, updated_at = ? WHERE id = ? AND state = ?",
+        )
+        .bind(state::CANCELLED)
+        .bind(reason)
+        .bind(deletion.by.at.0)
+        .bind(r.id.as_str())
+        .bind(state::AVAILABLE)
+        .execute_tx(tx)
+        .await?;
+        tx.announce(Change::request(r.id.as_str(), r.user_id.as_str()));
+    }
+    Ok(())
+}
+
+/// The reason an `available` request `r` is cancelled by `deletion`, such as
+/// `the film was deleted from the library by Alice on 2026-12-17` or
+/// `E3–E5 were deleted from the library by Alice on 2026-12-17`; `None`
+/// when the deleted episodes are none that `r` asks for.
+fn deleted_reason(r: &RequestRecord, deletion: &moss_catalog::Deletion) -> Option<String> {
+    use moss_catalog::Deleted;
+    let rfc = deletion.by.at.rfc3339();
+    let by = format!(
+        "by {} on {}",
+        deletion.by.name,
+        rfc.get(..10).unwrap_or(&rfc)
+    );
+    Some(match &deletion.deleted {
+        Deleted::Film { .. } => format!("the film was deleted from the library {by}"),
+        Deleted::FilmFiles { files: 1, .. } => format!("the film's file was deleted {by}"),
+        Deleted::FilmFiles { files, .. } => format!("the film's {files} files were deleted {by}"),
+        Deleted::Show { .. } => format!("the show was deleted from the library {by}"),
+        Deleted::Library { name } => format!("the library {name} was deleted {by}"),
+        Deleted::Episodes {
+            episodes,
+            emptied_seasons,
+            ..
+        } => {
+            // A request with no season stands for every season but the
+            // specials.
+            let asks = |season: u32, number: u32| match r.season {
+                Some(s) => s == season && (r.episodes.is_empty() || r.episodes.contains(&number)),
+                None => season > 0,
+            };
+            let hit: Vec<(u32, u32)> = episodes
+                .iter()
+                .copied()
+                .filter(|&(s, e)| asks(s, e))
+                .collect();
+            if hit.is_empty() {
+                return None;
+            }
+            let mut verb = if hit.len() == 1 { "was" } else { "were" };
+            let what = match r.season {
+                Some(0) if r.episodes.is_empty() && emptied_seasons.contains(&0) => {
+                    return Some(format!("the specials were deleted from the library {by}"));
+                }
+                Some(s) if r.episodes.is_empty() && emptied_seasons.contains(&s) => {
+                    return Some(format!("Season {s} was deleted from the library {by}"));
+                }
+                Some(_) => {
+                    let numbers: Vec<u32> = hit.iter().map(|&(_, e)| e).collect();
+                    episode_ranges(&numbers)
+                }
+                None => {
+                    let mut parts = Vec::new();
+                    let mut seasons: Vec<u32> = hit.iter().map(|&(s, _)| s).collect();
+                    seasons.dedup();
+                    if let [season] = seasons[..] {
+                        if emptied_seasons.contains(&season) {
+                            verb = "was";
+                        }
+                    }
+                    for season in seasons {
+                        if emptied_seasons.contains(&season) {
+                            parts.push(format!("Season {season}"));
+                        } else {
+                            let numbers: Vec<u32> = hit
+                                .iter()
+                                .filter(|&&(s, _)| s == season)
+                                .map(|&(_, e)| e)
+                                .collect();
+                            parts.push(format!("Season {season} {}", episode_ranges(&numbers)));
+                        }
+                    }
+                    parts.join(", ")
+                }
+            };
+            format!("{what} {verb} deleted from the library {by}")
+        }
+    })
 }
 
 /// What someone asks for.

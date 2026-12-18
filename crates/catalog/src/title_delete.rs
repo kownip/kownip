@@ -22,8 +22,15 @@ impl Store {
     /// search entries. Its provider row goes too when no other library item
     /// links to it and no request wants it. Files on disk are not touched.
     /// Each of `exclude` (paths relative to the library root) becomes a scan
-    /// exclusion of the series' library, in the same transaction.
-    pub async fn delete_series(&self, id: &str, exclude: &[String]) -> Result<DeletedTitle> {
+    /// exclusion of the series' library, in the same transaction. The delete
+    /// hook is told that administrator `by` deleted the show, in the same
+    /// transaction too.
+    pub async fn delete_series(
+        &self,
+        id: &str,
+        exclude: &[String],
+        by: &str,
+    ) -> Result<DeletedTitle> {
         let mut tx = self.db.begin().await?;
         let row = tx
             .query(&self.q("SELECT library_id, metadata_id, title FROM series WHERE id = ?"))
@@ -60,6 +67,11 @@ impl Store {
             .await?;
         self.finish_delete(&mut tx, TitleTable::Series, TITLE_SERIES, id, &library_id)
             .await?;
+        if let Some(metadata_id) = metadata_id.clone().filter(|m| !m.is_empty()) {
+            let deleted = Deleted::Show { metadata_id };
+            self.tell_title_deleted(&mut tx, library_id, deleted, by)
+                .await?;
+        }
         tx.commit().await?;
         self.tree_changed();
         self.drop_title_row(metadata_id, &mut out).await?;
@@ -68,8 +80,14 @@ impl Store {
 
     /// Deletes movie `id` with its credits, external ids, images, watch
     /// progress, file rows, tags, history and search entry, its provider row
-    /// and the scan exclusions in `exclude`, as [`Store::delete_series`] does.
-    pub async fn delete_movie(&self, id: &str, exclude: &[String]) -> Result<DeletedTitle> {
+    /// and the scan exclusions in `exclude`, and tells the delete hook, as
+    /// [`Store::delete_series`] does.
+    pub async fn delete_movie(
+        &self,
+        id: &str,
+        exclude: &[String],
+        by: &str,
+    ) -> Result<DeletedTitle> {
         let mut tx = self.db.begin().await?;
         let row = tx
             .query(&self.q("SELECT library_id, metadata_id, title FROM movies WHERE id = ?"))
@@ -90,10 +108,32 @@ impl Store {
             .await?;
         self.finish_delete(&mut tx, TitleTable::Movies, TITLE_MOVIE, id, &library_id)
             .await?;
+        if let Some(metadata_id) = metadata_id.clone().filter(|m| !m.is_empty()) {
+            let deleted = Deleted::Film { metadata_id };
+            self.tell_title_deleted(&mut tx, library_id, deleted, by)
+                .await?;
+        }
         tx.commit().await?;
         self.tree_changed();
         self.drop_title_row(metadata_id, &mut out).await?;
         Ok(out)
+    }
+
+    /// Tells the delete hook that administrator `by` deleted `deleted` from
+    /// `library_id`, in `tx`.
+    async fn tell_title_deleted(
+        &self,
+        tx: &mut db::Tx,
+        library_id: String,
+        deleted: Deleted,
+        by: &str,
+    ) -> Result<()> {
+        let deletion = Deletion {
+            library_id,
+            deleted,
+            by: self.deleted_by(by),
+        };
+        self.tell_deleted(tx, deletion).await
     }
 
     /// Deletes the file rows of the owners, live or removed, and adds their

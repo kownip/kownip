@@ -669,3 +669,65 @@ fn extra_from_mkv_date_utc_uses_2001_epoch() {
     let none = crate::mkv::Extra::default();
     assert_eq!(extra_from_mkv(&none).date_utc, "");
 }
+
+/// The engine reads the last frames of the stored probe of the version it
+/// loads, by track position, for video and audio tracks only; a probe of
+/// another version, or none, gives nothing.
+#[test]
+fn stored_probes_give_the_last_frames_of_the_loaded_version() {
+    use crate::httpx::{StoredLastFrame, StoredProbe};
+    struct One(MediaInfo);
+    impl ProbeStore for One {
+        fn get(&self, id: &crate::source::Id) -> crate::error::Result<Option<MediaInfo>> {
+            Ok((id.as_str() == Some("film.mkv")).then(|| self.0.clone()))
+        }
+    }
+    let track = |index: i64, kind: &str, last: Option<LastFrameStart>| Track {
+        index,
+        track_type: kind.into(),
+        last_frame_start: last,
+        ..Track::default()
+    };
+    let stored = StoredProbes(Arc::new(One(MediaInfo {
+        version: "v1".into(),
+        tracks: vec![
+            track(
+                0,
+                TRACK_VIDEO,
+                Some(LastFrameStart::At {
+                    ticks: 5958,
+                    timescale: 1000,
+                }),
+            ),
+            track(1, TRACK_SUBTITLE, Some(LastFrameStart::NoFrames)),
+            track(2, TRACK_AUDIO, Some(LastFrameStart::NoFrames)),
+            track(3, TRACK_AUDIO, None),
+        ],
+        ..MediaInfo::default()
+    })));
+    let film = crate::source::Id::new("film.mkv");
+    assert_eq!(
+        stored.last_frames(&film, "v1").unwrap(),
+        Some(vec![
+            StoredLastFrame {
+                track: 0,
+                media_type: media::MediaType::Video,
+                timescale: 1000,
+                frame: media::LastFrame::Starts(5958),
+            },
+            StoredLastFrame {
+                track: 2,
+                media_type: media::MediaType::Audio,
+                timescale: 0,
+                frame: media::LastFrame::NoFrames,
+            },
+        ])
+    );
+    assert_eq!(stored.last_frames(&film, "v2").unwrap(), None);
+    assert_eq!(
+        stored
+            .last_frames(&crate::source::Id::new("other.mkv"), "v1")
+            .unwrap(),
+        None
+    );
+}

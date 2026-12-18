@@ -127,64 +127,65 @@ impl DbLocator {
             }
         }
     }
+}
 
-    fn query(&self, pool: &Pool, connection: &mut Connection, id: &str) -> Result<Located> {
-        const SELECT: &str = "SELECT l.root_path, f.rel_path, f.mtime_ms, s.kind, s.name, s.size, \
-             s.job_id, s.layout_key, s.torrent_hash, s.torrent_file, s.client_id FROM video_files f \
-             JOIN libraries l ON l.id = f.library_id \
-             LEFT JOIN stream_sources s ON s.file_id = f.id \
-             WHERE f.removed_at IS NULL AND f.id = ";
-        let sql = match pool.driver {
-            db::Driver::Sqlite => format!("{SELECT}?"),
-            db::Driver::Postgres => format!("{SELECT}$1"),
-        };
-        match connection {
-            Connection::Sqlite(conn) => {
-                let mut statement = conn
-                    .prepare(&sql)
-                    .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
-                let row = statement
-                    .query_row(rusqlite::params![id], |row| {
-                        Ok(Raw {
-                            root: row.get(0)?,
-                            rel: row.get(1)?,
-                            mtime_ms: row.get(2)?,
-                            kind: row.get(3)?,
-                            name: row.get(4)?,
-                            size: row.get(5)?,
-                            job: row.get(6)?,
-                            layout_key: row.get(7)?,
-                            hash: row.get(8)?,
-                            file: row.get(9)?,
-                            client: row.get(10)?,
-                        })
+/// The located row of `id`, a live file.
+fn query(driver: db::Driver, connection: &mut Connection, id: &str) -> Result<Located> {
+    const SELECT: &str = "SELECT l.root_path, f.rel_path, f.mtime_ms, s.kind, s.name, s.size, \
+         s.job_id, s.layout_key, s.torrent_hash, s.torrent_file, s.client_id FROM video_files f \
+         JOIN libraries l ON l.id = f.library_id \
+         LEFT JOIN stream_sources s ON s.file_id = f.id \
+         WHERE f.removed_at IS NULL AND f.id = ";
+    let sql = match driver {
+        db::Driver::Sqlite => format!("{SELECT}?"),
+        db::Driver::Postgres => format!("{SELECT}$1"),
+    };
+    match connection {
+        Connection::Sqlite(conn) => {
+            let mut statement = conn
+                .prepare(&sql)
+                .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
+            let row = statement
+                .query_row(rusqlite::params![id], |row| {
+                    Ok(Raw {
+                        root: row.get(0)?,
+                        rel: row.get(1)?,
+                        mtime_ms: row.get(2)?,
+                        kind: row.get(3)?,
+                        name: row.get(4)?,
+                        size: row.get(5)?,
+                        job: row.get(6)?,
+                        layout_key: row.get(7)?,
+                        hash: row.get(8)?,
+                        file: row.get(9)?,
+                        client: row.get(10)?,
                     })
-                    .optional()
-                    .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
-                row.map(|raw| raw.located(id))
-                    .ok_or_else(|| ERR_NOT_FOUND.clone())
-            }
-            Connection::Postgres(client) => {
-                let rows = client
-                    .query(&sql, &[&id])
-                    .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
-                match rows.first() {
-                    Some(row) => Ok(Raw {
-                        root: row.get(0),
-                        rel: row.get(1),
-                        mtime_ms: row.get(2),
-                        kind: row.get(3),
-                        name: row.get(4),
-                        size: row.get(5),
-                        job: row.get(6),
-                        layout_key: row.get(7),
-                        hash: row.get(8),
-                        file: row.get::<_, Option<i32>>(9).map(i64::from),
-                        client: row.get(10),
-                    }
-                    .located(id)),
-                    None => Err(ERR_NOT_FOUND.clone()),
+                })
+                .optional()
+                .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
+            row.map(|raw| raw.located(id))
+                .ok_or_else(|| ERR_NOT_FOUND.clone())
+        }
+        Connection::Postgres(client) => {
+            let rows = client
+                .query(&sql, &[&id])
+                .map_err(|e| Error::new(format!("storage/local: locate: {e}")))?;
+            match rows.first() {
+                Some(row) => Ok(Raw {
+                    root: row.get(0),
+                    rel: row.get(1),
+                    mtime_ms: row.get(2),
+                    kind: row.get(3),
+                    name: row.get(4),
+                    size: row.get(5),
+                    job: row.get(6),
+                    layout_key: row.get(7),
+                    hash: row.get(8),
+                    file: row.get::<_, Option<i32>>(9).map(i64::from),
+                    client: row.get(10),
                 }
+                .located(id)),
+                None => Err(ERR_NOT_FOUND.clone()),
             }
         }
     }
@@ -241,7 +242,35 @@ use rusqlite::OptionalExtension as _;
 
 impl Locator for DbLocator {
     fn locate(&self, id: &str) -> Result<Located> {
-        let mut connection = {
+        self.with_connection(|driver, connection| query(driver, connection, id))
+    }
+}
+
+/// The stored probe of a file (`video_file_media.media_info`, the JSON of
+/// vod's `MediaInfo` that the scan's probe saved): where a large Matroska
+/// file finds the last frames its transcode counts segments from.
+impl vod::api::ProbeStore for DbLocator {
+    fn get(&self, id: &vod::source::Id) -> Result<Option<vod::api::MediaInfo>> {
+        let id = id.as_str().unwrap_or_default().to_string();
+        let Some(json) =
+            self.with_connection(|driver, connection| media_info(driver, connection, &id))?
+        else {
+            return Ok(None);
+        };
+        serde_json::from_str(&json)
+            .map(Some)
+            .map_err(|e| Error::new(format!("storage/local: the stored probe of {id:?}: {e}")))
+    }
+}
+
+impl DbLocator {
+    /// Runs `f` on a connection of the pool, waiting for one when all are
+    /// in use. The pool is not locked while `f` runs.
+    fn with_connection<T>(
+        &self,
+        f: impl FnOnce(db::Driver, &mut Connection) -> Result<T>,
+    ) -> Result<T> {
+        let (driver, mut connection) = {
             let mut pool = self
                 .pool
                 .lock()
@@ -252,12 +281,12 @@ impl Locator for DbLocator {
                 }
                 if let Some(connection) = pool.idle.pop() {
                     pool.in_use += 1;
-                    break connection;
+                    break (pool.driver, connection);
                 }
                 if pool.in_use < POOL_SIZE {
                     let connection = self.open(&pool)?;
                     pool.in_use += 1;
-                    break connection;
+                    break (pool.driver, connection);
                 }
                 pool = self
                     .ready
@@ -265,19 +294,36 @@ impl Locator for DbLocator {
                     .map_err(|_| Error::new("storage/local: locator lock poisoned"))?;
             }
         };
-        let result = {
-            let pool = self
-                .pool
-                .lock()
-                .map_err(|_| Error::new("storage/local: locator lock poisoned"))?;
-            self.query(&pool, &mut connection, id)
-        };
+        let result = f(driver, &mut connection);
         if let Ok(mut pool) = self.pool.lock() {
             pool.in_use = pool.in_use.saturating_sub(1);
             pool.idle.push(connection);
             self.ready.notify_one();
         }
         result
+    }
+}
+
+/// The stored probe of `id`, if it has one.
+fn media_info(driver: db::Driver, connection: &mut Connection, id: &str) -> Result<Option<String>> {
+    const SELECT: &str = "SELECT media_info FROM video_file_media WHERE file_id = ";
+    let sql = match driver {
+        db::Driver::Sqlite => format!("{SELECT}?"),
+        db::Driver::Postgres => format!("{SELECT}$1"),
+    };
+    let error = |e: &dyn std::fmt::Display| Error::new(format!("storage/local: stored probe: {e}"));
+    match connection {
+        Connection::Sqlite(conn) => conn
+            .query_row(&sql, rusqlite::params![id], |row| {
+                row.get::<_, Option<String>>(0)
+            })
+            .optional()
+            .map(Option::flatten)
+            .map_err(|e| error(&e)),
+        Connection::Postgres(client) => client
+            .query(&sql, &[&id])
+            .map(|rows| rows.first().and_then(|row| row.get::<_, Option<String>>(0)))
+            .map_err(|e| error(&e)),
     }
 }
 

@@ -2122,7 +2122,10 @@ export interface paths {
          *     entries. The downloaded images are removed after the commit. The
          *     provider cache row of the title goes too, unless a library item of
          *     another library or a request still holds it. No history is written;
-         *     the delete is logged.
+         *     the delete is logged. In the same transaction every `available`
+         *     request for the title in this library becomes `cancelled`, its
+         *     `reason` naming what was deleted, by whom and when (see
+         *     `TitleRequest.state`).
          *
          *     With `delete_files=true`, the files go first:
          *     - The title folder is removed with everything in it, but only a
@@ -2133,7 +2136,8 @@ export interface paths {
          *     - A library root that kownip cannot write is refused with 403
          *       `files_not_writable` before anything is deleted.
          *     - When a file cannot be deleted, the title is kept: the files that
-         *       are gone are marked removed, and the answer is 500
+         *       are gone are marked removed (with the requests they cancel, as
+         *       `POST /api/v1/admin/files/delete` does), and the answer is 500
          *       `files_not_deleted` with `details.failed` (`path`, `reason`) and
          *       `details.removed_file_ids`. A retry finishes the job.
          *
@@ -2168,7 +2172,10 @@ export interface paths {
          *     entries. The downloaded images are removed after the commit. The
          *     provider cache row of the title goes too, unless a library item of
          *     another library or a request still holds it. No history is written;
-         *     the delete is logged.
+         *     the delete is logged. In the same transaction every `available`
+         *     request for the title in this library becomes `cancelled`, its
+         *     `reason` naming what was deleted, by whom and when (see
+         *     `TitleRequest.state`).
          *
          *     With `delete_files=true`, the files go first:
          *     - The title folder is removed with everything in it, but only a
@@ -2179,7 +2186,8 @@ export interface paths {
          *     - A library root that kownip cannot write is refused with 403
          *       `files_not_writable` before anything is deleted.
          *     - When a file cannot be deleted, the title is kept: the files that
-         *       are gone are marked removed, and the answer is 500
+         *       are gone are marked removed (with the requests they cancel, as
+         *       `POST /api/v1/admin/files/delete` does), and the answer is 500
          *       `files_not_deleted` with `details.failed` (`path`, `reason`) and
          *       `details.removed_file_ids`. A retry finishes the job.
          *
@@ -2609,9 +2617,12 @@ export interface paths {
         put?: never;
         /**
          * Delete files from disk
-         * @description Deletes each listed file from disk, then marks its row removed (the
-         *     episode loses its file when it has no other) and writes
-         *     `file_deleted` history. `ids` holds 1 to 500 file ids; repeats are
+         * @description Deletes each listed file from disk, then marks the rows of the files
+         *     gone removed in one transaction (the episode loses its file when it
+         *     has no other) and writes `file_deleted` history. In that transaction
+         *     an `available` request whose film, or one of whose episodes, is left
+         *     with no live file becomes `cancelled`, its `reason` naming what was
+         *     deleted, by whom and when (see `TitleRequest.state`). `ids` holds 1 to 500 file ids; repeats are
          *     ignored. Nothing is deleted when an id names no live file (404,
          *     `error.details.unknown_ids`) or when the server cannot write to a
          *     file's library folder (403 `files_not_writable`). A file already
@@ -3690,8 +3701,10 @@ export interface paths {
          * @description Deletes the library in one transaction: its movies, shows, seasons,
          *     episodes, files, tracks, images, external ids and watch progress. The
          *     downloaded images under the data directory are removed after the
-         *     commit. Files in the library root are not touched unless `delete_files`
-         *     is `true`.
+         *     commit. Every `available` request into the library becomes
+         *     `cancelled` in the same transaction, its `reason` naming the library,
+         *     who deleted it and when. Files in the library root are not touched
+         *     unless `delete_files` is `true`.
          *
          *     With `delete_files=true`, after the commit the library's tracked video
          *     files are also deleted from disk, and so are the folders they leave
@@ -11512,7 +11525,7 @@ export interface components {
             rate_bytes_per_second: number;
             /** @description Jobs that are not over. */
             queue: number;
-            /** @description Playback streams open now (as `UsenetSnapshot.streams` lists them); 0 in `download` mode and for `torrent`. */
+            /** @description Files streamed now, one per entry of `UsenetSnapshot.streams`; 0 in `download` mode and for `torrent`. */
             streams: number;
             /** @description Summed over the accounts. Null for `torrent`. */
             connections: {
@@ -11581,7 +11594,7 @@ export interface components {
              */
             free_bytes: number | null;
             activity: {
-                /** @description Playback streams reading from the accounts now; 0 in `download` mode. */
+                /** @description Files streamed now, one per entry of `streams` however many readers each has open; 0 in `download` mode. */
                 streams: number;
                 /** @description Jobs running now (not held by a pause). */
                 downloads: number;
@@ -14262,6 +14275,16 @@ export interface components {
              *     (while no other download of the request is open) and is searched
              *     again; one that failed because the Usenet providers were
              *     unavailable waits for `next_search_at` instead.
+             *
+             *     When an administrator deletes what an `available` request has
+             *     (the film or the show, its files, a whole season or some of its
+             *     episodes, or the library), the request becomes `cancelled` and is
+             *     not searched again; `reason` says what was deleted, by whom and
+             *     when, such as "the film was deleted from the library by Alice on
+             *     2026-12-17" or "E3–E5 were deleted from the library by Alice on
+             *     2026-12-17". The title can be requested again. A request in
+             *     another state is not changed by a delete. A file that leaves
+             *     the disk outside kownip changes no request.
              * @enum {string}
              */
             state: "pending" | "wanted" | "grabbed" | "available" | "declined" | "cancelled";

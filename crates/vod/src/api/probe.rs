@@ -40,9 +40,87 @@ pub fn media_info_from_asset(asset: &httpx::Asset, version: &str) -> MediaInfo {
         extra: None,
     };
     for (i, track) in asset.tracks.iter().enumerate() {
-        info.tracks.push(probe_track(i, asset.format, track));
+        let mut out = probe_track(i, asset.format, track);
+        out.last_frame_start = probe_last_frame(asset, track);
+        info.tracks.push(out);
     }
     info
+}
+
+/// [`Track::last_frame_start`] of a video or audio track: from its frames,
+/// or for a Cues-loaded Matroska track the end of the file the probe read
+/// (`MkvLazy::measure_last_frames`). A whole-file track without frames has
+/// none.
+fn probe_last_frame(asset: &httpx::Asset, track: &media::Track) -> Option<LastFrameStart> {
+    let info = &track.media_info;
+    if info.media_type != media::MediaType::Video && info.media_type != media::MediaType::Audio {
+        return None;
+    }
+    let frame = if track.frames.is_empty() && asset.mkv_lazy.is_none() {
+        Some(media::LastFrame::NoFrames)
+    } else {
+        httpx::track_last_frame(track)
+    };
+    frame.map(|frame| match frame {
+        media::LastFrame::NoFrames => LastFrameStart::NoFrames,
+        media::LastFrame::Starts(ticks) => LastFrameStart::At {
+            ticks,
+            timescale: info.timescale,
+        },
+    })
+}
+
+/// Where the engine reads back the [`MediaInfo`] a media server stored from
+/// [`Engine::probe`](super::Engine::probe) (`Options::probe_store`). A
+/// Matroska file large enough to load through its Cues has no frame table
+/// when it is served; its probe measured where each track's last frame is,
+/// and the transcode counts its segments from that.
+pub trait ProbeStore: Send + Sync {
+    /// The stored probe of `id`; `None` when none is stored.
+    fn get(&self, id: &crate::source::Id) -> crate::error::Result<Option<MediaInfo>>;
+}
+
+/// A [`ProbeStore`] as the engine reads it: the last frames of the stored
+/// probe of the version being loaded.
+pub(crate) struct StoredProbes(pub(crate) std::sync::Arc<dyn ProbeStore>);
+
+impl httpx::StoredProbe for StoredProbes {
+    fn last_frames(
+        &self,
+        id: &crate::source::Id,
+        version: &str,
+    ) -> crate::error::Result<Option<Vec<httpx::StoredLastFrame>>> {
+        let Some(info) = self.0.get(id)? else {
+            return Ok(None);
+        };
+        if info.version != version {
+            return Ok(None);
+        }
+        let frames = info
+            .tracks
+            .iter()
+            .filter_map(|t| {
+                let media_type = match t.track_type.as_str() {
+                    TRACK_VIDEO => media::MediaType::Video,
+                    TRACK_AUDIO => media::MediaType::Audio,
+                    _ => return None,
+                };
+                let (frame, timescale) = match t.last_frame_start? {
+                    LastFrameStart::NoFrames => (media::LastFrame::NoFrames, 0),
+                    LastFrameStart::At { ticks, timescale } => {
+                        (media::LastFrame::Starts(ticks), timescale)
+                    }
+                };
+                Some(httpx::StoredLastFrame {
+                    track: usize::try_from(t.index).ok()?,
+                    media_type,
+                    timescale,
+                    frame,
+                })
+            })
+            .collect();
+        Ok(Some(frames))
+    }
 }
 
 /// mediaInfoFromAssetExtra is Probe's answer for a Matroska or WebM file: the

@@ -233,7 +233,7 @@ async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
     // A live file no longer refuses the delete; its row goes and the
     // exclusion is written in the same transaction.
     let deleted = store
-        .delete_series(&ser.id, &["Live".to_string(), String::new()])
+        .delete_series(&ser.id, &["Live".to_string(), String::new()], "admin")
         .await
         .expect("delete");
     assert_eq!(deleted.file_ids, vec![file.id.clone()]);
@@ -266,7 +266,10 @@ async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
         .mark_file_removed(&file.id, Timestamp(1_000))
         .await
         .expect("mark");
-    store.delete_series(&ser.id, &[]).await.expect("delete");
+    store
+        .delete_series(&ser.id, &[], "admin")
+        .await
+        .expect("delete");
     store.get_title_metadata(&title.id).await.expect("kept");
 
     // A request that wants the title keeps it too.
@@ -280,7 +283,10 @@ async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
         .set_title_wanted(&wanted.id, true)
         .await
         .expect("wanted");
-    store.delete_series(&lone.id, &[]).await.expect("delete");
+    store
+        .delete_series(&lone.id, &[], "admin")
+        .await
+        .expect("delete");
     store
         .get_title_metadata(&wanted.id)
         .await

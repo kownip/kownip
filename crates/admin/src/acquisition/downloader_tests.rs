@@ -654,22 +654,31 @@ async fn the_live_state_lists_every_account_in_priority_order_and_the_open_strea
         Some(&id),
     )
     .await;
-    let stream = env
-        .runtime(&id)
-        .await
-        .open_stream("file-1", layout.key(), "movie.mkv", None)
-        .await
-        .unwrap();
+    // A second reader of the file is the same entry, and the same one stream in
+    // `activity`.
+    let runtime = env.runtime(&id).await;
+    let mut readers = Vec::new();
+    for _ in 0..2 {
+        readers.push(
+            runtime
+                .open_stream("file-1", layout.key(), "movie.mkv", None)
+                .await
+                .unwrap(),
+        );
+    }
     let live = env.live(&id).await;
     let [open] = live["streams"].as_array().unwrap().as_slice() else {
         panic!("one stream: {live}")
     };
     assert_eq!(open["file_id"], "file-1");
     assert_eq!(open["name"], "movie.mkv");
-    assert_eq!(open["readers"], 1);
+    assert_eq!(open["readers"], 2);
     assert!(open["opened_at"].is_string(), "{open}");
-    drop(stream);
-    assert_eq!(env.live(&id).await["streams"], json!([]));
+    assert_eq!(live["activity"]["streams"], 1);
+    drop(readers);
+    let live = env.live(&id).await;
+    assert_eq!(live["streams"], json!([]));
+    assert_eq!(live["activity"]["streams"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

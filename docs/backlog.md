@@ -180,6 +180,19 @@ tag and notes; a release build pushes `:X.Y.Z`, `:X.Y` and `:stable` next to `:u
 - Item 5: spec decision first (new profile fields), then tests.
 - Item 6: a kow test or a manual check that the specs label matches the stream moss selects.
 
+## Transcode: an audio-only run sometimes stops one segment short
+
+Found 2026-12-17 (branch `kownip-server/mkv-last-frame-segment-count`), not caused by it: the whole-file path does
+it too. In `transcode_grid_tests`'s `c.mkv` (AAC at 44.1 kHz, last packet at 6014 ms, 2 s grid), and `b.mkv` the same
+way (E-AC-3, last packet at 6016 ms), the audio-only rendition `index-a1-qaac2r160.m3u8` lists 4 segments. A run from segment 1, requested in order, usually ends
+`reason=closed segments=4` in about 0.4 s, but about 1 in 8 under CPU load it stalls about 2 s and ends
+`reason=finished segments=3`: seg-4 then answers 404 "segment is past the end of the output". The same input gives two
+outputs, so the cause is in the run's end (ffmpeg's last packet near the boundary, or how the session decides the run
+finished; the stall hints at the input read through the loopback), not in the grid count. The video renditions of
+the same files did not do it. `a_cues_loaded_file_lists_only_the_segments_the_encoder_writes` requests audio-only
+playlists from the tail only until this is fixed. Gate: find the cause; a test that requests that rendition in order many times under
+load, every run writing the 4th segment (or the grid not listing it, if ffmpeg's output really varies).
+
 ## Phase 14 leftovers (cross-library titles, tags, hubs)
 
 Briefs written 2026-10-22; none is in the spec as of 0.35.0 (credits, 14.2, are built: `migrations/0018_credits.sql`,
@@ -275,10 +288,6 @@ implementation items. The first four need the release choice work first, because
 - **U17. Cold-start over-read.** On kn-dev a cold on-demand start fetched 240–480 MB from the provider to deliver
   6–60 MB of segments, and after imports 9 of 10 connections showed busy for ~80 s with no stream. Measure again after
   OS (idle pools now close); find what reads ahead that far.
-- **U18. `activity.streams` counts readers, not files.** The downloader's Streams list is one entry per file since OS;
-  the activity count still counts engine readers.
-- **U19. A request whose film was deleted stays `available`.** Deleting an imported film from the library leaves its
-  request at `available`.
 
 ## Quality profiles: follow-ups from item 2
 
@@ -437,6 +446,10 @@ category, the on-demand switch, a link to each service's token page). Add it to 
 - **Series and film rows that do not merge (left from CT1, 2026-12-10).** One row per (library, metadata id) is enforced,
   but (1) a TMDB row and a TVDB row for the same show do not merge, and (2) a scan already running can make a merged
   movie row again (it merges on the next link). Gate: a test per case; `make check`.
+
+- **Unmonitor on delete.** Deleting a film's or episode's files through moss keeps the title monitored, so the Wanted job can download it again (U19 only cancels the request). Radarr and Sonarr offer "unmonitor deleted". Decide: unmonitor on delete, a setting, or a choice in the delete dialog.
+
+- **A file gone from disk leaves its request `available`.** A scan marks the file removed and later purges the row; the request stays `available`. Not an admin decision and can be temporary, so not `cancelled`; proposed: back to `wanted` when the row is purged.
 
 ## HTTPS without bringing a certificate
 

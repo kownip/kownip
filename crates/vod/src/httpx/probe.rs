@@ -313,12 +313,22 @@ impl Engine {
             head.truncate(n);
         }
         let cached = HeadCachedFile::new(&context_file, &head);
-        let (asset, outcome) = self.load_indexed(ctx, &cached, id, &version)?;
+        let (mut asset, outcome) = self.load_indexed(ctx, &cached, id, &version)?;
         if let Some(job) = outcome.save {
             self.index_writer.submit(job);
         }
         if let Some(ctx_err) = ctx.err() {
             return Err(ctx_err);
+        }
+        // A Cues load has no frames: the end of the file says where each
+        // track's last frame is, which the stored probe carries to a later
+        // load (`Engine::set_stored_probe`).
+        if let Some(lazy) = asset.mkv_lazy.clone() {
+            let measured = lazy.measure_last_frames(&self.counters, &cached, &mut asset.tracks);
+            if let Some(ctx_err) = ctx.err() {
+                return Err(ctx_err);
+            }
+            measured?;
         }
         let mut extra = None;
         if with_extra && asset.format == crate::media::FormatId::MKV {

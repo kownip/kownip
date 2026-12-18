@@ -1485,7 +1485,7 @@ async fn a_write_to_a_title_announces_its_library() {
         .expect("remove");
     assert_eq!(announced(&mut rx), want, "a removed file");
     env.store
-        .delete_movie(&movie.id, &[])
+        .delete_movie(&movie.id, &[], "admin")
         .await
         .expect("delete");
     assert_eq!(announced(&mut rx), want, "a deleted title");
@@ -1583,7 +1583,7 @@ async fn deleting_a_title_changes_the_row_etag() {
     let old = before.header(http::header::ETAG);
 
     env.store
-        .delete_series(&extra.id, &[])
+        .delete_series(&extra.id, &[], "admin")
         .await
         .expect("delete series");
 
