@@ -87,7 +87,7 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
       </>}>
       {body}
       {asking && (
-        <ConfirmDialog title="Mark failed?" tone="danger" confirmLabel="Mark failed" pending={pending} onConfirm={() => void fail(asking)} onCancel={() => setAsking(null)}>
+        <ConfirmDialog layer="page" title="Mark failed?" tone="danger" confirmLabel="Mark failed" pending={pending} onConfirm={() => void fail(asking)} onCancel={() => setAsking(null)}>
           <p>kownip blocks this release and searches again.{asking.event === 'imported' ? ' The imported files stay on disk.' : ''}</p>
           {asking.source_title && <p className="tdh-source">{asking.source_title}</p>}
         </ConfirmDialog>

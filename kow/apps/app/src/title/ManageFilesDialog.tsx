@@ -236,7 +236,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
       </>}>
       {body}
       {asking && (
-        <ConfirmDialog title={picked.length === 1 ? 'Delete 1 file?' : `Delete ${picked.length} files?`} tone="danger" confirmLabel="Delete" pending={pending} pendingLabel="Deleting…"
+        <ConfirmDialog layer="page" title={picked.length === 1 ? 'Delete 1 file?' : `Delete ${picked.length} files?`} tone="danger" confirmLabel="Delete" pending={pending} pendingLabel="Deleting…"
           onConfirm={() => void remove()} onCancel={() => setAsking(false)}>
           <p>The files are deleted from disk. This cannot be undone.</p>
           {lastGoes && <StopMonitoring kind={title.kind} checked={unmonitor} onChange={setUnmonitor} />}

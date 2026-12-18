@@ -197,7 +197,7 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
     <TitleDialog title="Edit" description={title.title} footer={footer} onClose={onClose}>
       {body}
       {askMove && (
-        <ConfirmDialog title="Move files?" confirmLabel="Move" pending={saving} pendingLabel="Moving…" onConfirm={() => void send()} onCancel={() => setAskMove(false)}>
+        <ConfirmDialog layer="page" title="Move files?" confirmLabel="Move" pending={saving} pendingLabel="Moving…" onConfirm={() => void send()} onCancel={() => setAskMove(false)}>
           <p>kownip moves the files of {title.title} from "{base?.path}" to "{patch.path}".</p>
           <p>A job moves the files in the background. The other changes are saved now.</p>
         </ConfirmDialog>

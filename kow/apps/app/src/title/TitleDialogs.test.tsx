@@ -80,7 +80,12 @@ function mount(node: ReactNode, newClient = acquisitionClient) {
 }
 const foot = () => document.querySelector<HTMLElement>('.drawer.tdlg .drawer-foot')!
 const footButton = (name: string | RegExp) => within(foot()).getByRole('button', { name })
-const confirmDialog = () => screen.findByRole('alertdialog')
+/** The question of a title dialog. It is on a layer of its own: inside the dialog, a short one cuts it off. */
+const confirmDialog = async () => {
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog.closest('.drawer.tdlg')).toBeNull()
+  return dialog
+}
 
 test('manage files: shows the files moss could not delete, and a read-only library', async () => {
   server({ 'POST /api/v1/admin/files/delete': [200, { deleted: [], missing: [], failed: [{ id: 'f2', reason: 'permission denied' }] }] })
