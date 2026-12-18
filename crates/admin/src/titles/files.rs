@@ -24,8 +24,9 @@ use moss_acquisition::blocklist::Blocklist;
 use moss_acquisition::grab::{state as grab_state, GrabStore};
 use moss_acquisition::usenet_health::{self, CheckError, Health};
 use moss_catalog::history::{self, event, Record};
-use moss_catalog::libraries::Removed;
+use moss_catalog::libraries::{FileToDelete, Removed};
 use moss_platform::api::{self, Expected, Failure, Got, Invalid, Query};
+use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::Timestamp;
 use moss_release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
 
@@ -385,6 +386,7 @@ pub(super) async fn patch_file(
 
 pub(super) async fn delete_files(
     State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
     #[derive(Deserialize)]
@@ -453,20 +455,26 @@ pub(super) async fn delete_files(
         }
         roots.insert(f.library_id.clone(), library.root_path);
     }
+    let work: Vec<FileToDelete> = files
+        .iter()
+        .map(|f| FileToDelete {
+            id: f.id.clone(),
+            root: roots.get(&f.library_id).cloned().unwrap_or_default(),
+            rel: f.rel_path.clone(),
+        })
+        .collect();
+    let outcomes = moss_catalog::libraries::delete_catalog_files(
+        catalog,
+        h.invalidator.as_ref(),
+        &work,
+        user.shown_name(),
+    )
+    .await;
     let mut deleted = Vec::new();
     let mut missing = Vec::new();
     let mut failed = Vec::new();
-    for f in files {
-        let root = roots.get(&f.library_id).cloned().unwrap_or_default();
-        let removed = moss_catalog::libraries::delete_catalog_file(
-            catalog,
-            h.invalidator.as_ref(),
-            &root,
-            &f.id,
-            &f.rel_path,
-        )
-        .await;
-        match &removed {
+    for (f, removed) in files.iter().zip(&outcomes) {
+        match removed {
             Removed::Failed(reason) => {
                 failed.push(DeleteFailure {
                     id: f.id.clone(),

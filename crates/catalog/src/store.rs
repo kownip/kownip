@@ -82,6 +82,8 @@ pub fn title_matches(folder: &str, title: &str) -> bool {
 pub struct Store {
     pub(crate) db: Db,
     pub(crate) index: Option<Arc<dyn Indexer>>,
+    /// Told what an administrator deletes, in the delete's transaction.
+    pub(crate) delete_hook: Option<Arc<dyn DeleteHook>>,
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
     /// How many times rows of one title merged ([`Store::join_title_tx`])
     /// in this process. A cache of row ids (the scan's show resolver) starts
@@ -103,6 +105,7 @@ impl Store {
         Store {
             db,
             index: None,
+            delete_hook: None,
             clock: None,
             merges: Arc::default(),
         }
@@ -146,6 +149,12 @@ impl Store {
     /// turns that off.
     pub fn set_indexer(&mut self, index: Option<Arc<dyn Indexer>>) {
         self.index = index;
+    }
+
+    /// Makes the store tell `hook` what an administrator deletes (see
+    /// [`deletion`]). `None` turns that off.
+    pub fn set_delete_hook(&mut self, hook: Option<Arc<dyn DeleteHook>>) {
+        self.delete_hook = hook;
     }
 
     pub(crate) fn q(&self, query: &str) -> String {
@@ -403,18 +412,21 @@ impl Store {
         self.get_library(id).await
     }
 
-    /// Permanently deletes library `id` with everything it owns.
-    pub async fn delete_library(&self, id: &str) -> Result<DeletedLibrary> {
+    /// Permanently deletes library `id` with everything it owns. The delete
+    /// hook is told that administrator `by` deleted it, in the same
+    /// transaction.
+    pub async fn delete_library(&self, id: &str, by: &str) -> Result<DeletedLibrary> {
         let mut tx = self.db.begin().await?;
-        let exists = tx
+        let library = tx
             .fetch_optional(
-                tx.query("SELECT 1 FROM libraries WHERE id = ?")
+                tx.query("SELECT name FROM libraries WHERE id = ?")
                     .bind(id.to_string()),
             )
             .await?;
-        if exists.is_none() {
+        let Some(library) = library else {
             return Err(Error::NotFound);
-        }
+        };
+        let name: String = library.get("name")?;
         let mut out = DeletedLibrary::default();
         let rows = tx
             .fetch_all(
@@ -515,6 +527,12 @@ impl Store {
         if let Some(index) = &self.index {
             index.drop_library(&mut tx, id).await?;
         }
+        let deletion = Deletion {
+            library_id: id.to_string(),
+            deleted: Deleted::Library { name },
+            by: self.deleted_by(by),
+        };
+        self.tell_deleted(&mut tx, deletion).await?;
         tx.commit().await?;
         self.tree_changed();
         out.image_paths = image_paths;

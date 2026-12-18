@@ -707,7 +707,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         .collect();
     assert_eq!(held.len(), 1, "the request added the film");
     for id in held {
-        env.catalog.delete_movie(&id, &[]).await.unwrap();
+        env.catalog.delete_movie(&id, &[], "admin").await.unwrap();
     }
     let mut movie = Movie {
         library_id: films.id.clone(),

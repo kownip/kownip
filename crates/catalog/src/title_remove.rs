@@ -18,6 +18,9 @@
 //!   something could not be deleted, the title stays: the files that are gone
 //!   are marked removed, so no row points at a missing file, and the error
 //!   lists what failed. A second delete retries.
+//! - The delete hook ([`super::deletion`]) is told in the transaction that
+//!   deletes the rows, or marks the gone files removed: the requests for the
+//!   title (or for what the gone files held) follow it.
 //! - Keeping files: the rows go. With `exclude`, the folder (or each live
 //!   file, when there is no usable folder) becomes a scan exclusion of the
 //!   library, so the next scan does not add the title back. The library root
@@ -125,12 +128,15 @@ enum Target {
     Files(Vec<String>),
 }
 
-/// Removes title `id` as [`RemoveOptions`] says (see the module notes).
+/// Removes title `id` as [`RemoveOptions`] says (see the module notes), for
+/// administrator `by` (the name the delete hook is told, see
+/// [`super::deletion`]).
 pub async fn remove_title(
     store: &Store,
     kind: TitleKind,
     id: &str,
     options: RemoveOptions,
+    by: &str,
 ) -> std::result::Result<RemovedTitle, RemoveError> {
     let series = kind == TitleKind::Series;
     let owned = store.title_live_files(series, id).await?;
@@ -151,13 +157,13 @@ pub async fn remove_title(
             .await
             .map_err(|e| RemoveError::Store(Error::Message(e.to_string())))?;
         if !disk.failed.is_empty() {
-            let mut gone = Vec::new();
-            for file in &owned.files {
-                if file_gone(&library.root_path, &file.rel_path) {
-                    store.mark_file_removed(&file.id, Timestamp::now()).await?;
-                    gone.push(file.id.clone());
-                }
-            }
+            let gone: Vec<String> = owned
+                .files
+                .iter()
+                .filter(|f| file_gone(&library.root_path, &f.rel_path))
+                .map(|f| f.id.clone())
+                .collect();
+            store.mark_files_deleted(&gone, by).await?;
             tracing::warn!(
                 kind = kind.name(),
                 id,
@@ -181,8 +187,8 @@ pub async fn remove_title(
         };
     }
     out.deleted = match kind {
-        TitleKind::Series => store.delete_series(id, &exclude).await?,
-        TitleKind::Movie => store.delete_movie(id, &exclude).await?,
+        TitleKind::Series => store.delete_series(id, &exclude, by).await?,
+        TitleKind::Movie => store.delete_movie(id, &exclude, by).await?,
     };
     out.excluded = exclude;
     // The title's history went with it, so the delete is logged instead.

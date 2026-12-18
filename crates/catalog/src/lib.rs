@@ -7,6 +7,7 @@ pub mod art_files;
 pub mod browse;
 pub mod codes;
 pub mod collections;
+pub mod deletion;
 pub mod file_quality;
 pub mod folderimport;
 pub mod fs;
@@ -42,6 +43,7 @@ use thiserror::Error;
 use moss_platform::db;
 use moss_platform::timestamp::Timestamp;
 
+pub use deletion::{DeleteHook, Deleted, DeletedBy, Deletion};
 pub use guide_rows::{
     at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, GuideLinks, Regroup, RegroupHook,
     Regrouped,

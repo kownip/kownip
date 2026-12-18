@@ -32,6 +32,18 @@ pub struct User {
     pub is_admin: bool,
 }
 
+impl User {
+    /// The name to show for the user: the display name, else the sign-in
+    /// name.
+    pub fn shown_name(&self) -> &str {
+        if self.display_name.is_empty() {
+            &self.username
+        } else {
+            &self.display_name
+        }
+    }
+}
+
 /// The user carried by a request, for everything that reads the identity out of
 /// request extensions. As a handler argument it answers 401 without a signed-in
 /// user; `Option<CurrentUser>` accepts that.

@@ -2070,6 +2070,8 @@ mod app_tests;
 #[cfg(test)]
 mod app_tests_acquisition;
 #[cfg(test)]
+mod app_tests_deleted_titles;
+#[cfg(test)]
 mod app_tests_enforce;
 #[cfg(test)]
 mod app_tests_jellyfin;
