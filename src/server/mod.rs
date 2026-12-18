@@ -3,9 +3,9 @@
 //!
 //! Reserved prefixes: `/api/` answers JSON only, `/video/` is vod's media
 //! handler, `/images/` serves artwork, `/healthz` is the health check,
-//! `/metrics` is the Prometheus scrape endpoint, `/oidc/` is the OpenID Connect
-//! browser endpoints. Anything else is left for the
-//! web UI.
+//! `/metrics` is the Prometheus scrape endpoint, `/sabnzbd/api` is the SABnzbd
+//! API, `/oidc/` is the OpenID Connect browser endpoints. Anything else is left
+//! for the web UI.
 
 mod device_signin;
 pub mod events;
@@ -111,6 +111,9 @@ pub struct Deps {
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
     pub exports: Option<Arc<moss_files::Exports>>,
+    /// The SABnzbd API over the built-in Usenet downloaders. `None` while
+    /// acquisition is off.
+    pub sabnzbd: Option<Arc<moss_usenet_api::sabnzbd::Sabnzbd>>,
     /// The access service, used to scope what a user may see.
     pub access: Option<Arc<moss_accounts::access::Service>>,
     /// `KOWNIP_SERVER_DATA_DIR`.
@@ -641,6 +644,10 @@ impl Server {
         if let Some(exports) = deps.exports.clone() {
             exports.routes(&mut mux);
         }
+        // So is the SABnzbd API: its credential is an access key.
+        if let Some(sabnzbd) = deps.sabnzbd.clone() {
+            sabnzbd.routes(&mut mux);
+        }
 
         // The built web app at /app/, with the redirects into it. Nothing is
         // registered without KOWNIP_SERVER_WEB_DIR.
@@ -1098,8 +1105,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         moss_files::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
             .with_access(Arc::clone(&access))
             .with_opener(Arc::clone(&app.opener))
-            .with_webdav(Arc::clone(&app.webdav)),
+            .with_webdav(Arc::clone(&app.webdav))
+            .with_roots(usenet_roots(app)),
     );
+    let sabnzbd = app.acquisition.as_ref().map(|on| {
+        Arc::new(moss_usenet_api::sabnzbd::Sabnzbd::new(
+            Arc::clone(&app.sabnzbd),
+            moss_files::keys::Keys::new(app.db.clone()),
+            Arc::clone(&on.usenet_jobs),
+        ))
+    });
 
     // The streams section: the session registry and the saved positions.
     let names = {
@@ -1194,6 +1209,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         video: Some(video),
         downloads: Some(downloads),
         exports: Some(exports),
+        sabnzbd,
         access: Some(Arc::clone(&app.access)),
         data_dir: app.config.data_dir.clone(),
         web_dir: app.config.web_dir.clone(),
@@ -1273,6 +1289,22 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         attributions: app.attributions.clone(),
     };
     Server::new(deps)
+}
+
+/// The folders of the Usenet downloads in the WebDAV share; none while
+/// acquisition is off.
+fn usenet_roots(app: &crate::app::App) -> Vec<Arc<dyn moss_files::serve::dav::Root>> {
+    let Some(on) = &app.acquisition else {
+        return Vec::new();
+    };
+    let jobs = &on.usenet_jobs;
+    vec![
+        Arc::new(moss_usenet_api::dav::Content::new(
+            Arc::clone(jobs),
+            Arc::clone(&app.media_bytes),
+        )),
+        Arc::new(moss_usenet_api::dav::Nzbs::new(Arc::clone(jobs))),
+    ]
 }
 
 /// The fields of an `api request` line.

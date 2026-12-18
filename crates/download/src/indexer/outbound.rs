@@ -116,13 +116,13 @@ struct GuardResolver {
     lookup: Arc<dyn Lookup>,
     filter: bool,
     /// Addresses tests treat as public (a stub server on loopback).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pretend_public: Vec<IpAddr>,
 }
 
 impl GuardResolver {
     fn refused(&self, ip: IpAddr) -> bool {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         if self.pretend_public.contains(&ip) {
             return false;
         }
@@ -175,7 +175,7 @@ impl Outbound {
         Outbound::build(GuardResolver {
             lookup: Arc::new(SystemLookup),
             filter: true,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             pretend_public: Vec::new(),
         })
     }
@@ -183,7 +183,7 @@ impl Outbound {
     /// A client whose names resolve through `lookup`, treating the
     /// addresses in `pretend_public` as public when a name resolves to them
     /// (an IP literal in a URL is still judged as it is).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub fn with_lookup(lookup: Arc<dyn Lookup>, pretend_public: Vec<IpAddr>) -> Outbound {
         Outbound::build(GuardResolver {
             lookup,

@@ -32,9 +32,10 @@ export default defineConfig({
           '/images': { target, xfwd: true },
           '/video': { target, xfwd: true },
           // Other apps read the library: /x serves the .strm export's streams, /dav the WebDAV
-          // view of the library.
+          // view of the library. /sabnzbd is the API that Sonarr and Radarr add Usenet downloads with.
           '/x': { target, xfwd: true },
           '/dav': { target, xfwd: true },
+          '/sabnzbd': { target, xfwd: true },
           // The OIDC provider: discovery, keys, authorize, token and the rest.
           '/.well-known': { target, xfwd: true },
           '/oidc': { target, xfwd: true },

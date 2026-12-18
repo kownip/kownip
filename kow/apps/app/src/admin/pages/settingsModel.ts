@@ -90,6 +90,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
 const ACQUISITION_ONLY: ReadonlySet<string> = new Set([
   'KOWNIP_SEARCH_ONLINE_FOR_USERS', 'KOWNIP_SEARCH_ONLINE_PER_MINUTE', 'KOWNIP_SEARCH_METADATA_MAX_SIZE',
   'KOWNIP_METADATA_EPISODES_WITHOUT_FILES', 'KOWNIP_EXPORT_STRM_FILES',
+  'KOWNIP_EXPORT_SABNZBD_ENABLED', 'KOWNIP_EXPORT_SABNZBD_CATEGORIES',
 ])
 
 /** A setting that has an effect only with acquisition on. The switch itself is not one. */

@@ -1,5 +1,5 @@
-/* Pure logic of the pages that let other apps read the library: Access keys, .strm export, WebDAV, the local mount and
-   Jellyfin apps. */
+/* Pure logic of the pages that let other apps in: Access keys, .strm export, WebDAV, the local mount, Jellyfin apps and
+   SABnzbd apps. */
 import { ApiError, describeError } from '@kow/shared'
 import type { AccessKey } from '../api/queries/otherApps'
 
@@ -22,6 +22,10 @@ export const JELLYFIN_KEYS = {
   enabled: 'KOWNIP_EXPORT_JELLYFIN_ENABLED',
   port: 'KOWNIP_EXPORT_JELLYFIN_PORT',
 } as const
+export const SABNZBD_KEYS = {
+  enabled: 'KOWNIP_EXPORT_SABNZBD_ENABLED',
+  categories: 'KOWNIP_EXPORT_SABNZBD_CATEGORIES',
+} as const
 export const HTTP_ADDR_KEY = 'KOWNIP_SERVER_HTTP_ADDR'
 
 /** The words for a setting that a refusal from moss names. */
@@ -39,6 +43,8 @@ const NAMES: Record<string, string> = {
   [MOUNT_KEYS.path]: 'the folder',
   [JELLYFIN_KEYS.enabled]: 'the Jellyfin apps switch',
   [JELLYFIN_KEYS.port]: 'the Jellyfin port',
+  [SABNZBD_KEYS.enabled]: 'the SABnzbd apps switch',
+  [SABNZBD_KEYS.categories]: 'the categories',
 }
 
 /** moss's text in plain words: setting names become words, and it reads as a sentence ("KOWNIP_EXPORT_STRM_DIR must
@@ -89,8 +95,24 @@ export function onlyThisComputer(addr: string): boolean {
   return host === 'localhost' || host === '::1' || host.startsWith('127.')
 }
 
-/** The address of the WebDAV share. */
-export const davUrl = (publicUrl: string | undefined, origin: string) => `${serverAddress(publicUrl, origin)}/dav/library/`
+/** The address of the whole WebDAV share. */
+export const davRoot = (publicUrl: string | undefined, origin: string) => `${serverAddress(publicUrl, origin)}/dav/`
+
+/** The address of the libraries in the WebDAV share. */
+export const davUrl = (publicUrl: string | undefined, origin: string) => `${davRoot(publicUrl, origin)}library/`
+
+/** What a SABnzbd app asks for, from the server's address: kownip's API is under `/sabnzbd`. */
+export function sabnzbdServer(publicUrl: string | undefined, origin: string): { host: string; port: number; ssl: boolean; urlBase: string } {
+  const address = serverAddress(publicUrl, origin)
+  const ssl = isHttps(address)
+  const urlBase = '/sabnzbd'
+  try {
+    const url = new URL(address)
+    return { host: url.hostname, port: Number(url.port) || (ssl ? 443 : 80), ssl, urlBase }
+  } catch {
+    return { host: address, port: 80, ssl, urlBase }
+  }
+}
 
 export function isHttps(url: string): boolean {
   try { return new URL(url).protocol === 'https:' } catch { return false }

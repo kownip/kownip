@@ -125,6 +125,7 @@ areas! {
     title_monitoring_and_files: title_admin::monitoring_and_files,
     title_moves_and_removal: title_admin::moves_and_removal,
     title_searches: title_admin::searches,
+    usenet_for_other_apps: exports::usenet,
     users_and_roles: accounts::users_and_roles,
     watch_party: watch_party::run,
 }
@@ -219,6 +220,8 @@ pub(super) enum Payload {
     None,
     Json(Value),
     Form(String),
+    /// A file, with no media type.
+    File(Vec<u8>),
     /// Text that is not JSON.
     Broken,
 }
@@ -298,6 +301,10 @@ impl Req {
             encoded.append_pair(key, value);
         }
         self.payload = Payload::Form(encoded.finish());
+        self
+    }
+    pub(super) fn file(mut self, bytes: &[u8]) -> Req {
+        self.payload = Payload::File(bytes.to_vec());
         self
     }
     pub(super) fn token(mut self, token: &str) -> Req {
@@ -463,6 +470,7 @@ impl Gate {
                 builder = builder.header(header::CONTENT_TYPE, "application/json");
                 Body::from("{")
             }
+            Payload::File(bytes) => Body::from(bytes.clone()),
             Payload::Form(text) => {
                 builder = builder.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded");
                 Body::from(text.clone())

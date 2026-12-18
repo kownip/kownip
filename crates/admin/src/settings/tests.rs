@@ -590,7 +590,7 @@ async fn work_dir_patch_rejects_bad_paths() {
 async fn get_config_lists_every_setting() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(get_config(&handler).await).await;
-    assert_eq!(items.len(), 102, "got {} settings", items.len());
+    assert_eq!(items.len(), 104, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
@@ -598,6 +598,8 @@ async fn get_config_lists_every_setting() {
         "KOWNIP_EXPORT_MOUNT_PATH",
         "KOWNIP_EXPORT_JELLYFIN_ENABLED",
         "KOWNIP_EXPORT_JELLYFIN_PORT",
+        "KOWNIP_EXPORT_SABNZBD_ENABLED",
+        "KOWNIP_EXPORT_SABNZBD_CATEGORIES",
     ] {
         let item = find_setting(&items, key).unwrap_or_else(|| panic!("{key} missing"));
         assert_eq!(item["writable"], json!(true), "{key}");

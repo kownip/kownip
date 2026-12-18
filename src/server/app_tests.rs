@@ -307,6 +307,7 @@ async fn routes() {
         "/x/",
         "/dav",
         "/dav/",
+        "/sabnzbd/api",
         "GET /healthz",
         "GET /metrics",
         "GET /api/v1/server",

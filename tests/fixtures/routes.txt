@@ -4,6 +4,7 @@
 ANY /api/ public
 ANY /dav own
 ANY /dav/ own
+ANY /sabnzbd/api own
 ANY /video/ own
 ANY /x/ own
 DELETE /api/v1/admin/access-keys/{id} admin

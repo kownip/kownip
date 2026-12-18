@@ -90,7 +90,7 @@ settings Sharing tab) use one set of parts from `packages/shared/src/components/
 - **Settings** has **General** and **Maintenance** (and Logs, Diagnostics and API). General includes browser preferences
   and server settings. **Security** has **Sign-in**, **Apps** and **Access keys** (below), with routes under `/security/`. **Playback** has **Playback** and **Transcoding**. **Library settings** has
   **General**, **Metadata**, **Segments** (below), **Naming** (the naming form, not setting rows) and **Sharing** (the .strm
-  export, WebDAV and Local mount), with routes under `/library/settings/`. Library keeps all five tabs visible.
+  export, WebDAV, Local mount, Jellyfin apps and SABnzbd apps), with routes under `/library/settings/`. Library keeps all five tabs visible.
   **Requests settings** has **General**, **Profiles**, **Formats** and **Sizes**, with routes under `/requests/settings/`
   (below). Library and Security keep all their tabs; Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
   to tabs. Unknown keys go to Maintenance and count as advanced. `ACQUISITION_` keys are shown on the Requests
@@ -386,7 +386,7 @@ provider: toolbar (add, then refresh, rotate signing key, table settings), `Apps
 
 ### Apps that read the library
 
-Access keys are a tab of Security (`/security/keys`, `AccessKeys.tsx`). The .strm export, WebDAV and Local mount are sections of one tab of the Library settings view, Sharing
+Access keys are a tab of Security (`/security/keys`, `AccessKeys.tsx`). The .strm export, WebDAV, Local mount, Jellyfin apps and SABnzbd apps are sections of one tab of the Library settings view, Sharing
 (`/library/settings/sharing`, `Sharing.tsx`; `OWN_PANELS` in `Settings.tsx`). The old `/apps/strm`, `/apps/webdav` and
 `/apps/mount` links go there. Pure
 logic is in `otherAppsModel.ts`.
@@ -407,7 +407,8 @@ logic is in `otherAppsModel.ts`.
 - The last run shows the state, when, the message and the counts (written, removed, errors; hidden when the export is
   off), and Rebuild now (202; a 409 shows its reason). Rebuild is off while the export is off.
 - WebDAV: the address is the public URL, or this page's origin, plus `/dav/library/`, with a copy button and a break
-  chance after each slash. A note warns when the address is not https.
+  chance after each slash. A note warns when the address is not https. While acquisition is on, a note says that an
+  administrator's key also opens the Usenet downloads (`content`, and `nzbs`, which takes uploads).
 - Local mount: the access key, "Mount the library at" (an absolute path; empty means not mounted), a plain-text setup
   note (no URL yet), and the NFS export (switch with the listener pill, and the port). The API does not say which
   platform the server runs on, so the NFS block shows everywhere and says that only macOS needs it. A refusal for a key
@@ -418,6 +419,10 @@ logic is in `otherAppsModel.ts`.
   apps send the password as plain text, and a note when moss listens only on this computer
   (`KOWNIP_SERVER_HTTP_ADDR` is a loopback address; it cannot be changed on the page). The listener pill
   (`ListenerPill.tsx`) is shared with the NFS export.
+- SABnzbd apps (`SabnzbdApps.tsx`, only while acquisition is on): the switch and the categories. "Connect a SABnzbd app"
+  lists what Sonarr and Radarr ask for (host, port, SSL, URL base, API key, category; `sabnzbdServer` takes them from the
+  public URL, or from this page's origin), says that they need a client that downloads, and warns when the address is not
+  https. The page's lead does not name these apps, because it also shows without acquisition.
 - Status comes from the schedule list (`useSchedule(id)` in `api/otherApps.ts`: `export.strm`, `export.nfs`,
   `export.jellyfin`, `export.mount`). It polls every 10 s, every 2 s while a mount is in progress; a saved mount setting refetches it.
 

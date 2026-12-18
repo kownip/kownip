@@ -7848,6 +7848,92 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/dav/nzbs/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a Usenet download by uploading its NZB
+         * @description The only write of the WebDAV share (see `getDavLibraryFile` for the
+         *     share, its switch and its sign-in), for the key of an administrator.
+         *     The body is an NZB, gzipped or not, of at most 100 MB. It becomes a
+         *     job, named after the file, of the built-in Usenet client a grab of
+         *     kownip's own would use: the enabled one with the lowest priority
+         *     number and no tags. Its files are at `/dav/content/<category>/<name>/`
+         *     once it completed.
+         *
+         *     An upload does not replace. A name a job of the category has is 409,
+         *     so a client that sends a file again adds no second job. A job added
+         *     here is removed through the SABnzbd API (`sabnzbdApi`).
+         */
+        put: operations["putDavNzb"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/sabnzbd/api": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The SABnzbd API over the built-in Usenet clients
+         * @description For Sonarr, Radarr and other apps that send NZBs to SABnzbd. Set the
+         *     app up with kownip's host and port, the URL base `/sabnzbd` and an
+         *     access key's secret as the API key
+         *     (`POST /api/v1/admin/access-keys`); the key's user must be an
+         *     administrator. This operation stands for `GET` and `POST`. It exists
+         *     only while `KOWNIP_EXPORT_SABNZBD_ENABLED` is `true` and acquisition
+         *     is on; off, it is a plain 404, as for an unknown path.
+         *
+         *     **Answers** are JSON in SABnzbd's form (its numbers with a fraction
+         *     are text), as SABnzbd 4.5.1 writes the parts these apps read. A
+         *     failure is 200 with `{"status": false, "error": "..."}`, as in
+         *     SABnzbd: Sonarr reads the reason from a 200 only. A request with no
+         *     key is `API Key Required`, with a wrong one `API Key Incorrect`. On
+         *     the plain HTTP port while HTTPS is on, the error says to use the https
+         *     address.
+         *
+         *     **Modes.** `version` (no key needed), `status`, `fullstatus`,
+         *     `get_cats`, `get_config` (`section`, `keyword`), `addfile` (a
+         *     multipart form with the NZB as its file), `addurl` (`name` is the
+         *     link), `queue` and `history`, each with `name=delete` and `value` (ids
+         *     separated by commas, or `all`; in the history also `completed` and
+         *     `failed`). Any other mode or action is `not implemented`.
+         *
+         *     - A new job goes to the built-in Usenet client a grab of kownip's own
+         *       would use. `cat` must be one of
+         *       `KOWNIP_EXPORT_SABNZBD_CATEGORIES`, or `*` or nothing for none.
+         *       `priority`, `pp` and `script` are taken and do nothing.
+         *     - kownip fetches an `addurl` link by the rules of its own grabs: http
+         *       and https only, never the local network, at most 20 MB.
+         *     - Only jobs other apps added are listed and deleted, never kownip's
+         *       own downloads.
+         *     - `storage` of a completed job is its folder on the server's disk. A
+         *       job of an on-demand client has none: it is the job's folder in the
+         *       WebDAV share (`/dav/content/...`), which the app sees when that
+         *       share is mounted and mapped.
+         *     - `del_files=1` deletes what an unfinished or a failed job wrote. As
+         *       in SABnzbd the files of a completed job stay.
+         */
+        get: operations["sabnzbdApi"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/dav/library/{path}": {
         parameters: {
             query?: never;
@@ -7856,10 +7942,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * The libraries as a read-only WebDAV share
+         * The libraries and the Usenet downloads as a WebDAV share
          * @description Not a JSON endpoint. Registered as the prefix `/dav/`; this operation
-         *     stands for every method on it. A read-only WebDAV (class 1) share
-         *     for players and file managers (Infuse, VLC, Kodi, Finder, `rclone`).
+         *     stands for every method on it but the upload of an NZB (`putDavNzb`).
+         *     A WebDAV (class 1) share for players and file managers (Infuse, VLC,
+         *     Kodi, Finder, `rclone`), read-only apart from that upload.
          *     It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
          *     every `/dav/` request is a plain 404, as for an unknown path. The
          *     share's address is the server's public URL
@@ -7875,7 +7962,9 @@ export interface paths {
          *     secret readable. The share holds the libraries the key's user may
          *     see, checked on every request.
          *
-         *     **Tree.** `/dav/` lists the roots (`library/`). `/dav/library/` lists
+         *     **Tree.** `/dav/` lists the roots: `library/`, and for the key of an
+         *     administrator, while acquisition is on, `content/` and `nzbs/` (for
+         *     any other key they do not exist). `/dav/library/` lists
          *     a folder per library (its name made safe as a file name; a name
          *     taken twice gets ` (2)`); under it are the folders of each file's
          *     library path, then the files, named as in the `.strm` export (an
@@ -7883,6 +7972,15 @@ export interface paths {
          *     under it; a removed file is absent. `path` is percent-encoded per
          *     segment; a segment that decodes to `.` or `..`, or holds `/` or NUL,
          *     is 400.
+         *
+         *     `/dav/content/<category>/<job>/` has the files of each completed job
+         *     of the built-in Usenet clients, also kownip's own: those of a
+         *     download from disk, those of an on-demand job as streams from Usenet
+         *     (the file in an archive, not the archive). Of two jobs with one name
+         *     in one category the newer one's folder ends in ` (<id>)`.
+         *     `/dav/nzbs/<category>/<job>.nzb` is the NZB of every job; those of
+         *     jobs with no category are in `/dav/nzbs/` itself. Every category that
+         *     takes uploads is a folder there.
          *
          *     **Methods.**
          *
@@ -7893,18 +7991,20 @@ export interface paths {
          *       400. A body may ask for `allprop`, `propname` or named properties;
          *       the answer is always the same set: `displayname`, `resourcetype`,
          *       `getlastmodified` (RFC 1123), `creationdate` (RFC 3339), and for a
-         *       file `getcontentlength` and `getcontenttype` (from the catalog)
+         *       file `getcontentlength` and `getcontenttype` (as kownip knows them)
          *       and `getetag` (the `ETag` GET sends). A body that is not
          *       well-formed XML or not a `DAV:propfind` is 400; one over 64 KiB is
          *       413. Folder hrefs end in `/`; a folder may be asked for without
-         *       it. Listing reads the catalog only, never a file.
+         *       it. Listing reads no file.
          *     - `GET` and `HEAD` of a file answer as
          *       `GET /x/{key}/{mac}/{file}/{name}`: the bytes with
          *       `Content-Disposition: inline`, one `Range`, `If-Range`,
          *       `If-None-Match`, and 503 with `X-Kownip-Unavailable` for an
-         *       on-demand file whose source is not available. Of a folder they
-         *       are 405 (there is no HTML listing).
-         *     - Every other method (`PUT`, `DELETE`, `MKCOL`, `COPY`, `MOVE`,
+         *       on-demand file whose source is not available. An NZB is always
+         *       sent whole. Of a folder they are 405 (there is no HTML listing).
+         *     - `PUT` adds a job (see `putDavNzb`) under `/dav/nzbs/` for the key
+         *       of an administrator; anywhere else it is 405.
+         *     - Every other method (`DELETE`, `MKCOL`, `COPY`, `MOVE`,
          *       `PROPPATCH`, `LOCK`, `UNLOCK`, `POST`, ...) is 405 with `Allow`.
          */
         get: operations["getDavLibraryFile"];
@@ -9879,7 +9979,7 @@ export interface components {
              */
             KOWNIP_EXPORT_STRM_FILES?: "on_demand" | "all" | null;
             /**
-             * @description Turns the WebDAV share (`/dav/library/`, see
+             * @description Turns the WebDAV share (`/dav/`, see
              *     `getDavLibraryFile`) on (`true`) or off (`false`, the default).
              *     Live. Its address is `KOWNIP_SERVER_PUBLIC_URL` plus
              *     `/dav/library/`; a client signs in with an access key's secret,
@@ -9887,6 +9987,21 @@ export interface components {
              * @enum {string|null}
              */
             KOWNIP_EXPORT_WEBDAV_ENABLED?: "true" | "false" | null;
+            /**
+             * @description Turns the SABnzbd API over the built-in Usenet clients
+             *     (`/sabnzbd/api`, see `sabnzbdApi`) on (`true`) or off (`false`,
+             *     the default). Live. It has an effect only with acquisition on.
+             * @enum {string|null}
+             */
+            KOWNIP_EXPORT_SABNZBD_ENABLED?: "true" | "false" | null;
+            /**
+             * @description The categories other apps may add Usenet downloads to, separated by
+             *     commas: through the SABnzbd API and as folders of `/dav/nzbs/`.
+             *     Default `tv,movies,music`. Live. A name one folder cannot have is
+             *     left out, and so is the category of a built-in Usenet client:
+             *     kownip's own downloads are there.
+             */
+            KOWNIP_EXPORT_SABNZBD_CATEGORIES?: string | null;
             /**
              * @description Turns the NFS export on (`true`) or off (`false`, the default).
              *     Live: on starts listening at once on `127.0.0.1` (never another
@@ -11631,7 +11746,7 @@ export interface components {
          *     up to 4 readers (one per place being read); the entry sums them.
          */
         UsenetStream: {
-            /** @description The library file it plays. */
+            /** @description The library file it plays, or `<job>/<path>` for a file of a job read through `/dav/content/`. */
             file_id: string;
             /** @description The file's name in its release. */
             name: string;
@@ -26532,6 +26647,169 @@ export interface operations {
             503: {
                 headers: {
                     "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    putDavNzb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description `<name>.nzb` (no category), or `<category>/<name>.nzb` with one of
+                 *     the categories of `KOWNIP_EXPORT_SABNZBD_CATEGORIES`.
+                 */
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/x-nzb": string;
+            };
+        };
+        responses: {
+            /** @description The job is added. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The request has a `Content-Range`; a part of a file is not an NZB. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description No credential, a wrong secret, a revoked key or a key of a disabled user. */
+            401: {
+                headers: {
+                    /** @description `Basic realm="kownip"` */
+                    "WWW-Authenticate"?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The share is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /**
+             * @description Not a name that ends in `.nzb` in `/dav/nzbs/` or in a folder of
+             *     it, a key of a user who is not an administrator, or acquisition is
+             *     off.
+             */
+            405: {
+                headers: {
+                    Allow?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description A job of the category has the name, or there is no such category. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The NZB is larger than 100 MB. */
+            413: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description The body is not an NZB. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description No enabled built-in Usenet client takes it. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+        };
+    };
+    sabnzbdApi: {
+        parameters: {
+            query: {
+                mode: string;
+                /** @description An access key's secret. */
+                apikey?: string;
+                /** @description The action (`delete`) or the link of `addurl`. */
+                name?: string;
+                value?: string;
+                cat?: string;
+                /** @description The name of the new job; default the file's. */
+                nzbname?: string;
+                start?: string;
+                /** @description 0 (the default) lists every job. */
+                limit?: string;
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The answer of the mode, or the error. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description The API is off. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description Not a `GET` or a `POST`. */
+            405: {
+                headers: {
                     [name: string]: unknown;
                 };
                 content: {
