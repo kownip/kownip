@@ -562,7 +562,10 @@ async fn a_reader_left_behind_asks_for_no_more_and_holds_no_room() {
             assert_eq!(old.pending.len(), window);
             continue;
         }
-        assert!(old.pending.len() <= DEPTH, "what is sent");
+        let stages: Vec<_> = (old.pending.iter())
+            .map(|fetch| fetch.stage.as_ref().map(|stage| stage.borrow().stage))
+            .collect();
+        assert!(stages.len() <= DEPTH, "what is sent: {stages:?}");
         go_on.send(()).unwrap();
         let mut new = reader();
         let place = 24..36;
@@ -1198,6 +1201,41 @@ fn the_cache_lets_go_of_what_no_reader_will_read_first() {
     );
     let stats = cache.stats();
     assert_eq!((stats.memory_items, stats.memory_bytes), (4, 4 * SIZE));
+}
+
+/// The stream of an ffmpeg that has ended stands at the head and nobody reads it on: the
+/// far end of what it was expected to read goes before the index, which the next ffmpeg
+/// reads. What a reader reaches soon stays longer than the index. Before, the index went
+/// first, and was fetched again at the next open.
+#[test]
+fn the_index_outlives_the_far_end_of_what_a_stream_would_read() {
+    const SIZE: u64 = super::PROBE_BYTES / 4;
+    let cache = Arc::new(Cache::new(6 * SIZE));
+    let file: Arc<str> = "film".into();
+    let keep = |index: u64, opening: bool| {
+        let place = super::Place {
+            file: Arc::clone(&file),
+            start: index * SIZE,
+            end: (index + 1) * SIZE,
+            opening,
+        };
+        let body = bytes::Bytes::from(vec![0; SIZE as usize]);
+        cache.keep(&format!("a{index}"), body, Some(place));
+    };
+    let _ended = cache.cursor(Arc::clone(&file), 0, 8 * SIZE);
+    let _player = cache.cursor(Arc::clone(&file), 50 * SIZE, 54 * SIZE);
+    // The index, at the end of the film, then the head; articles 6 and 7 are further ahead
+    // than what opens a file.
+    keep(99, true);
+    for index in [3, 6, 7, 50, 51, 52, 53] {
+        keep(index, false);
+    }
+    let held = |index: u64| cache.holds(&format!("a{index}"));
+    assert!(!held(7) && !held(6), "the far end of the stream left");
+    assert!([99, 3, 50, 51, 52, 53].into_iter().all(held));
+    keep(1, false);
+    assert!(!held(99), "then the index");
+    assert!([1, 3, 50, 51, 52, 53].into_iter().all(held));
 }
 
 /// What opened a file stays while somebody reads it: it goes after what no reader needs

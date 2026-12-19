@@ -36,6 +36,7 @@ models=(
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEviction.cfg"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionLeft.cfg"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionOpening.cfg"
+    "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionIdle.cfg"
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobs.cfg"
     "UsenetRuntimeSync:docs/tla/UsenetRuntimeSync.tla:docs/tla/UsenetRuntimeSync.cfg"
     "UsenetHealthFirstCheck:docs/tla/UsenetHealthFirstCheck.tla:docs/tla/UsenetHealthFirstCheck.cfg"
@@ -94,6 +95,7 @@ must_fail=(
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionNoReach.cfg:FetchedOnce"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionNoBack.cfg:FetchedOnce"
     "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionNoOpening.cfg:FetchedOnce"
+    "SegmentCacheEviction:docs/tla/SegmentCacheEviction.tla:docs/tla/SegmentCacheEvictionHeadFirst.cfg:FetchedOnce"
     # `halt_and_wait` before 72ae7bd6 (finding 10): waited on the job map, refused nothing.
     "UsenetDownloaderJobs:docs/tla/UsenetDownloaderJobs.tla:docs/tla/UsenetDownloaderJobsHaltJobMap.cfg:RemovedJobNeverResurrectsOnDisk"
     # `stop` before 4c41ca01 (finding 8): returned without waiting for the engine's tasks.

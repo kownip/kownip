@@ -20,9 +20,11 @@
 //! What was fetched to open a file is read again at every seek of a transcode: a new
 //! ffmpeg opens the file, at its head and its index, before it reads the film where the
 //! player is. While a reader of the file is open those articles go after the ones nobody
-//! is on its way to, but before any a reader is on its way to. A file is opening until one
-//! of its readers reads on past its opening window, so what is kept for it is what the
-//! open asked for, a few windows at most.
+//! is on its way to, and count as [`PROBE_BYTES`] ahead of a reader: before what a reader
+//! reaches sooner, after what it reaches later. The stream of an ffmpeg that has ended
+//! stays open for a while, and the far end of what it was expected to read must not push
+//! out the index. A file is opening until one of its readers reads on past its opening
+//! window, so what is kept for it is what the open asked for, a few windows at most.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -32,6 +34,7 @@ use bytes::Bytes;
 use futures_util::future::{BoxFuture, FutureExt, Shared, WeakShared};
 use tokio::sync::watch;
 
+use super::PROBE_BYTES;
 use crate::nntp::{BodyOpts, Client, Error, Need, Step, Workload};
 
 pub(super) type Body = Result<Bytes, Arc<Error>>;
@@ -203,9 +206,9 @@ impl Memory {
         })
     }
 
-    /// Lets go of one body: the least recently used that no reader will read, else the
-    /// least recently used that opened a file still read, else the one the readers reach
-    /// last (the least recently used of those as far ahead).
+    /// Lets go of one body: the least recently used that no reader will read, else the one
+    /// the readers reach last (the least recently used of those as far ahead). One that
+    /// opened a file still read counts as at most [`PROBE_BYTES`] ahead.
     fn evict(&mut self, readers: &Readers) {
         let victim = self
             .kept
@@ -214,9 +217,10 @@ impl Memory {
                 let Some(place) = &kept.place else {
                     return (0, 0, kept.used);
                 };
-                match next_read(place, readers) {
-                    Some(distance) => (2, u64::MAX - distance, kept.used),
-                    None if place.opening && readers.contains_key(&place.file) => (1, 0, kept.used),
+                let opened =
+                    (place.opening && readers.contains_key(&place.file)).then_some(PROBE_BYTES);
+                match next_read(place, readers).into_iter().chain(opened).min() {
+                    Some(distance) => (1, u64::MAX - distance, kept.used),
                     None => (0, 0, kept.used),
                 }
             })
