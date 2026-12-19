@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use chrono::{Days, TimeZone, Timelike, Utc};
 
-use moss_jobs::tasks::{self, LANE_SEGMENTS, LANE_SEGMENTS_NOW};
+use moss_jobs::tasks::{self, Hold, HoldReason, LANE_SEGMENTS, LANE_SEGMENTS_NOW};
 use moss_platform::schedule::{QuietHours, ServerZone};
 use moss_platform::timestamp::Timestamp;
 
@@ -58,16 +58,31 @@ impl Governor {
         }
     }
 
-    /// Whether detection may start a read now.
-    pub fn open(&self) -> bool {
-        if (self.busy)().is_some() {
-            return false;
+    /// The hold of a detection lane at `now`; `None` while it may start a
+    /// read. Outside the quiet hours that is the reason, also while a stream
+    /// transcodes: the end of playback would not open the lane.
+    fn held(&self, quiet_hours: bool, now: Timestamp) -> Option<Hold> {
+        if quiet_hours && !self.quiet_now(now) {
+            return Some(Hold {
+                reason: HoldReason::QuietHours,
+                until: self.next_quiet_edge(now),
+            });
         }
+        // The time in `busy` moves on while the stream plays, so it is not
+        // the time the lane opens.
+        (self.busy)().map(|_| Hold {
+            reason: HoldReason::Transcoding,
+            until: None,
+        })
+    }
+
+    /// Whether `now` is in the quiet hours; true when none are set.
+    fn quiet_now(&self, now: Timestamp) -> bool {
         let Some(quiet) = self.quiet.read().ok().and_then(|q| *q) else {
             return true;
         };
         let Some(local) = Utc
-            .timestamp_millis_opt((self.now)().0)
+            .timestamp_millis_opt(now.0)
             .single()
             .map(|t| t.with_timezone(&self.zone.get()))
         else {
@@ -104,15 +119,17 @@ impl Governor {
 
 impl tasks::Governor for Governor {
     fn capacity(&self, lane: &str, configured: i64) -> i64 {
-        let closed = match lane {
-            LANE_SEGMENTS => !self.open(),
-            LANE_SEGMENTS_NOW => (self.busy)().is_some(),
-            _ => false,
-        };
-        if closed {
-            0
-        } else {
-            configured
+        match tasks::Governor::hold(self, lane) {
+            Some(_) => 0,
+            None => configured,
+        }
+    }
+
+    fn hold(&self, lane: &str) -> Option<Hold> {
+        match lane {
+            LANE_SEGMENTS => self.held(true, (self.now)()),
+            LANE_SEGMENTS_NOW => self.held(false, (self.now)()),
+            _ => None,
         }
     }
 

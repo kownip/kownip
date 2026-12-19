@@ -105,6 +105,14 @@ pub fn register(scheduler: &Arc<Scheduler>, deps: Deps) -> tasks::Result<()> {
                 .prune(policy)
                 .await
                 .map_err(|e| TaskFailure::plain(format!("tasks: prune: {e}")))?;
+            rt.set_result(|_| {
+                tasks::to_raw(&json!({
+                    "jobs": pruned.jobs,
+                    "tasks": pruned.tasks,
+                    "log_lines": pruned.logs,
+                }))
+            })
+            .await;
             if pruned.jobs + pruned.tasks + pruned.logs > 0 {
                 rt.log(
                     Level::Info,
@@ -149,16 +157,27 @@ pub fn register(scheduler: &Arc<Scheduler>, deps: Deps) -> tasks::Result<()> {
                     Timestamp::now(),
                 )
                 .await;
-                if let Err(e) = db::backup::prune(&dir, db::backup::KEEP) {
-                    rt.log(
-                        Level::Warn,
-                        "cannot prune old snapshots",
-                        vec![("error", json!(e.to_string()))],
-                    );
-                }
+                let removed = match db::backup::prune(&dir, db::backup::KEEP) {
+                    Ok(deleted) => deleted.len(),
+                    Err(e) => {
+                        rt.log(
+                            Level::Warn,
+                            "cannot prune old snapshots",
+                            vec![("error", json!(e.to_string()))],
+                        );
+                        0
+                    }
+                };
                 let path = written.map_err(|e| {
                     TaskFailure::plain(format!("db: the daily snapshot failed: {e}"))
                 })?;
+                rt.set_result(|_| {
+                    tasks::to_raw(&json!({
+                        "path": path.display().to_string(),
+                        "removed": removed,
+                    }))
+                })
+                .await;
                 rt.log(
                     Level::Info,
                     "wrote the daily snapshot",
@@ -223,6 +242,14 @@ async fn sweep(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
             "metadata: sweep of stored provider data failed: {e}"
         ))
     })?;
+    rt.set_result(|_| {
+        tasks::to_raw(&json!({
+            "refreshed": result.refreshed,
+            "deleted": result.deleted,
+            "failed": result.failed,
+        }))
+    })
+    .await;
     if result.refreshed + result.deleted + result.failed > 0 {
         rt.log(
             Level::Info,
@@ -242,6 +269,17 @@ async fn reconcile_layouts(l: &Layouts, rt: &tasks::Runtime) -> Result<(), TaskF
     let report = moss_acquisition::layout_reconcile::run(&l.db, &l.usenet)
         .await
         .map_err(|e| TaskFailure::plain(format!("usenet: post list reconcile: {e}")))?;
+    rt.set_result(|_| {
+        tasks::to_raw(&json!({
+            "kept": report.kept,
+            "removed": report.removed,
+            "adopted": report.adopted,
+            "waiting": report.waiting,
+            "partials": report.partials,
+            "failed": report.failed,
+        }))
+    })
+    .await;
     if report.removed + report.adopted + report.waiting + report.partials + report.failed > 0 {
         rt.log(
             Level::Info,
@@ -280,7 +318,7 @@ async fn purge(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
     let report = tokio::task::spawn_blocking(move || logs.purge())
         .await
         .map_err(|e| TaskFailure::plain(format!("logs: purge: {e}")))?;
-    if let Some(r) = report.filter(|r| r.by_age + r.by_size > 0) {
+    if let Some(r) = report.as_ref().filter(|r| r.by_age + r.by_size > 0) {
         rt.log(
             Level::Info,
             "purged the stored log",
@@ -292,19 +330,34 @@ async fn purge(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
         );
     }
     let before = Timestamp(Timestamp::now().0 - moss_admin::issues::RESOLVED_MAX_AGE_MS);
-    match d.issues.purge_resolved(before).await {
-        Ok(0) => {}
-        Ok(n) => rt.log(
-            Level::Info,
-            "purged resolved issues",
-            vec![("issues", json!(n))],
-        ),
-        Err(e) => rt.log(
-            Level::Warn,
-            "issues: purge failed",
-            vec![("error", json!(format!("{e:?}")))],
-        ),
-    }
+    let issues = match d.issues.purge_resolved(before).await {
+        Ok(0) => 0,
+        Ok(n) => {
+            rt.log(
+                Level::Info,
+                "purged resolved issues",
+                vec![("issues", json!(n))],
+            );
+            n
+        }
+        Err(e) => {
+            rt.log(
+                Level::Warn,
+                "issues: purge failed",
+                vec![("error", json!(format!("{e:?}")))],
+            );
+            0
+        }
+    };
+    let (by_age, by_size) = report.as_ref().map_or((0, 0), |r| (r.by_age, r.by_size));
+    rt.set_result(|_| {
+        tasks::to_raw(&json!({
+            "by_age": by_age,
+            "by_size": by_size,
+            "issues": issues,
+        }))
+    })
+    .await;
     Ok(())
 }
 
@@ -312,6 +365,7 @@ async fn purge(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
 pub struct Plans {
     pub prune: Arc<moss_platform::schedule::Live>,
     pub sweep: Arc<moss_platform::schedule::Live>,
+    pub snapshot: Arc<moss_platform::schedule::Live>,
 }
 
 /// The prune's timer: at start, then as its schedule plans.
@@ -344,9 +398,17 @@ pub fn purge_timer() -> Timer {
     Timer::new(PURGE.job, When::Every(HOUR.std())).first(First::After(MINUTE.std()))
 }
 
-/// The snapshot's timer: ten minutes after start, then a day after each run.
-pub fn snapshot_timer() -> Timer {
-    Timer::new(SNAPSHOT.job, When::Every(DAY.std())).first(First::After(10 * MINUTE.std()))
+/// The snapshot's timer: ten minutes after start (on an interval schedule),
+/// then as its schedule plans.
+pub fn snapshot_timer(live: Arc<moss_platform::schedule::Live>) -> Timer {
+    Timer::new(
+        SNAPSHOT.job,
+        When::Live {
+            live,
+            fallback: DAY.std(),
+        },
+    )
+    .first(First::After(10 * MINUTE.std()))
 }
 
 /// Registers the four schedules and starts their timers. `snapshots` is
@@ -359,12 +421,14 @@ pub fn start(
     background: &Background,
 ) {
     schedules.register(PRUNE.job, "Job history prune", &plans.prune.get(), true);
+    schedules.set_setting(PRUNE.job, "KOWNIP_JOBS_PRUNE_SCHEDULE");
     schedules.register(
         SWEEP.job,
         "Stored title data sweep",
         &plans.sweep.get(),
         true,
     );
+    schedules.set_setting(SWEEP.job, "KOWNIP_METADATA_SWEEP_SCHEDULE");
     schedules.register(
         PURGE.job,
         "Stored log purge",
@@ -395,11 +459,12 @@ pub fn start(
         schedules.register(
             SNAPSHOT.job,
             "Database snapshot",
-            &moss_platform::schedule::Schedule::Every(Duration(DAY.0)),
+            &plans.snapshot.get(),
             true,
         );
+        schedules.set_setting(SNAPSHOT.job, "KOWNIP_JOBS_SNAPSHOT_SCHEDULE");
         SNAPSHOT.every(
-            snapshot_timer(),
+            snapshot_timer(plans.snapshot),
             Arc::clone(scheduler),
             Arc::clone(schedules),
             background,

@@ -141,6 +141,27 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
             "/../../migrations/0013_usenet_password.sql"
         )),
     ),
+    (
+        "0014_release_delay",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0014_release_delay.sql"
+        )),
+    ),
+    (
+        "0015_passkey_host",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0015_passkey_host.sql"
+        )),
+    ),
+    (
+        "0016_rule_origin",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0016_rule_origin.sql"
+        )),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";

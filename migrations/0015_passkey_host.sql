@@ -1,0 +1,11 @@
+-- The host name a passkey belongs to (the WebAuthn relying party id). A browser
+-- offers a passkey only on that host, so after a change of
+-- KOWNIP_SERVER_PUBLIC_URL to another host it signs nobody in. The rule that keeps
+-- a way in for an administrator (crates/accounts/src/ways_in.rs) counts only the
+-- passkeys of the host in use.
+--
+-- NULL for a passkey from before this column: its host is in neither the row nor
+-- the stored credential, and the public URL may have changed since, so the host is
+-- not guessed. It counts as a way in again after the next sign-in with it, which
+-- proves the host and stores it here.
+ALTER TABLE passkeys ADD COLUMN rp_id TEXT;

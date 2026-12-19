@@ -12,7 +12,8 @@ use std::net::IpAddr;
 use super::flow::{Intent, Started};
 use super::store::Link;
 use super::{Error, Result, Service};
-use crate::{users, ways_in};
+use crate::users;
+use crate::ways_in::{lock_user, Remover};
 
 impl Service {
     /// Starts linking an account at provider `provider_id` to `user_id`, for
@@ -40,20 +41,18 @@ impl Service {
         Ok(self.store.links_of(user_id).await?)
     }
 
-    /// Removes link `link_id` of `user_id`. With `keep_a_way_in` (the user
-    /// unlinking their own) it is refused with [`Error::LastSignInMethod`]
-    /// when the user would be left with no way to sign in. Without it (an
-    /// admin, who may then hand out a sign-in code) the sessions that signed
-    /// in through the link end too: an admin unlinks an account they no
-    /// longer trust.
-    pub async fn unlink(&self, user_id: &str, link_id: &str, keep_a_way_in: bool) -> Result<()> {
+    /// Removes link `link_id` of `user_id` for `remover`. Refused with
+    /// [`Error::LastSignInMethod`] when the rule of [`crate::ways_in`] would
+    /// break. When an admin removes it, the sessions that signed in through the
+    /// link end too: an admin unlinks an account they no longer trust.
+    pub async fn unlink(&self, user_id: &str, link_id: &str, remover: Remover<'_>) -> Result<()> {
+        let ways = self.users.ways();
+        let held = ways.hold().await;
         let db = self.store.db();
         let mut tx = db.begin().await.map_err(super::store::Error::from)?;
-        if keep_a_way_in {
-            ways_in::lock_user(&mut tx, user_id)
-                .await
-                .map_err(super::store::Error::from)?;
-        }
+        lock_user(&mut tx, user_id)
+            .await
+            .map_err(super::store::Error::from)?;
         let n = tx
             .execute(
                 tx.query("DELETE FROM signin_links WHERE id = ? AND user_id = ?")
@@ -66,16 +65,15 @@ impl Service {
             return Err(Error::NotFound);
         }
         // Counted after the delete, in the same transaction: what is left.
-        if keep_a_way_in
-            && ways_in::ways_in(&mut tx, user_id)
-                .await
-                .map_err(super::store::Error::from)?
-                .total()
-                == 0
+        if !held
+            .removal_allowed(&mut tx, &[user_id.to_string()], remover)
+            .await
+            .map_err(super::store::Error::from)?
         {
             return Err(Error::LastSignInMethod);
         }
-        let ended = if keep_a_way_in {
+        let own = remover == Remover::Owner;
+        let ended = if own {
             users::forget_link_on(&mut tx, link_id)
                 .await
                 .map_err(super::store::Error::from)?;
@@ -86,7 +84,7 @@ impl Service {
                 .map_err(super::store::Error::from)?
         };
         tx.commit().await.map_err(super::store::Error::from)?;
-        if keep_a_way_in {
+        if own {
             return Ok(());
         }
         // An admin unlinks an account they no longer trust: what it signed

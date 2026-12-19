@@ -12,10 +12,13 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{lookup_error, map_error, no_content, Handler};
-use moss_acquisition::quality::StoredFormat;
+use moss_acquisition::quality::{blocking, scoring, StoredFormat};
+use moss_acquisition::rulefile::presets::{self, OriginView};
 use moss_platform::api::{self, Failure};
 use moss_platform::timestamp::Timestamp;
-use moss_release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};
+use moss_release::{
+    languages_of, parse, Candidate, Compiled, CustomFormat, FormatError, ReleaseType, LANGUAGES,
+};
 
 /// The longest release name the test route reads, in bytes.
 const MAX_NAME: usize = 1000;
@@ -26,15 +29,22 @@ pub(super) struct FormatBody<'a> {
     id: &'a str,
     #[serde(flatten)]
     format: &'a CustomFormat,
+    origin: Option<OriginView>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
 impl<'a> FormatBody<'a> {
-    fn new(stored: &'a StoredFormat) -> FormatBody<'a> {
+    async fn of(stored: &'a StoredFormat) -> FormatBody<'a> {
+        // The guide is read only when something came from it.
+        let origin = match stored.origin {
+            Some(_) => presets::guide().await.origin_of_format(stored),
+            None => None,
+        };
         FormatBody {
             id: &stored.id,
             format: &stored.format,
+            origin,
             created_at: stored.created_at,
             updated_at: stored.updated_at,
         }
@@ -42,24 +52,19 @@ impl<'a> FormatBody<'a> {
 }
 
 /// A format that breaks a rule is a 400 `invalid_format` whose `details` hold
-/// the stable reason code and, for a condition, its 0-based index.
-async fn read_format(request: Request) -> Result<CustomFormat, Failure> {
-    let format: CustomFormat = api::decode_json(request).await?;
-    check_format(&format)?;
-    Ok(format)
-}
-
-fn check_format(format: &CustomFormat) -> Result<(), Failure> {
-    format.validate().map_err(|e| {
-        Failure::from(
-            api::bad_request(crate::codes::INVALID_FORMAT, e.to_string()).with_details(
-                serde_json::json!({
-                    "reason": e.code(),
-                    "condition": e.index(),
-                }),
-            ),
-        )
-    })
+/// the stable reason code and, for a condition, its 0-based index. `name` is
+/// the format at fault, for a request that holds several.
+pub(super) fn invalid_format(error: &FormatError, name: Option<&str>) -> Failure {
+    let mut details = serde_json::json!({
+        "reason": error.code(),
+        "condition": error.index(),
+    });
+    if let Some(name) = name {
+        details["name"] = name.into();
+    }
+    api::bad_request(crate::codes::INVALID_FORMAT, error.to_string())
+        .with_details(details)
+        .into()
 }
 
 #[derive(Debug, Deserialize)]
@@ -76,11 +81,17 @@ struct TestInput {
     /// A format not yet saved, to test along with the stored ones.
     #[serde(default)]
     format: Option<CustomFormat>,
+    /// The original language of the title, when known.
+    #[serde(default)]
+    original_language: Option<String>,
 }
 
 pub(super) async fn list_formats(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
     let stored = h.store.list_formats().await.map_err(map_error)?;
-    let items: Vec<FormatBody> = stored.iter().map(FormatBody::new).collect();
+    let mut items: Vec<FormatBody> = Vec::with_capacity(stored.len());
+    for format in &stored {
+        items.push(FormatBody::of(format).await);
+    }
     Ok(api::write_json(
         StatusCode::OK,
         &serde_json::json!({ "items": items }),
@@ -91,7 +102,7 @@ pub(super) async fn create_format(
     State(h): State<Arc<Handler>>,
     request: Request,
 ) -> Result<Response, Failure> {
-    let format = read_format(request).await?;
+    let format: CustomFormat = api::decode_json(request).await?;
     let id = moss_catalog::new_id();
     let stored = h
         .store
@@ -100,7 +111,7 @@ pub(super) async fn create_format(
         .map_err(map_error)?;
     Ok(api::write_json(
         StatusCode::CREATED,
-        &FormatBody::new(&stored),
+        &FormatBody::of(&stored).await,
     ))
 }
 
@@ -113,7 +124,10 @@ pub(super) async fn get_format(
         .get_format(&id)
         .await
         .map_err(lookup_error("format", &id))?;
-    Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
+    Ok(api::write_json(
+        StatusCode::OK,
+        &FormatBody::of(&stored).await,
+    ))
 }
 
 pub(super) async fn put_format(
@@ -121,13 +135,16 @@ pub(super) async fn put_format(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
-    let format = read_format(request).await?;
+    let format: CustomFormat = api::decode_json(request).await?;
     let stored = h
         .store
         .update_format(&id, &format, Timestamp::now())
         .await
         .map_err(lookup_error("format", &id))?;
-    Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
+    Ok(api::write_json(
+        StatusCode::OK,
+        &FormatBody::of(&stored).await,
+    ))
 }
 
 pub(super) async fn delete_format(
@@ -160,28 +177,58 @@ pub(super) async fn test_release(
             )
             .into());
     }
-    if let Some(draft) = &input.format {
-        check_format(draft)?;
-    }
-    let formats = h.store.list_formats().await.map_err(map_error)?;
-    let profiles = h.store.list_profiles().await.map_err(map_error)?;
-    let set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
-
-    let parsed = parse(&input.name);
-    let candidate = Candidate {
-        name: &input.name,
-        parsed: &parsed,
-        size_bytes: input.size_bytes,
-        flags: &input.flags,
+    let original = match &input.original_language {
+        None => None,
+        Some(sent) => Some(
+            *LANGUAGES
+                .iter()
+                .find(|l| l.eq_ignore_ascii_case(sent.trim()))
+                .ok_or_else(|| {
+                    api::Invalid::new("original_language", api::Expected::OneOf, api::Got::Unknown)
+                        .allowed(LANGUAGES.iter().copied())
+                        .error(
+                            moss_acquisition::codes::INVALID_REQUEST,
+                            "original_language is not a language that kownip knows",
+                        )
+                })?,
+        ),
     };
-    let matched = set.matching(&candidate);
-    let draft_matches = input
-        .format
-        .as_ref()
-        .and_then(|f| Compiled::new(f).ok())
-        .map(|c| c.matches(&candidate));
+    let draft = match input.format {
+        None => None,
+        Some(draft) => Some(
+            blocking(move || Compiled::new(&draft))
+                .await
+                .map_err(|e| invalid_format(&e, None))?,
+        ),
+    };
+    let formats = h.store.formats().await.map_err(map_error)?;
+    let profiles = h.store.list_profiles().await.map_err(map_error)?;
+    let set = formats.compiled.for_title(original);
+    let (name, size_bytes, flags) = (input.name, input.size_bytes, input.flags);
+    let (parsed, languages, matched, draft_matches) = scoring(move || {
+        let parsed = parse(&name);
+        let candidate = Candidate {
+            size_bytes,
+            flags: &flags,
+            ..Candidate::named(&name, &parsed)
+        };
+        let languages: Vec<String> = languages_of(&candidate, original)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let matched: Vec<String> = set
+            .matching(&candidate)
+            .into_iter()
+            .map(str::to_string)
+            .collect();
+        let draft_matches = draft.map(|c| c.matches(&candidate, original));
+        (parsed, languages, matched, draft_matches)
+    })
+    .await;
+    let matched: Vec<&str> = matched.iter().map(String::as_str).collect();
 
     let matches: Vec<_> = formats
+        .stored
         .iter()
         .filter(|f| matched.contains(&f.id.as_str()))
         .map(|f| serde_json::json!({ "id": f.id, "name": f.format.name }))
@@ -210,7 +257,7 @@ pub(super) async fn test_release(
                 "modifier": parsed.modifier.key(),
                 "group": parsed.group,
                 "edition": parsed.edition,
-                "languages": parsed.languages,
+                "languages": languages,
                 "release_type": ReleaseType::of(&parsed.episodes),
             },
             "matches": matches,

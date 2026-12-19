@@ -298,6 +298,10 @@ pub(crate) struct Evidence {
     pub any_codec: bool,
     /// The resolution came from `4K` or `UHD`, not a number.
     pub uhd_hint: bool,
+    /// `DL`: German and the original language, in a German release.
+    pub german_dual: bool,
+    /// `ML`: German, English and the original language, in a German release.
+    pub german_multi: bool,
 }
 
 /// The named quality the evidence gives. The rules: the resolution picks the

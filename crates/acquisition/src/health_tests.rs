@@ -133,6 +133,7 @@ fn settings(url: &str) -> IndexerSettings {
         download_client_id: None,
         tags: Vec::new(),
         rss: true,
+        multi_languages: Vec::new(),
     }
 }
 
@@ -234,6 +235,7 @@ fn input(interactive: bool) -> SearchInput {
         },
         profile_id: "p1".into(),
         runtime_minutes: Some(100.0),
+        original_language: None,
         anime: false,
         interactive,
         blocklist: vec![],

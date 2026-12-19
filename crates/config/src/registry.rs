@@ -288,6 +288,17 @@ macro_rules! entries {
     ($($draft:expr),* $(,)?) => { vec![$(Entry::from($draft)),*] };
 }
 
+/// The longest minimum age: 30 days.
+const MAX_MINIMUM_AGE_MINUTES: i64 = 30 * 24 * 60;
+/// The longest retention: about 27 years, more than Usenet has.
+const MAX_RETENTION_DAYS: i64 = 10_000;
+/// The largest size limit: 10 TB.
+const MAX_RELEASE_SIZE_MB: i64 = 10_000_000;
+/// The shortest RSS sync interval an indexer is asked at.
+const MIN_RSS_INTERVAL_MINUTES: i64 = 10;
+/// The longest RSS sync interval: one day.
+const MAX_RSS_INTERVAL_MINUTES: i64 = 24 * 60;
+
 /// The registry, in display order.
 static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
     entries![
@@ -945,6 +956,16 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         .default_value("1h0m0s")
         .advanced()
         .writable(|c, v| c.jobs_prune_schedule = v),
+        text(
+            "admin.settings.jobs.snapshot_schedule",
+            "Database snapshot schedule",
+            "jobs",
+            SettingType::Schedule,
+            "When kownip writes a copy of the database (SQLite only): every so often (24h) or on a cron schedule such as 0 4 * * *, in the server time zone. Pick a quiet hour. It cannot be turned off here. An interval first runs ten minutes after start.",
+            |c| c.snapshot_schedule().text(),
+        )
+        .default_value("24h0m0s")
+        .writable(|c, v| c.jobs_snapshot_schedule = v),
         flag(
             "admin.settings.segments.detect",
             "Intro and credits detection",
@@ -971,11 +992,10 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "Detection schedule",
             "jobs",
             SettingType::Schedule,
-            "How often kownip looks for episodes to detect intros and credits in: every so often (6h) or on a cron schedule such as 0 2 * * *, in the server time zone. Applies after a restart.",
+            "How often kownip looks for episodes to detect intros and credits in: every so often (6h) or on a cron schedule such as 0 2 * * *, in the server time zone. Applies at once while detection is on.",
             |c| c.segments_schedule().text(),
         )
         .default_value("6h0m0s")
-        .startup()
         .advanced()
         .writable(|c, v| c.segments_schedule = v),
         flag(
@@ -1240,6 +1260,51 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         )
         .default_value("true")
         .writable(|c, v| c.acquisition_approval_off = !v),
+        int(
+            "admin.settings.acquisition.minimum_age_minutes",
+            "Minimum age",
+            "acquisition",
+            "How old a Usenet post must be before kownip downloads it, in minutes, so it has time to reach your provider. A newer post waits until it is old enough. 0 for no minimum.",
+            |c| c.acquisition_minimum_age_minutes,
+        )
+        .default_value("0")
+        .min(0)
+        .max(MAX_MINIMUM_AGE_MINUTES)
+        .writable(|c, v| c.acquisition_minimum_age_minutes = v),
+        int(
+            "admin.settings.acquisition.retention_days",
+            "Retention",
+            "acquisition",
+            "How many days your Usenet provider keeps a post. An older post is not downloaded. 0 for no limit.",
+            |c| c.acquisition_retention_days,
+        )
+        .default_value("0")
+        .min(0)
+        .max(MAX_RETENTION_DAYS)
+        .writable(|c, v| c.acquisition_retention_days = v),
+        int(
+            "admin.settings.acquisition.maximum_size_mb",
+            "Maximum size",
+            "acquisition",
+            "The largest release kownip downloads on its own, in MB. A season pack counts as one release. 0 for no limit.",
+            |c| c.acquisition_maximum_size_mb,
+        )
+        .default_value("0")
+        .min(0)
+        .max(MAX_RELEASE_SIZE_MB)
+        .writable(|c, v| c.acquisition_maximum_size_mb = v),
+        int(
+            "admin.settings.acquisition.rss_interval_minutes",
+            "RSS sync interval",
+            "acquisition",
+            "How often kownip reads the newest releases of every indexer, in minutes: at least 10. 0 turns it off; the searches for missing media still run. Indexers have their own rules on how often you may ask.",
+            |c| c.acquisition_rss_interval_minutes,
+        )
+        .default_value("15")
+        .min(0)
+        .max(MAX_RSS_INTERVAL_MINUTES)
+        .rule(Rule::ZeroOrAtLeast(MIN_RSS_INTERVAL_MINUTES))
+        .writable(|c, v| c.acquisition_rss_interval_minutes = v),
         flag(
             "admin.settings.export.strm.enabled",
             "Write .strm files",
@@ -1585,7 +1650,10 @@ mod tests {
             }
             ("KOWNIP_SERVER_TRUSTED_PROXIES", _) => "10.0.0.1".to_string(),
             ("KOWNIP_SEGMENTS_QUIET_HOURS", _) => "01:00-06:00".to_string(),
-            (_, SettingType::Integer) => "7".to_string(),
+            (_, SettingType::Integer) => match s.rule {
+                Rule::ZeroOrAtLeast(least) => (least + 1).to_string(),
+                _ => "7".to_string(),
+            },
             // Longer than every default, so no cap changes another setting.
             (_, SettingType::Duration) => "9000h0m0s".to_string(),
             (_, SettingType::Schedule) => "25h0m0s".to_string(),

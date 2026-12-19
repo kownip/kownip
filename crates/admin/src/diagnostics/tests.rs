@@ -162,6 +162,19 @@ fn routes_serve_logs_files_and_reports() {
         .await;
         assert!(!next.body["items"].as_array().expect("items").is_empty());
         assert!(next.body["next_cursor"].is_null());
+        // The same page by its number. Both count every row, not only the page's.
+        let skipped = call(&router, "/api/v1/admin/logs?limit=500&offset=1").await;
+        assert_eq!(skipped.body["items"], next.body["items"]);
+        let total = 1 + next.body["items"].as_array().unwrap().len();
+        assert_eq!(page.body["total"], total);
+        assert_eq!(next.body["total"], total);
+        let filtered = call(&router, "/api/v1/admin/logs?request_id=nothing").await;
+        assert_eq!(filtered.body["total"], 0);
+        for query in ["offset=-1".to_string(), format!("offset=1&cursor={cursor}")] {
+            let refused = call(&router, &format!("/api/v1/admin/logs?{query}")).await;
+            assert_eq!(refused.status, ::http::StatusCode::BAD_REQUEST);
+            assert_eq!(refused.body["error"]["code"], "invalid_offset");
+        }
 
         let by_request = call(&router, "/api/v1/admin/logs?request_id=req-1&level=error").await;
         let items = by_request.body["items"].as_array().expect("items");

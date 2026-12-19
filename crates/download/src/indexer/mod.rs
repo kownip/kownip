@@ -154,6 +154,9 @@ pub struct IndexerRelease {
     /// Indexer flags, lower case: `freeleech`, `freeleech75`, `freeleech25`,
     /// `halfleech`, `doubleupload`, `internal`, `scene`, `nuked`.
     pub flags: Vec<String>,
+    /// The audio languages the indexer gives, by their English names. One that
+    /// kownip has no name for is left out.
+    pub languages: Vec<String>,
 }
 
 impl IndexerRelease {
@@ -163,6 +166,7 @@ impl IndexerRelease {
         let mut release = Release::new(&self.title, protocol);
         release.size_bytes = self.size;
         release.flags = self.flags.clone();
+        release.languages = self.languages.clone();
         release.info_hash = self.info_hash.clone();
         release.indexer_priority = priority;
         if protocol == Protocol::Torrent {

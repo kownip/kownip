@@ -1740,39 +1740,45 @@ struct OffsetPaging {
     total: bool,
 }
 
-/// Reads `offset` and `total`. An offset with a cursor is refused: a page
+/// Reads `offset`, 0 when absent. An offset with a cursor is refused: a page
 /// starts at one or the other.
-fn parse_offset_paging(raw: &str, has_cursor: bool) -> R<OffsetPaging> {
-    let query = Query::parse(raw)?;
-    let mut offset = 0;
-    if let Some(value) = query.get("offset").filter(|v| !v.is_empty()) {
-        offset = match value.parse::<i64>() {
-            Ok(n) if n >= 0 => n,
-            _ => {
-                return Err(api::Invalid::new(
-                    "offset",
-                    api::Expected::Integer,
-                    api::Got::of_integer(value),
-                )
-                .min(0)
+pub fn parse_offset(query: &Query, has_cursor: bool) -> R<i64> {
+    let Some(value) = query.get("offset").filter(|v| !v.is_empty()) else {
+        return Ok(0);
+    };
+    let offset = match value.parse::<i64>() {
+        Ok(n) if n >= 0 => n,
+        _ => {
+            return Err(api::Invalid::new(
+                "offset",
+                api::Expected::Integer,
+                api::Got::of_integer(value),
+            )
+            .min(0)
+            .error(
+                crate::codes::INVALID_OFFSET,
+                "offset must be a whole number, 0 or more",
+            )
+            .into())
+        }
+    };
+    if has_cursor {
+        return Err(
+            api::Invalid::new("offset", api::Expected::Integer, api::Got::Invalid)
                 .error(
                     crate::codes::INVALID_OFFSET,
-                    "offset must be a whole number, 0 or more",
+                    "send cursor or offset, not both",
                 )
-                .into())
-            }
-        };
-        if has_cursor {
-            return Err(
-                api::Invalid::new("offset", api::Expected::Integer, api::Got::Invalid)
-                    .error(
-                        crate::codes::INVALID_OFFSET,
-                        "send cursor or offset, not both",
-                    )
-                    .into(),
-            );
-        }
+                .into(),
+        );
     }
+    Ok(offset)
+}
+
+/// Reads `offset` (see [`parse_offset`]) and `total`.
+fn parse_offset_paging(raw: &str, has_cursor: bool) -> R<OffsetPaging> {
+    let query = Query::parse(raw)?;
+    let offset = parse_offset(&query, has_cursor)?;
     let total = match query.get("total").unwrap_or("") {
         "" | "false" => false,
         "true" => true,

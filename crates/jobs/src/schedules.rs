@@ -48,65 +48,11 @@ pub struct Schedule {
     /// export); absent for the others.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<RunStatus>,
-    /// The state of a server that listens rather than runs passes (the NFS
-    /// export, `export.nfs`); absent for the others.
+    /// The key of the setting that holds this schedule (for example
+    /// `KOWNIP_METADATA_SWEEP_SCHEDULE`), so a client can change it with the
+    /// settings route; absent when the schedule is fixed or has no setting.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub listener: Option<ListenerStatus>,
-    /// The state of the library mount (`export.mount`); absent for the
-    /// others.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub mount: Option<MountStatus>,
-}
-
-/// The state of the library mount.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct MountStatus {
-    /// `off`, `mounting`, `mounted`, `error` or `unsupported`.
-    pub state: MountState,
-    /// The folder it is mounted at, or would be; null when no folder is set
-    /// or the export is off.
-    pub path: Option<String>,
-    /// When it entered this state.
-    pub since: Timestamp,
-    /// Why it is in `error` or `unsupported`; null in the other states.
-    pub error: Option<String>,
-    /// Something to know about the working mount, such as that only the
-    /// user moss runs as can read it; null when there is nothing, and in
-    /// the states other than `mounted`.
-    pub note: Option<String>,
-    /// The last error since moss started, also after a recovery; null when
-    /// there was none.
-    pub last_error: Option<String>,
-    /// When the last error happened.
-    pub last_error_at: Option<Timestamp>,
-}
-
-/// What the library mount is doing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum MountState {
-    /// No folder is set, or the export is off: nothing is mounted.
-    Off,
-    /// The first mount is being made.
-    Mounting,
-    /// Mounted, and the last health check passed.
-    Mounted,
-    /// Not mounted, or not answering; it is retried with backoff.
-    Error,
-    /// This platform, or this build, cannot mount.
-    Unsupported,
-}
-
-/// The state of a listening server.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct ListenerStatus {
-    /// Whether it accepts connections now.
-    pub listening: bool,
-    /// The port it listens on, or would when turned on.
-    pub port: u16,
-    /// Why it is not listening although it is turned on (the port is
-    /// taken, the listener failed); null otherwise.
-    pub error: Option<String>,
+    pub setting: Option<String>,
 }
 
 /// How a runner's last pass went.
@@ -246,7 +192,7 @@ impl OneTaskJob {
 pub enum RunError {
     /// No schedule has the id.
     Unknown,
-    /// The schedule is a listener or a mount, not a job.
+    /// The schedule has no "Run now".
     NotRunnable,
     /// The work is off; a 409 with the code.
     Off(api::ErrorCode, String),
@@ -348,8 +294,7 @@ impl Registry {
             next_run_reason: "Has not run yet".to_string(),
             runs_as_task,
             status: None,
-            listener: None,
-            mount: None,
+            setting: None,
         };
         self.entries
             .lock()
@@ -373,13 +318,22 @@ impl Registry {
         }
     }
 
-    /// Changes the schedule of `id`. The next run stays unknown until the timer plans it.
+    /// Changes the schedule of `id`. The next run is the one the timer plans
+    /// when it takes the change (an interval counts from now, a cron schedule
+    /// waits for its next time), so the list shows it at once; the timer then
+    /// records its own plan.
     pub fn set_schedule(&self, id: &str, schedule: &moss_platform::schedule::Schedule) {
+        let now = (self.now)();
+        let next = schedule.next_after(now, self.zone.get());
         if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
             e.schedule = schedule.text();
             e.cadence_s = cadence_of(schedule);
-            e.next_run = None;
-            e.next_run_reason = "Not planned yet".to_string();
+            e.next_run = next;
+            e.next_run_reason = if next.is_some() {
+                String::new()
+            } else {
+                "Manual runs only".to_string()
+            };
         }
     }
 
@@ -390,17 +344,10 @@ impl Registry {
         }
     }
 
-    /// Records the state of the listening server `id`.
-    pub fn set_listener(&self, id: &str, listener: ListenerStatus) {
+    /// Names the setting that holds the schedule of the timer `id`.
+    pub fn set_setting(&self, id: &str, key: &str) {
         if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
-            e.listener = Some(listener);
-        }
-    }
-
-    /// Records the state of the library mount `id`.
-    pub fn set_mount(&self, id: &str, mount: MountStatus) {
-        if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
-            e.mount = Some(mount);
+            e.setting = Some(key.to_string());
         }
     }
 
@@ -430,5 +377,71 @@ pub fn cadence_of(schedule: &moss_platform::schedule::Schedule) -> Option<i64> {
     match schedule.every_seconds() {
         0 => None,
         n => Some(n),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moss_platform::schedule::Schedule as Plan;
+    use moss_platform::timestamp::{Duration, HOUR};
+
+    fn registry() -> Registry {
+        Registry::with_clock(Arc::new(|| Timestamp(1_000_000)))
+    }
+
+    #[test]
+    fn a_schedule_names_its_setting_only_when_it_has_one() {
+        let reg = registry();
+        let every_day = Plan::Every(Duration(24 * HOUR.0));
+        reg.register("metadata.sweep", "Sweep", &every_day, true);
+        reg.register("wanted.missing", "Missing", &every_day, true);
+        reg.set_setting("metadata.sweep", "KOWNIP_METADATA_SWEEP_SCHEDULE");
+        let by_id = |id: &str| {
+            reg.snapshot()
+                .into_iter()
+                .find(|s| s.id == id)
+                .expect("schedule")
+        };
+        assert_eq!(
+            by_id("metadata.sweep").setting.as_deref(),
+            Some("KOWNIP_METADATA_SWEEP_SCHEDULE")
+        );
+        assert_eq!(by_id("wanted.missing").setting, None);
+        let json = serde_json::to_value(by_id("wanted.missing")).expect("json");
+        assert!(json.get("setting").is_none(), "{json}");
+        // A schedule that is not registered is left alone.
+        reg.set_setting("nothing", "KOWNIP_NOTHING");
+        assert_eq!(reg.snapshot().len(), 2);
+    }
+
+    #[test]
+    fn a_changed_schedule_shows_its_next_run_at_once() {
+        let reg = registry();
+        reg.register(
+            "db.backup",
+            "Snapshot",
+            &Plan::Every(Duration(24 * HOUR.0)),
+            true,
+        );
+        reg.set_schedule("db.backup", &Plan::Every(Duration(6 * HOUR.0)));
+        let s = reg.snapshot().remove(0);
+        assert_eq!(s.schedule, "6h0m0s");
+        assert_eq!(s.cadence_s, Some(6 * 3600));
+        assert_eq!(
+            s.next_run,
+            Some(Timestamp(1_000_000 + 6 * HOUR.0 / 1_000_000))
+        );
+        assert_eq!(s.next_run_reason, "");
+    }
+
+    #[test]
+    fn a_manual_schedule_has_no_next_run_and_says_why() {
+        let reg = registry();
+        reg.register("x", "X", &Plan::Every(Duration(HOUR.0)), true);
+        reg.set_schedule("x", &Plan::Manual);
+        let s = reg.snapshot().remove(0);
+        assert_eq!(s.next_run, None);
+        assert_eq!(s.next_run_reason, "Manual runs only");
     }
 }

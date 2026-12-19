@@ -279,6 +279,9 @@ KOWNIP_METADATA_TMDB_BASE_URL=http://127.0.0.1:18090/3 KOWNIP_METADATA_TMDB_API_
 - **SharpCompress** (MIT, `crates/usenet/src/archive/testdata/LICENSE-SharpCompress.txt`): archive test fixtures in
   `crates/usenet/src/archive/testdata/`.
 - **nfsserve** (BSD-3-Clause, `vendor/nfsserve/LICENSE`): vendored with kownip's fixes (`vendor/nfsserve/KOWNIP-PATCH.md`).
+- **TRaSH Guides** (MIT, `LICENSES/trash-guides-MIT.txt`): the presets of quality profiles, custom formats and sizes are a
+  copy of their JSON (`crates/acquisition/presets/trash-guides.json`, written by `scripts/refresh-trash-guides.py`). The
+  TRaSH Guides do not endorse kownip.
 - **jellyfin-ffmpeg**: the ffmpeg build in the container image, from the Jellyfin project.
 - Film and series data and artwork come from [TMDB](https://www.themoviedb.org/). kownip uses the TMDB API but is not
   endorsed or certified by TMDB.

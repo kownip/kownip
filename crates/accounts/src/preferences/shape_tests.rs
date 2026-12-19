@@ -47,6 +47,7 @@ struct Case {
 fn cases() -> Vec<Case> {
     let long_query = "q".repeat(201);
     let many_queries: Vec<String> = (0..21).map(|n| format!("search {n}")).collect();
+    let many_widgets = vec![json!({"id": "egress", "size": "large", "option": "24h"}); 61];
     let many_pins: Vec<String> = (0..101).map(|n| format!("lib{n}")).collect();
     vec![
         Case {
@@ -258,6 +259,13 @@ fn cases() -> Vec<Case> {
                 json!({"version": 1}),
                 json!({"version": 1, "refreshSeconds": 0, "showAdvancedSettings": true}),
                 json!({"version": 1, "refreshSeconds": 60}),
+                json!({"version": 1, "dashboard": []}),
+                // moss does not know the widgets: a newer portal can name one this build has never heard of
+                json!({"version": 1, "refreshSeconds": 5, "dashboard": [
+                    {"id": "playback", "size": "large", "option": "24h"},
+                    {"id": "from-the-future", "size": "poster"},
+                ]}),
+                json!({"version": 1, "dashboard": many_widgets[..60].to_vec()}),
             ],
             bad: vec![
                 json!({"version": 1, "refreshSeconds": 7}),
@@ -265,6 +273,16 @@ fn cases() -> Vec<Case> {
                 json!({"version": 1, "refreshSeconds": 5.5}),
                 json!({"version": 1, "showAdvancedSettings": "1"}),
                 json!({"version": 1, "tableWidths": {}}),
+                json!({"version": 1, "dashboard": {}}),
+                json!({"version": 1, "dashboard": ["playback"]}),
+                json!({"version": 1, "dashboard": [{"id": "playback"}]}),
+                json!({"version": 1, "dashboard": [{"size": "large"}]}),
+                json!({"version": 1, "dashboard": [{"id": "", "size": "large"}]}),
+                json!({"version": 1, "dashboard": [{"id": "play back", "size": "large"}]}),
+                json!({"version": 1, "dashboard": [{"id": "playback", "size": 2}]}),
+                json!({"version": 1, "dashboard": [{"id": "playback", "size": "large", "option": null}]}),
+                json!({"version": 1, "dashboard": [{"id": "playback", "size": "large", "x": 1}]}),
+                json!({"version": 1, "dashboard": many_widgets}),
             ],
         },
     ]

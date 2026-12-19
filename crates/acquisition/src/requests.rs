@@ -23,9 +23,10 @@ use tokio_util::sync::CancellationToken;
 use serde::{Deserialize, Serialize};
 
 use super::grab::{GrabRecord, GrabStore, Grabber};
+use super::holds::How;
 use super::import::{Libraries, LibraryInfo, Target, TargetEpisode};
 use super::poll::{GrabEvents, Removed};
-use super::search::{SearchInput, Searcher};
+use super::search::{Found, SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::quality::Store as QualityStore;
 use moss_catalog::tables::TitleTable;
@@ -35,6 +36,7 @@ use moss_jobs::timer::{First, Timer, When};
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::timestamp::Timestamp;
+use moss_release::delay::{verdict, Candidate, Patience, Verdict};
 
 /// How long a wanted request waits before the sweep searches it again.
 pub const RESEARCH_AFTER: Duration = Duration::from_secs(6 * 3600);
@@ -77,6 +79,8 @@ struct JobState {
     on_start: Arc<tokio::sync::Notify>,
     /// A search was asked for while the task ran: it searches once more.
     rerun: bool,
+    /// A person asked for the next search, so no delay holds its release.
+    by_hand: bool,
     /// Callers waiting for the job to end.
     waiters: Vec<tokio::sync::oneshot::Sender<()>>,
 }
@@ -180,6 +184,19 @@ pub const SWEEP: moss_jobs::schedules::OneTaskJob = moss_jobs::schedules::OneTas
     task: "requests.sweep",
     level: Priority::Background,
 };
+
+/// The result of a [`SWEEP`] job.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct SweepResult {
+    /// Requests searched again.
+    pub searched: usize,
+    /// Of those, requests a release was downloaded for.
+    pub grabbed: usize,
+}
+
+/// The SQL condition of a request that still waits for downloads (wanted or
+/// grabbed, see [`state`]).
+const WANTS_DOWNLOADS: &str = " AND state IN ('wanted', 'grabbed')";
 
 /// Request states.
 pub mod state {
@@ -293,6 +310,9 @@ pub struct TitleFacts {
     /// Whether the row holds the provider's full details (false for a title
     /// only seen in a search).
     pub detailed: bool,
+    /// Its original language, as custom formats name it
+    /// ([`crate::quality::original_language`]).
+    pub original_language: Option<String>,
     /// A Japanese animation: the original language is Japanese and the
     /// genres include Animation.
     pub anime: bool,
@@ -431,6 +451,7 @@ impl Titles for moss_catalog::Store {
                 .flatten(),
             runtime_minutes: (t.runtime_s > 0).then(|| t.runtime_s as f64 / 60.0),
             detailed: t.detailed,
+            original_language: crate::quality::original_language(&t.original_language),
             anime: t.original_language == "ja" && t.genres.iter().any(|g| g == "Animation"),
         }))
     }
@@ -1302,11 +1323,34 @@ impl RequestStore {
 
     /// Updates the state, reason, grab, approver and search time.
     pub async fn save(&self, r: &RequestRecord) -> Result<(), db::Error> {
-        self.db
-            .query(
-                "UPDATE requests SET state = ?, reason = ?, grab_id = ?, approved_by = ?, \
-                 searched_at = ?, updated_at = ? WHERE id = ?",
-            )
+        self.save_where(r, "").await.map(|_| ())
+    }
+
+    /// Whether request `id` still waits for downloads: it is wanted or
+    /// grabbed, and so not closed.
+    pub async fn wants_downloads(&self, id: &str) -> Result<bool, db::Error> {
+        let sql = format!("SELECT 1 FROM requests WHERE id = ?{WANTS_DOWNLOADS}");
+        let row = self.db.query(&sql).bind(id);
+        Ok(row.fetch_optional(&self.db).await?.is_some())
+    }
+
+    /// [`Self::save`] of what a search or a download did to `r`, and the
+    /// request as it then is: one that was closed meanwhile stays closed.
+    async fn save_progress(&self, r: RequestRecord) -> Result<RequestRecord, db::Error> {
+        if self.save_where(&r, WANTS_DOWNLOADS).await? {
+            return Ok(r);
+        }
+        Ok(self.get(&r.id).await?.unwrap_or(r))
+    }
+
+    async fn save_where(&self, r: &RequestRecord, and: &'static str) -> Result<bool, db::Error> {
+        let sql = format!(
+            "UPDATE requests SET state = ?, reason = ?, grab_id = ?, approved_by = ?, \
+             searched_at = ?, updated_at = ? WHERE id = ?{and}"
+        );
+        let saved = self
+            .db
+            .query(&sql)
             .bind(r.state.as_str())
             .bind(r.reason.clone())
             .bind(r.grab_id.clone())
@@ -1315,9 +1359,12 @@ impl RequestStore {
             .bind(r.updated_at.0)
             .bind(r.id.as_str())
             .execute(&self.db)
-            .await?;
-        self.announce(r);
-        Ok(())
+            .await?
+            > 0;
+        if saved {
+            self.announce(r);
+        }
+        Ok(saved)
     }
 }
 
@@ -2332,8 +2379,14 @@ fn episode_ranges(numbers: &[u32]) -> String {
     parts.join(", ")
 }
 
+/// The note of a request whose release waits (`super::holds`).
+const HELD_NOTE: &str = "a release was found and waits before it is downloaded";
+
 /// Why a request search grabbed nothing, from its last search.
 fn search_note(result: &JobResult) -> Option<String> {
+    if result.held > 0 {
+        return Some(HELD_NOTE.into());
+    }
     let last = result.searches.last()?;
     Some(match last.outcome {
         OutcomeKind::NoResults => "no releases were found".into(),
@@ -2342,8 +2395,17 @@ fn search_note(result: &JobResult) -> Option<String> {
             .message
             .clone()
             .unwrap_or_else(|| "the grab failed".into()),
+        OutcomeKind::Held => HELD_NOTE.into(),
         OutcomeKind::Grabbed => return None,
     })
+}
+
+/// What a search of a title that is not in a library did.
+enum Took {
+    /// It sent a release to a client; the grab's id.
+    Grabbed(String),
+    /// A release waits until then.
+    Held(Timestamp),
 }
 
 /// Which requests [`RequestStore::list`] reads.
@@ -2512,6 +2574,27 @@ impl Requests {
     pub fn with_access(mut self, access: Arc<dyn moss_platform::identity::Access>) -> Requests {
         self.access = Some(access);
         self
+    }
+
+    /// Judges releases by the limits in `rules`.
+    pub fn with_rules(mut self, rules: super::live_rules::LiveRules) -> Requests {
+        self.searcher = self.searcher.with_rules(rules);
+        self
+    }
+
+    /// Follows what came of a release that waited for request `id`: the
+    /// request's state follows its grabs, with `note` as the reason while
+    /// something is missing.
+    pub(super) async fn hold_settled(&self, id: &str, note: Option<String>) {
+        match self.store.get(id).await {
+            Ok(Some(r)) => {
+                self.recompute(r, None, note).await;
+            }
+            Ok(None) => {}
+            Err(e) => {
+                tracing::error!(request = %id, error = %e, "requests: cannot read the request");
+            }
+        }
     }
 
     /// Attaches the built-in Usenet downloaders to this service's grabber.
@@ -3274,7 +3357,11 @@ impl Requests {
         // Split the records with no season.
         let mut out: Vec<RequestRecord> = Vec::new();
         let mut monitored: Vec<String> = Vec::new();
-        for r in records {
+        for mut r in records {
+            // The steps before take long: one closed meanwhile is not split.
+            if let Ok(Some(fresh)) = self.store.get(&r.id).await {
+                r = fresh;
+            }
             if r.state != state::WANTED || movie || r.season.is_some() {
                 out.push(r);
                 continue;
@@ -3337,10 +3424,7 @@ impl Requests {
             );
             r.searched_at = Some(now);
             r.updated_at = now;
-            if let Err(e) = self.store.save(&r).await {
-                tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
-            }
-            return (vec![r], Vec::new());
+            return (vec![self.progressed(r).await], Vec::new());
         }
         let template = r.clone();
         let mut out = Vec::new();
@@ -3584,6 +3668,10 @@ impl Requests {
         r.reason = reason;
         r.updated_at = Timestamp::now();
         self.store.save(&r).await.map_err(store_err)?;
+        super::holds::HoldStore::new(self.store.db())
+            .delete_of_request(&r.id)
+            .await
+            .map_err(store_err)?;
         let others = self
             .store
             .others_open(&r.metadata_id, &r.id)
@@ -3691,7 +3779,8 @@ impl Requests {
     }
 
     /// Searches a wanted request now (a series request with no season is
-    /// split first, see [`Self::follow_up`]).
+    /// split first, see [`Self::follow_up`]). A person asked, so the delay
+    /// profile does not hold what it finds.
     pub async fn search_now(&self, id: &str) -> Result<RequestRecord, RequestError> {
         let r = self.get(id).await?;
         if r.state != state::WANTED {
@@ -3708,7 +3797,7 @@ impl Requests {
                 .cloned()
                 .unwrap_or(r));
         }
-        Ok(self.run_search(r).await)
+        Ok(self.search_as(r, How::ByHand).await)
     }
 
     /// Whether `r` still needs its later step before a plain search: a
@@ -3746,13 +3835,18 @@ impl Requests {
     /// Without jobs it searches inline. Failures are kept on the request as
     /// its reason.
     pub async fn run_search(&self, r: RequestRecord) -> RequestRecord {
+        self.search_as(r, How::Automatic).await
+    }
+
+    /// [`Self::run_search`] as `how`.
+    async fn search_as(&self, r: RequestRecord, how: How) -> RequestRecord {
         let Some(scheduler) = self.jobs.clone() else {
-            return self.search_inline(r, &|_| {}).await.0;
+            return self.search_inline(r, how, &|_| {}).await.0;
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
-        if let Err(e) = self.begin_search(&scheduler, &r, Some(tx)).await {
+        if let Err(e) = self.begin_search(&scheduler, &r, how, Some(tx)).await {
             tracing::warn!(request = %r.id, error = %e, "requests: cannot start the search job; searching inline");
-            return self.search_inline(r, &|_| {}).await.0;
+            return self.search_inline(r, how, &|_| {}).await.0;
         }
         let stop = self.background.token();
         let ended = tokio::select! {
@@ -3778,12 +3872,15 @@ impl Requests {
     /// job when the service has jobs, else searches inline.
     async fn queue_search(&self, r: RequestRecord) {
         let Some(scheduler) = self.jobs.clone() else {
-            self.search_inline(r, &|_| {}).await;
+            self.search_inline(r, How::Automatic, &|_| {}).await;
             return;
         };
-        if let Err(e) = self.begin_search(&scheduler, &r, None).await {
+        if let Err(e) = self
+            .begin_search(&scheduler, &r, How::Automatic, None)
+            .await
+        {
             tracing::warn!(request = %r.id, error = %e, "requests: cannot start the search job; searching inline");
-            self.search_inline(r, &|_| {}).await;
+            self.search_inline(r, How::Automatic, &|_| {}).await;
         }
     }
 
@@ -3794,6 +3891,7 @@ impl Requests {
         &self,
         scheduler: &Arc<Scheduler>,
         r: &RequestRecord,
+        how: How,
         waiter: Option<tokio::sync::oneshot::Sender<()>>,
     ) -> tasks::Result<()> {
         let own = {
@@ -3803,6 +3901,7 @@ impl Requests {
                     if state.started {
                         state.rerun = true;
                     }
+                    state.by_hand |= how == How::ByHand;
                     state.waiters.extend(waiter);
                     false
                 }
@@ -3811,6 +3910,7 @@ impl Requests {
                         r.id.clone(),
                         JobState {
                             waiters: waiter.into_iter().collect(),
+                            by_hand: how == How::ByHand,
                             ..JobState::default()
                         },
                     );
@@ -3919,12 +4019,18 @@ impl Requests {
         }
         let mut result = JobResult::default();
         loop {
+            let by_hand = self
+                .searches
+                .jobs()
+                .get_mut(id)
+                .is_some_and(|state| std::mem::take(&mut state.by_hand));
+            let how = if by_hand { How::ByHand } else { How::Automatic };
             match self.store.get(id).await {
                 Ok(Some(r))
                     if matches!(r.state.as_str(), state::WANTED | state::GRABBED)
                         && !Self::unsplit(&r) =>
                 {
-                    result = self.search_inline(r, progress).await.1;
+                    result = self.search_inline(r, how, progress).await.1;
                 }
                 Ok(_) => {}
                 Err(e) => {
@@ -3991,6 +4097,7 @@ impl Requests {
     async fn search_inline(
         &self,
         mut r: RequestRecord,
+        how: How,
         progress: &(dyn Fn(&JobResult) + Send + Sync),
     ) -> (RequestRecord, JobResult) {
         let _marked = self.searches.mark([r.id.clone()]);
@@ -4008,7 +4115,7 @@ impl Requests {
         if let Some(scope) = self.scope(&r).await {
             let search =
                 TitleSearch::new(self.store.db(), self.searcher.clone(), self.grabber.clone());
-            let outcome = match search.search_request(&scope, progress).await {
+            let outcome = match search.search_request(&scope, how, progress).await {
                 Ok(result) => {
                     let note = (result.grabbed == 0)
                         .then(|| search_note(&result))
@@ -4034,8 +4141,19 @@ impl Requests {
         if r.state != state::WANTED {
             return (r, JobResult::default());
         }
-        match self.search_and_grab(&r).await {
-            Ok(grab_id) => {
+        match self.search_and_grab(&r, how).await {
+            Ok(Took::Held(until)) => {
+                // There is no library title to hold a release for, so the
+                // request searches again when one may be downloaded.
+                r.state = state::WANTED.into();
+                r.reason = Some(HELD_NOTE.into());
+                r.retry_at = Some(until);
+                result.held = 1;
+                if let Err(e) = self.store.set_retry(&r.id, r.retry_at, r.retry_count).await {
+                    tracing::error!(request = %r.id, error = %e, "requests: cannot save the retry");
+                }
+            }
+            Ok(Took::Grabbed(grab_id)) => {
                 r.state = state::GRABBED.into();
                 r.grab_id = Some(grab_id);
                 r.reason = None;
@@ -4047,10 +4165,7 @@ impl Requests {
                 result.nothing_found = 1;
             }
         }
-        if let Err(e) = self.store.save(&r).await {
-            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
-        }
-        (r, result)
+        (self.progressed(r).await, result)
     }
 
     /// The grabs `r` holds, newest first: those made for it
@@ -4136,6 +4251,8 @@ impl Requests {
                 Ok(Some(c)) => {
                     r.state = state::WANTED.into();
                     r.reason = Some(match note {
+                        // A release was found, so nothing says none was.
+                        Some(n) if n == HELD_NOTE => n,
                         Some(n) => format!("{}; {n}", c.missing_text()),
                         None => c.missing_text(),
                     });
@@ -4162,10 +4279,19 @@ impl Requests {
                 tracing::error!(request = %r.id, error = %e, "requests: cannot save the retry");
             }
         }
-        if let Err(e) = self.store.save(&r).await {
-            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+        self.progressed(r).await
+    }
+
+    /// Saves what a search or a download did to `r`
+    /// ([`RequestStore::save_progress`]). A failure is logged.
+    async fn progressed(&self, r: RequestRecord) -> RequestRecord {
+        match self.store.save_progress(r.clone()).await {
+            Ok(saved) => saved,
+            Err(e) => {
+                tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
+                r
+            }
         }
-        r
     }
 
     /// What `r` has of what it asks for, for the API: `None` for a film or
@@ -4330,7 +4456,7 @@ impl Requests {
         }
     }
 
-    async fn search_and_grab(&self, r: &RequestRecord) -> Result<String, String> {
+    async fn search_and_grab(&self, r: &RequestRecord, how: How) -> Result<Took, String> {
         let mut title = self
             .titles
             .title(&r.metadata_id)
@@ -4421,6 +4547,7 @@ impl Requests {
             query,
             profile_id: r.profile_id.clone(),
             runtime_minutes: title.runtime_minutes,
+            original_language: title.original_language.clone(),
             anime: r.options.series_type.as_deref() == Some("anime"),
             interactive: false,
             blocklist: Vec::new(),
@@ -4450,28 +4577,51 @@ impl Requests {
             }
             return Err("no releases were found".into());
         }
-        match super::titles::grab_best(&self.grabber, outcome.found.iter(), &target, false).await {
-            Ok(Some(record)) => Ok(record.id),
+        // The delay counts from the request for a release without a date.
+        let accepted: Vec<&Found> = outcome.found.iter().filter(|f| f.accepted()).collect();
+        let ranked: Vec<Candidate> = accepted
+            .iter()
+            .map(|f| super::holds::candidate(f, r.created_at.0))
+            .collect();
+        let patience = if how == How::ByHand {
+            Patience::ByHand
+        } else {
+            Patience::Automatic
+        };
+        let take = match verdict(
+            &outcome.delay,
+            outcome.minimum_age_minutes,
+            patience,
+            &ranked,
+            Timestamp::now().0,
+        ) {
+            Verdict::Wait { until, .. } => return Ok(Took::Held(Timestamp(until))),
+            Verdict::Take(take) => take,
+        };
+        let best = take.iter().map(|&n| accepted[n]);
+        match super::titles::grab_best(&self.grabber, best, &target, false).await {
+            Ok(Some(record)) => Ok(Took::Grabbed(record.id)),
             Ok(None) => Err("no release was accepted".into()),
             Err((e, _)) => Err(e.to_string()),
         }
     }
 
     /// Searches every wanted request not searched for [`RESEARCH_AFTER`].
-    pub async fn sweep_once(&self) -> usize {
+    pub async fn sweep_once(&self) -> SweepResult {
         self.sweep_until(&self.background.token()).await
     }
 
     /// [`Requests::sweep_once`], stopping between requests once `stop` is
     /// cancelled.
-    async fn sweep_until(&self, stop: &CancellationToken) -> usize {
+    async fn sweep_until(&self, stop: &CancellationToken) -> SweepResult {
+        let mut done = SweepResult::default();
         let before =
             Timestamp::now().sub(moss_platform::timestamp::Duration::from_std(RESEARCH_AFTER));
         let due = match self.store.due(before).await {
             Ok(due) => due,
             Err(e) => {
                 tracing::error!(error = %e, "requests: cannot list wanted requests");
-                return 0;
+                return done;
             }
         };
         // A request made with `search: false` waits one sweep period from
@@ -4480,21 +4630,24 @@ impl Requests {
             .into_iter()
             .filter(|r| r.options.search || r.searched_at.is_some() || r.updated_at < before)
             .collect();
-        let n = due.len();
         // Each request shows as searched while the sweep is on it (marked
         // by `follow_up` and `run_search`), not while it waits its turn.
         for r in due {
             if stop.is_cancelled() {
                 break;
             }
-            if Self::unsplit(&r) {
+            let after = if Self::unsplit(&r) {
                 self.follow_up(std::slice::from_ref(&r.id), false, false)
-                    .await;
+                    .await
             } else {
-                self.run_search(r).await;
+                vec![self.run_search(r).await]
+            };
+            done.searched += 1;
+            if after.iter().any(|r| r.state == state::GRABBED) {
+                done.grabbed += 1;
             }
         }
-        n
+        done
     }
 
     /// Registers the [`SWEEP`] kind. Call it before the scheduler runs.
@@ -4504,12 +4657,16 @@ impl Requests {
             Kind::new(SWEEP.task, move |_, rt| {
                 let requests = Arc::clone(&requests);
                 Box::pin(async move {
-                    let n = requests.sweep_until(&rt.cancel_token()).await;
-                    if n > 0 {
+                    let done = requests.sweep_until(&rt.cancel_token()).await;
+                    rt.set_result(|_| tasks::to_raw(&done)).await;
+                    if done.searched > 0 {
                         rt.log(
                             tasks::Level::Info,
                             "searched wanted requests",
-                            vec![("requests", n.into())],
+                            vec![
+                                ("requests", done.searched.into()),
+                                ("grabbed", done.grabbed.into()),
+                            ],
                         );
                     }
                     Ok(())
@@ -4591,9 +4748,7 @@ impl GrabEvents for Requests {
         };
         r.reason = Some(format!("the import failed: {reason}"));
         r.updated_at = Timestamp::now();
-        if let Err(e) = self.store.save(&r).await {
-            tracing::error!(request = %r.id, error = %e, "requests: cannot save the request");
-        }
+        self.progressed(r).await;
     }
 
     /// A removed and blocked release counts as a failure: the next release is

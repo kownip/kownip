@@ -62,27 +62,33 @@ async fn unlinking_keeps_a_way_in() {
     };
     let link_id = k.service.links_of(&carol).await.unwrap()[0].id.clone();
     assert!(matches!(
-        k.service.unlink(&carol, &link_id, true).await,
+        k.service.unlink(&carol, &link_id, Remover::Owner).await,
         Err(Error::LastSignInMethod)
     ));
     assert_eq!(k.service.links_of(&carol).await.unwrap().len(), 1);
     // Another user cannot name it.
     let (dave, _) = signed_in_user(&k, "dave").await;
     assert!(matches!(
-        k.service.unlink(&dave, &link_id, true).await,
+        k.service.unlink(&dave, &link_id, Remover::Owner).await,
         Err(Error::NotFound)
     ));
     // An admin may remove it; the user then needs a sign-in code.
-    k.service.unlink(&carol, &link_id, false).await.unwrap();
+    k.service
+        .unlink(&carol, &link_id, Remover::Admin("root"))
+        .await
+        .unwrap();
     assert!(k.service.links_of(&carol).await.unwrap().is_empty());
 
     // With a password left, a person may unlink their own.
     let (erin, session) = signed_in_user(&k, "erin").await;
     link(&k, &erin, &session, "erin-sub").await.unwrap();
     let link_id = k.service.links_of(&erin).await.unwrap()[0].id.clone();
-    k.service.unlink(&erin, &link_id, true).await.unwrap();
+    k.service
+        .unlink(&erin, &link_id, Remover::Owner)
+        .await
+        .unwrap();
     assert!(matches!(
-        k.service.unlink(&erin, &link_id, true).await,
+        k.service.unlink(&erin, &link_id, Remover::Owner).await,
         Err(Error::NotFound)
     ));
 }
@@ -128,7 +134,10 @@ async fn an_admin_unlink_ends_the_sessions_the_link_made() {
     let mut ended = k.users.subscribe_ended();
 
     let apps = watch_apps(&k);
-    k.service.unlink(&carol, &link_id, false).await.unwrap();
+    k.service
+        .unlink(&carol, &link_id, Remover::Admin("root"))
+        .await
+        .unwrap();
     // The apps the account signed in to are signed out too.
     assert_eq!(*apps.0.lock().unwrap(), vec![carol.clone()]);
     assert!(!k
@@ -155,7 +164,10 @@ async fn unlinking_ones_own_keeps_the_sessions() {
         .await
         .unwrap();
     let apps = watch_apps(&k);
-    k.service.unlink(&erin, &link_id, true).await.unwrap();
+    k.service
+        .unlink(&erin, &link_id, Remover::Owner)
+        .await
+        .unwrap();
     assert!(apps.0.lock().unwrap().is_empty(), "the apps stay signed in");
     assert!(k
         .users
@@ -187,7 +199,10 @@ async fn deleting_the_provider_ends_the_sessions_its_links_made() {
 
     // Erin keeps her password, so the delete needs no ?dependents=remove.
     let apps = watch_apps(&k);
-    k.service.delete(&k.provider_id, false).await.unwrap();
+    k.service
+        .delete(&k.provider_id, false, "root")
+        .await
+        .unwrap();
     assert_eq!(*apps.0.lock().unwrap(), vec![erin.clone()]);
     assert!(!k
         .users

@@ -39,6 +39,8 @@ pub struct Item {
     pub kind: String,
     /// The item's title.
     pub title: String,
+    /// The series' id, for episodes.
+    pub series_id: String,
     /// The series title, for episodes.
     pub series_title: String,
     /// The season number.

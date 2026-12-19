@@ -3,15 +3,15 @@
 //!
 //! A term is plain text (found anywhere in the name, case does not matter) or
 //! `/pattern/` with an optional `i` flag (an expression; case never matters).
-//! Expressions use the `regex` crate: no look-around, no back-references, and
-//! time linear in the name.
+//! Expressions may use look-around and back-references, under the limits of
+//! [`super::expression`]. One that reaches a limit counts as not in the name.
 
 use std::fmt;
 
-use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
-use super::format::{MAX_PATTERN, REGEX_BYTES};
+use super::around::Budget;
+use super::expression::{log_give_up, release_budget, Expression};
 
 /// The most terms one list (required or ignored) may hold.
 pub const MAX_TERMS: usize = 100;
@@ -41,7 +41,7 @@ pub enum TermError {
     TooManyTerms,
     /// A term is empty (the list name and the place in it).
     EmptyTerm(&'static str, usize),
-    /// An expression is longer than [`MAX_PATTERN`] or does not build.
+    /// An expression is longer than [`super::MAX_PATTERN`] or does not build.
     BadPattern(&'static str, usize, String),
     /// A flag after the closing `/` is not `i`.
     UnknownFlag(&'static str, usize, char),
@@ -88,7 +88,7 @@ impl std::error::Error for TermError {}
 enum Matcher {
     /// Lower-case text.
     Plain(String),
-    Pattern(Regex),
+    Pattern(Expression),
 }
 
 /// One term, ready to match.
@@ -116,24 +116,8 @@ impl Term {
                 if pattern.is_empty() {
                     return Err(TermError::EmptyTerm(list, index));
                 }
-                if pattern.chars().count() > MAX_PATTERN {
-                    return Err(TermError::BadPattern(
-                        list,
-                        index,
-                        format!("more than {MAX_PATTERN} characters"),
-                    ));
-                }
-                let re = RegexBuilder::new(pattern)
-                    .case_insensitive(true)
-                    .size_limit(REGEX_BYTES)
-                    .build()
-                    .map_err(|e| {
-                        // The last line names the problem; the rest repeats the pattern.
-                        let message = e.to_string();
-                        let short = message.lines().last().unwrap_or("not valid").trim();
-                        let short = short.trim_start_matches("error: ");
-                        TermError::BadPattern(list, index, short.to_string())
-                    })?;
+                let re = Expression::new(pattern)
+                    .map_err(|why| TermError::BadPattern(list, index, why))?;
                 Matcher::Pattern(re)
             }
             None => Matcher::Plain(t.to_lowercase()),
@@ -144,10 +128,13 @@ impl Term {
         })
     }
 
-    fn found_in(&self, name: &str, lower: &str) -> bool {
+    fn found_in(&self, profile: &str, name: &str, lower: &str, budget: &mut Budget) -> bool {
         match &self.matcher {
             Matcher::Plain(p) => lower.contains(p.as_str()),
-            Matcher::Pattern(re) => re.is_match(name),
+            Matcher::Pattern(re) => re.is_match(name, budget).unwrap_or_else(|why| {
+                log_give_up("release profile", profile, re.as_str(), why);
+                false
+            }),
         }
     }
 }
@@ -226,8 +213,10 @@ impl TermSet {
     pub fn check(&self, name: &str) -> TermVerdict {
         let lower = name.to_lowercase();
         let mut verdict = TermVerdict::default();
+        let mut budget = release_budget();
         for p in &self.profiles {
-            if !p.required.is_empty() && !p.required.iter().any(|t| t.found_in(name, &lower)) {
+            let mut found_in = |t: &&Term| t.found_in(&p.name, name, &lower, &mut budget);
+            if !p.required.is_empty() && !p.required.iter().any(|t| found_in(&t)) {
                 verdict.missing.push((
                     p.name.clone(),
                     p.required.iter().map(|t| t.text.clone()).collect(),
@@ -236,7 +225,7 @@ impl TermSet {
             let found: Vec<String> = p
                 .ignored
                 .iter()
-                .filter(|t| t.found_in(name, &lower))
+                .filter(&mut found_in)
                 .map(|t| t.text.clone())
                 .collect();
             if !found.is_empty() {

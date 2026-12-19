@@ -26,10 +26,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::grab::{GrabError, GrabRecord, GrabRequest, Grabber};
+use super::holds::{How, Source, Want};
 use super::import::{Target, TargetEpisode};
-use super::search::{Error as SearchError, Found, Outcome, SearchInput, Searcher};
+use super::search::{Found, Outcome, SearchInput, Searcher};
 use crate::clients::store::Store as AcquisitionStore;
-use crate::quality::{Error as QualityError, Store as QualityStore};
+use crate::quality::{original_language, scoring, Error as QualityError, Store as QualityStore};
 use moss_catalog::tables::TitleTable;
 use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use moss_download::indexer::Query;
@@ -118,6 +119,9 @@ pub enum OutcomeKind {
     /// Releases were accepted but every grab failed (job only; the episode
     /// route answers with the grab error).
     GrabFailed,
+    /// Releases were accepted and wait: the delay profile or the minimum age
+    /// holds them (`super::holds`).
+    Held,
 }
 
 /// A rejection reason and how many releases it refused.
@@ -148,6 +152,8 @@ pub struct ItemOutcome {
     /// The last grab error and its release's protocol, for
     /// [`OutcomeKind::GrabFailed`].
     pub grab_error: Option<(GrabError, Protocol)>,
+    /// When a held release may be downloaded, for [`OutcomeKind::Held`].
+    pub held_until: Option<Timestamp>,
 }
 
 /// One search of a job.
@@ -178,10 +184,13 @@ pub struct SearchRecord {
     /// Why the grab failed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// When a held release may be downloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub held_until: Option<Timestamp>,
 }
 
 /// A job's progress and result. Counts are of items (films or episodes):
-/// `grabbed + nothing_found + failed = wanted` once the job is done.
+/// `grabbed + held + nothing_found + failed = wanted` once the job is done.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct JobResult {
     /// Items wanted when the job started.
@@ -190,6 +199,8 @@ pub struct JobResult {
     pub searched: usize,
     /// Items a grab covers (each episode of a grabbed pack counts).
     pub grabbed: usize,
+    /// Items with a release that waits (each episode of a held pack counts).
+    pub held: usize,
     /// Items searched with nothing accepted or no results.
     pub nothing_found: usize,
     /// Items whose accepted releases all failed to grab.
@@ -229,7 +240,10 @@ pub(super) struct Title {
     /// the first profile by name.
     pub(super) profile_id: String,
     pub(super) profile: Profile,
+    /// The custom formats as they apply to this title.
     pub(super) formats: FormatSet,
+    /// Its original language, as custom formats name it.
+    pub(super) original_language: Option<String>,
     /// The title's tags: only indexers with no tags or a shared tag are
     /// asked (the grab applies the same rule to clients, from the target).
     pub(super) tags: Vec<String>,
@@ -240,7 +254,7 @@ pub(super) struct Title {
 
 /// What a request adds to the grabs of its search: its id (the grab keeps
 /// it in `grabs.request_id`) and the folder, tags and client it picked.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct RequestTarget {
     pub(super) request_id: String,
     pub(super) folder: Option<String>,
@@ -250,7 +264,7 @@ pub(super) struct RequestTarget {
 
 /// What a request search covers: the library title, the request's profile
 /// and series type, and its season and episodes.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(super) struct RequestScope {
     pub(super) kind: TitleKind,
     /// The library row (`movies.id` or `series.id`).
@@ -487,9 +501,11 @@ pub(crate) async fn grab_best<'a>(
         };
         match grabber.grab_as(&grab, manual).await {
             Ok(record) => return Ok(Some(record)),
-            // The same release is already coming: do not take another one for
-            // the same thing.
-            Err(e @ GrabError::AlreadyGrabbed { .. }) => return Err((e, found.protocol)),
+            // The same release is already coming, or the request is closed: do
+            // not take another one for the same thing.
+            Err(e @ (GrabError::AlreadyGrabbed { .. } | GrabError::RequestClosed)) => {
+                return Err((e, found.protocol))
+            }
             Err(e) => last = Some((e, found.protocol)),
         }
     }
@@ -591,6 +607,12 @@ impl TitleSearch {
         self
     }
 
+    /// Judges releases by the limits in `rules`.
+    pub fn with_rules(mut self, rules: super::live_rules::LiveRules) -> TitleSearch {
+        self.searcher = self.searcher.with_rules(rules);
+        self
+    }
+
     /// The searcher, for the release search routes.
     pub fn searcher(&self) -> &Searcher {
         &self.searcher
@@ -650,11 +672,11 @@ impl TitleSearch {
         let sql = match kind {
             TitleKind::Movie => {
                 "SELECT id, library_id, title, year, runtime_s, metadata_id, monitored, profile_id, \
-                 'standard' AS series_type, 'seasons' AS episode_order FROM movies WHERE id = ?"
+                 original_language, 'standard' AS series_type, 'seasons' AS episode_order FROM movies WHERE id = ?"
             }
             TitleKind::Series => {
                 "SELECT id, library_id, title, year, NULL AS runtime_s, metadata_id, monitored, \
-                 profile_id, series_type, episode_order FROM series WHERE id = ?"
+                 profile_id, original_language, series_type, episode_order FROM series WHERE id = ?"
             }
         };
         let row = self
@@ -673,6 +695,7 @@ impl TitleSearch {
         let mut title: String = row.get("title")?;
         let mut year: Option<i64> = row.get("year")?;
         let mut runtime_s: Option<i64> = row.get("runtime_s")?;
+        let mut language: Option<String> = row.get("original_language")?;
         let profile_id: Option<String> = match profile_id {
             Some(id) => Some(id.to_string()),
             None => row.get("profile_id")?,
@@ -685,7 +708,7 @@ impl TitleSearch {
         if let Some(mid) = metadata_id.as_deref().filter(|m| !m.is_empty()) {
             if let Some(m) = self
                 .db
-                .query("SELECT title, year, provider, provider_id, runtime_s FROM titles_metadata WHERE id = ?")
+                .query("SELECT title, year, provider, provider_id, runtime_s, original_language FROM titles_metadata WHERE id = ?")
                 .bind(mid)
                 .fetch_optional(&self.db)
                 .await?
@@ -698,6 +721,9 @@ impl TitleSearch {
                 }
                 if runtime_s.unwrap_or(0) <= 0 {
                     runtime_s = m.get("runtime_s")?;
+                }
+                if language.as_deref().unwrap_or_default().is_empty() {
+                    language = m.get("original_language")?;
                 }
                 let provider: String = m.get("provider")?;
                 let provider_id: String = m.get("provider_id")?;
@@ -733,7 +759,8 @@ impl TitleSearch {
         }
         let tags = super::tags::of_title(&self.db, title_kind, id).await?;
         let (profile_id, profile) = self.profile(&library_id, profile_id.as_deref()).await?;
-        let formats = self.quality.list_formats().await.map_err(store_err)?;
+        let original_language = language.as_deref().and_then(original_language);
+        let formats = self.quality.formats().await.map_err(store_err)?;
         Ok(Title {
             kind,
             id: id.to_string(),
@@ -749,7 +776,8 @@ impl TitleSearch {
             absolute_order: episode_order == moss_metadata::episode_order::ORDER_ABSOLUTE,
             profile_id,
             profile,
-            formats: FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format))),
+            formats: formats.compiled.for_title(original_language.as_deref()),
+            original_language,
             tags,
             request: None,
         })
@@ -757,27 +785,39 @@ impl TitleSearch {
 
     /// The best live file of each owner in `rows` (`owner_id`, `rel_path`,
     /// `release_title`, `quality`).
-    fn held_by_owner(title: &Title, rows: &[Row]) -> Result<BTreeMap<String, Held>, Error> {
-        let mut out: BTreeMap<String, Held> = BTreeMap::new();
-        for r in rows {
-            let owner: String = r.get("owner_id")?;
-            let rel: String = r.get("rel_path")?;
-            let release_title: Option<String> = r.get("release_title")?;
-            let quality: Option<String> = r.get("quality")?;
-            let held = held_of(
-                &title.profile,
-                &title.formats,
-                &rel,
-                release_title.as_deref(),
-                quality.as_deref(),
-            );
-            let held = match out.get(&owner) {
-                Some(have) => better(&title.profile, *have, held),
-                None => held,
-            };
-            out.insert(owner, held);
+    async fn held_by_owner(title: &Title, rows: &[Row]) -> Result<BTreeMap<String, Held>, Error> {
+        if rows.is_empty() {
+            return Ok(BTreeMap::new());
         }
-        Ok(out)
+        let mut files: Vec<(String, String, Option<String>, Option<String>)> = Vec::new();
+        for r in rows {
+            files.push((
+                r.get("owner_id")?,
+                r.get("rel_path")?,
+                r.get("release_title")?,
+                r.get("quality")?,
+            ));
+        }
+        let (profile, formats) = (title.profile.clone(), title.formats.clone());
+        Ok(scoring(move || {
+            let mut out: BTreeMap<String, Held> = BTreeMap::new();
+            for (owner, rel, release_title, quality) in files {
+                let held = held_of(
+                    &profile,
+                    &formats,
+                    &rel,
+                    release_title.as_deref(),
+                    quality.as_deref(),
+                );
+                let held = match out.get(&owner) {
+                    Some(have) => better(&profile, *have, held),
+                    None => held,
+                };
+                out.insert(owner, held);
+            }
+            out
+        })
+        .await)
     }
 
     /// The film `id` as an item.
@@ -818,7 +858,7 @@ impl TitleSearch {
             .bind(title.id.clone())
             .fetch_all(&self.db)
             .await?;
-        let held = Self::held_by_owner(title, &rows)?;
+        let held = Self::held_by_owner(title, &rows).await?;
         Ok(Item {
             id: title.id.clone(),
             season: None,
@@ -872,7 +912,7 @@ impl TitleSearch {
         if let Some(id) = only {
             q = q.bind(id);
         }
-        let held = Self::held_by_owner(title, &q.fetch_all(&self.db).await?)?;
+        let held = Self::held_by_owner(title, &q.fetch_all(&self.db).await?).await?;
         let today = today();
         let mut items = Vec::with_capacity(rows.len());
         for r in &rows {
@@ -960,6 +1000,7 @@ impl TitleSearch {
             query: Self::query(title, item, pack),
             profile_id: title.profile_id.clone(),
             runtime_minutes: item.runtime_minutes,
+            original_language: title.original_language.clone(),
             anime: title.anime,
             interactive,
             blocklist: Vec::new(),
@@ -1060,76 +1101,33 @@ impl TitleSearch {
         Ok(())
     }
 
-    /// Searches `input`, keeps the releases that fit, and grabs the best for
-    /// `target`. Automatic: `manual` is false in the history.
-    async fn run(
+    /// Searches one item of `title` now and grabs the best accepted release,
+    /// or holds it ([`Self::take`]). A file it has must be beaten under the
+    /// upgrade rules. Sets `searched_at`.
+    async fn search_item(
         &self,
-        input: &SearchInput,
-        fit: Fit,
-        target: &serde_json::Value,
+        title: &Title,
+        item: &Item,
+        how: How,
     ) -> Result<ItemOutcome, Error> {
-        let mut outcome = match self.searcher.search(input).await {
-            Ok(o) => o,
-            Err(SearchError::ProfileNotFound) => return Err(Error::NoProfile),
-            Err(e) => return Err(store_err(e)),
+        let want = Want {
+            title,
+            items: std::slice::from_ref(item),
+            pack: None,
         };
-        apply_fit(&mut outcome, fit);
-        let mut result = ItemOutcome {
-            kind: OutcomeKind::NoResults,
-            grab: None,
-            reasons: Vec::new(),
-            releases: outcome.found.len(),
-            indexers_asked: outcome.asked,
-            grab_error: None,
-        };
-        if outcome.found.is_empty() {
-            return Ok(result);
-        }
-        match grab_best(&self.grabber, outcome.found.iter(), target, false).await {
-            Ok(Some(record)) => {
-                result.kind = OutcomeKind::Grabbed;
-                result.grab = Some(record);
-            }
-            Ok(None) => {
-                result.kind = OutcomeKind::NothingAccepted;
-                result.reasons = reasons(&outcome);
-            }
-            Err(e) => {
-                result.kind = OutcomeKind::GrabFailed;
-                result.grab_error = Some(e);
-            }
-        }
-        Ok(result)
-    }
-
-    /// Searches one item of `title` now and grabs the best accepted release.
-    /// A file it has must be beaten under the upgrade rules. Sets
-    /// `searched_at`. T6 reuses it.
-    async fn search_item(&self, title: &Title, item: &Item) -> Result<ItemOutcome, Error> {
-        let input = Self::input(title, item, false, item.held, false);
-        let (fit, target) = match title.kind {
-            TitleKind::Movie => (Fit::Movie, Self::target(title, None, &[])),
-            TitleKind::Series => (
-                item.fit(),
-                Self::target(
-                    title,
-                    item.season,
-                    &item.target_episode().into_iter().collect::<Vec<_>>(),
-                ),
-            ),
-        };
-        let outcome = self.run(&input, fit, &target).await?;
+        let outcome = self.take(want, Source::Ask, how).await?;
         self.mark_searched(title.kind, std::slice::from_ref(&item.id))
             .await?;
         Ok(outcome)
     }
 
-    /// `POST /admin/episodes/{id}/search`: searches episode `id` now,
-    /// whatever its monitored flags and when it was last searched. Every
-    /// accepted release failing to grab is [`Error::Grab`].
-    pub async fn search_episode(&self, id: &str) -> Result<ItemOutcome, Error> {
+    /// `POST /admin/episodes/{id}/search` and the search after a failed
+    /// download: searches episode `id` now, whatever its monitored flags and
+    /// when it was last searched. Every accepted release failing to grab is
+    /// [`Error::Grab`].
+    pub async fn search_episode(&self, id: &str, how: How) -> Result<ItemOutcome, Error> {
         let (title, item) = self.episode(id).await?;
-        let mut outcome = self.search_item(&title, &item).await?;
+        let mut outcome = self.search_item(&title, &item, how).await?;
         if let Some(e) = outcome.grab_error.take() {
             return Err(Error::Grab(e.0, e.1));
         }
@@ -1154,6 +1152,7 @@ impl TitleSearch {
         &self,
         kind: TitleKind,
         id: &str,
+        how: How,
         progress: &(dyn Fn(&JobResult) + Send + Sync),
     ) -> Result<JobResult, Error> {
         let title = self.title(kind, id).await?;
@@ -1173,7 +1172,7 @@ impl TitleSearch {
             ..JobResult::default()
         };
         progress(&result);
-        self.search_items(&title, &wanted, &mut result, progress)
+        self.search_items(&title, &wanted, how, &mut result, progress)
             .await?;
         Ok(result)
     }
@@ -1189,20 +1188,10 @@ impl TitleSearch {
     pub(super) async fn search_request(
         &self,
         scope: &RequestScope,
+        how: How,
         progress: &(dyn Fn(&JobResult) + Send + Sync),
     ) -> Result<JobResult, Error> {
-        let mut title = self
-            .title_judged_by(scope.kind, &scope.title_id, Some(&scope.profile_id))
-            .await?;
-        if let Some(anime) = scope.anime {
-            title.anime = anime;
-        }
-        for tag in &scope.target.tags {
-            if !title.tags.contains(tag) {
-                title.tags.push(tag.clone());
-            }
-        }
-        title.request = Some(scope.target.clone());
+        let title = self.scoped_title(scope).await?;
         let items: Vec<Item> = match scope.kind {
             TitleKind::Movie => vec![self.movie_item(&title).await?],
             TitleKind::Series => self
@@ -1235,14 +1224,38 @@ impl TitleSearch {
             ..JobResult::default()
         };
         progress(&result);
-        self.search_items(&title, &wanted, &mut result, progress)
-            .await?;
+        match self
+            .search_items(&title, &wanted, how, &mut result, progress)
+            .await
+        {
+            // It was closed meanwhile: the rest is not wanted either.
+            Err(Error::Grab(GrabError::RequestClosed, _)) => {}
+            done => done?,
+        }
         Ok(result)
+    }
+
+    /// The title of `scope` as its request wants it: the request's profile and
+    /// series type, its tags with the title's own, and its target.
+    pub(super) async fn scoped_title(&self, scope: &RequestScope) -> Result<Title, Error> {
+        let mut title = self
+            .title_judged_by(scope.kind, &scope.title_id, Some(&scope.profile_id))
+            .await?;
+        if let Some(anime) = scope.anime {
+            title.anime = anime;
+        }
+        for tag in &scope.target.tags {
+            if !title.tags.contains(tag) {
+                title.tags.push(tag.clone());
+            }
+        }
+        title.request = Some(scope.target.clone());
+        Ok(title)
     }
 
     /// The ids of `items` (of `title`) an open grab covers: a grab for the
     /// film, for a listed episode, or for a whole season.
-    async fn covered(
+    pub(super) async fn covered(
         &self,
         title: &Title,
         items: &[Item],
@@ -1289,13 +1302,14 @@ impl TitleSearch {
     /// Searches `wanted` (items of `title` the caller chose) and grabs: for
     /// a series, a season with [`SEASON_PACK_MIN`] or more of them is
     /// searched as a pack first (it must beat the worst file when every
-    /// episode has one), then every item a grabbed pack does not cover is
-    /// searched alone. Adds to `result` (not `wanted`); `progress` sees it
+    /// episode has one), then every item a grabbed or held pack does not cover
+    /// is searched alone. Adds to `result` (not `wanted`); `progress` sees it
     /// after each search. Sets `searched_at` on each item searched.
     pub(super) async fn search_items(
         &self,
         title: &Title,
         wanted: &[Item],
+        how: How,
         result: &mut JobResult,
         progress: &(dyn Fn(&JobResult) + Send + Sync),
     ) -> Result<(), Error> {
@@ -1314,21 +1328,14 @@ impl TitleSearch {
                 if episodes.len() < SEASON_PACK_MIN {
                     continue;
                 }
-                // A pack must beat the worst file when every episode has
-                // one; with a missing episode any accepted pack will do.
-                let held = episodes
-                    .iter()
-                    .map(|e| e.held)
-                    .collect::<Option<Vec<Held>>>()
-                    .and_then(|all| all.into_iter().reduce(|a, b| worse(&title.profile, a, b)));
-                let input = Self::input(title, episodes[0], false, held, true);
-                let numbers: Vec<TargetItem> =
-                    episodes.iter().filter_map(|e| e.target_episode()).collect();
-                // The target names the episodes' own season.
-                let target = Self::target(title, episodes[0].season, &numbers);
-                let outcome = self.run(&input, Fit::Pack(season), &target).await?;
+                let pack: Vec<Item> = episodes.iter().map(|e| (*e).clone()).collect();
+                let want = Want {
+                    title,
+                    items: &pack,
+                    pack: Some(season),
+                };
+                let outcome = self.take(want, Source::Ask, how).await?;
                 let ids: Vec<String> = episodes.iter().map(|e| e.id.clone()).collect();
-                let grabbed = outcome.kind == OutcomeKind::Grabbed;
                 result.searches.push(record(
                     "season",
                     None,
@@ -1337,21 +1344,26 @@ impl TitleSearch {
                     ids.clone(),
                     &outcome,
                 ));
-                if grabbed {
+                if matches!(outcome.kind, OutcomeKind::Grabbed | OutcomeKind::Held) {
                     self.mark_searched(kind, &ids).await?;
                     result.searched += ids.len();
-                    result.grabbed += ids.len();
+                    if outcome.kind == OutcomeKind::Held {
+                        result.held += ids.len();
+                    } else {
+                        result.grabbed += ids.len();
+                    }
                     covered.extend(ids);
                 }
                 progress(result);
             }
         }
         for item in wanted.iter().filter(|i| !covered.contains(&i.id)) {
-            let outcome = self.search_item(title, item).await?;
+            let outcome = self.search_item(title, item, how).await?;
             result.searched += 1;
             match outcome.kind {
                 OutcomeKind::Grabbed => result.grabbed += 1,
                 OutcomeKind::GrabFailed => result.failed += 1,
+                OutcomeKind::Held => result.held += 1,
                 OutcomeKind::NothingAccepted | OutcomeKind::NoResults => result.nothing_found += 1,
             }
             let (kind_key, episode_ids) = match kind {
@@ -1390,6 +1402,7 @@ fn record(
         grab_id: outcome.grab.as_ref().map(|g| g.id.clone()),
         release_title: outcome.grab.as_ref().map(|g| g.release_title.clone()),
         message: outcome.grab_error.as_ref().map(|(e, _)| e.to_string()),
+        held_until: outcome.held_until,
     }
 }
 
@@ -1427,7 +1440,7 @@ pub fn register(scheduler: &Arc<Scheduler>, search: &Arc<TitleSearch>) -> tasks:
                     move |r: &JobResult| rt.report(tasks::to_raw(r))
                 };
                 let result = search
-                    .search_title(payload.kind, &payload.id, &report)
+                    .search_title(payload.kind, &payload.id, How::ByHand, &report)
                     .await
                     .map_err(|e| TaskFailure::plain(e.to_string()))?;
                 rt.report(tasks::to_raw(&result));

@@ -144,6 +144,7 @@ fn defaults() -> Config {
         hw_accel_decode: "off".into(),
         hw_accel_prefer: "efficiency".into(),
         search_online_per_minute: 10,
+        acquisition_rss_interval_minutes: 15,
         search_alias_languages: "en".into(),
         search_alias_countries: "US".into(),
         title_metadata_max_age: DEFAULT_TITLE_METADATA_MAX_AGE,
@@ -558,6 +559,69 @@ fn load_playback_defaults() {
         assert!(
             load(&vars).is_err(),
             "load({vars:?}) accepted an invalid value"
+        );
+    }
+}
+
+#[test]
+fn the_release_limits_and_the_rss_interval_load_and_refuse_bad_values() {
+    let home = TempDir::new().unwrap();
+    let load = |vars: &[(&str, &str)]| load_with(&test_env(vars, home.path()));
+
+    let cfg = load(&[
+        ("KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES", "30"),
+        ("KOWNIP_ACQUISITION_RETENTION_DAYS", "3000"),
+        ("KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB", "80000"),
+        ("KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES", "10"),
+    ])
+    .unwrap();
+    assert_eq!(cfg.acquisition_minimum_age_minutes, 30);
+    assert_eq!(cfg.acquisition_retention_days, 3000);
+    assert_eq!(cfg.acquisition_maximum_size_mb, 80_000);
+    assert_eq!(cfg.acquisition_rss_interval_minutes, 10);
+
+    let off = load(&[("KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES", "0")]).unwrap();
+    assert_eq!(off.acquisition_rss_interval_minutes, 0);
+
+    for (key, bad) in [
+        ("KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES", "-1"),
+        ("KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES", "43201"),
+        ("KOWNIP_ACQUISITION_RETENTION_DAYS", "-1"),
+        ("KOWNIP_ACQUISITION_RETENTION_DAYS", "ten"),
+        ("KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB", "-1"),
+        ("KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES", "-1"),
+        ("KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES", "1"),
+        ("KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES", "9"),
+        ("KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES", "1441"),
+    ] {
+        assert!(load(&[(key, bad)]).is_err(), "{key}={bad} was accepted");
+    }
+}
+
+#[test]
+fn the_snapshot_schedule_defaults_to_a_day_and_is_never_manual() {
+    let home = TempDir::new().unwrap();
+    let load = |vars: &[(&str, &str)]| load_with(&test_env(vars, home.path()));
+
+    assert_eq!(load(&[]).unwrap().snapshot_schedule().text(), "24h0m0s");
+    assert_eq!(
+        load(&[("KOWNIP_JOBS_SNAPSHOT_SCHEDULE", "0 3 * * *")])
+            .unwrap()
+            .snapshot_schedule()
+            .text(),
+        "0 3 * * *"
+    );
+    assert_eq!(
+        load(&[("KOWNIP_JOBS_SNAPSHOT_SCHEDULE", "6h")])
+            .unwrap()
+            .snapshot_schedule()
+            .text(),
+        "6h0m0s"
+    );
+    for bad in ["manual", "never", "10s"] {
+        assert!(
+            load(&[("KOWNIP_JOBS_SNAPSHOT_SCHEDULE", bad)]).is_err(),
+            "{bad:?} was accepted as a snapshot schedule"
         );
     }
 }

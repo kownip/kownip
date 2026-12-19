@@ -164,7 +164,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
+        Arc::new(moss_accounts::signin::SignIn::fixed(&users, None, None)),
         Arc::new(moss_platform::timestamp::Timestamp::now),
     ));
     let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
@@ -182,14 +182,14 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         device_signin,
-        signin: Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
+        signin: Arc::new(moss_accounts::signin::SignIn::fixed(&users, None, None)),
         oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
         external: Arc::new(moss_accounts::external::Service::new(
             db.db().clone(),
-            Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
+            Arc::new(moss_accounts::signin::SignIn::fixed(&users, None, None)),
             Arc::clone(&users),
             Arc::new(moss_platform::timestamp::Timestamp::now),
         )),

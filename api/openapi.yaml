@@ -359,6 +359,17 @@ paths:
         default applies and `source` says so; the stored row is kept, and a
         non-empty directory carrying vod's `.vod-transcode` marker is accepted.
 
+        A change of `KOWNIP_ACCOUNTS_SIGNIN_METHODS` or `KOWNIP_SERVER_PUBLIC_URL`
+        (a reset too) after which you, or every enabled administrator, could not
+        sign in is `409 sign_in_lockout`, and nothing is stored. A password counts
+        while passwords are on, a passkey while passkeys are on and only for the
+        host name it was made on, and a linked outside account while its provider
+        is on and a public URL is set. `details.key` names the setting and
+        `details.fix` what to do first: `set_password`, `add_passkey`,
+        `use_passkey` (sign in with it once: kownip does not know the host name of
+        a passkey from before it stored one), `turn_on_passwords`,
+        `set_public_url` or `give_admin_a_way_in`.
+
         The new directory takes effect at the next restart: vod takes its work
         dir when its engine is built, so `restart_required` is true until then
         and running streams keep using the old directory. kownip never deletes
@@ -417,6 +428,11 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/ForbiddenOrNotRecent"
+        "409":
+          description: You, or every administrator, could not sign in after the change (`sign_in_lockout`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/metrics:
     get:
       operationId: getMetricsHistory
@@ -804,6 +820,10 @@ paths:
           in: query
           description: Sessions per page.
           schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          description: Sessions to skip in the sorted list, to open a page by its number. Not together with `cursor`.
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -819,7 +839,8 @@ paths:
             A range parameter is invalid (`invalid_time`, `invalid_window`), or
             `invalid_kind` (`title_kind` or `mode`, or only one of `title_kind`
             and `title_id`), `invalid_query` (`failed_start`, `client_name`),
-            `invalid_cursor` or `invalid_limit`.
+            `invalid_cursor`, `invalid_limit` or `invalid_offset` (not a whole
+            number of 0 or more, or with a cursor).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1022,9 +1043,8 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: |
-            The schedule starts no job: it is the NFS export or the library
-            mount (`not_runnable`); or its work is off (`export_off` for
-            `export.strm`).
+            The schedule has no "Run now" (`not_runnable`); or its work is
+            off (`export_off` for `export.strm`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1089,6 +1109,28 @@ paths:
                   kind: { type: string, enum: [interval, cron, manual] }
                   time_zone: { type: string }
                   next_runs: { type: array, items: { type: string, format: date-time } }
+  /api/v1/admin/services:
+    get:
+      operationId: getServices
+      summary: The state of the NFS export, the library mount and the Jellyfin listener
+      description: |
+        These services are on or off and run no timed work, so they are not in
+        `GET /api/v1/admin/schedules`. Each key is absent until that service has
+        reported. Admins only, as the schedules list is.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The state of each service.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServicesState" }
   /api/v1/admin/qualities:
     get:
       operationId: listQualities
@@ -1616,7 +1658,10 @@ paths:
         is one of `empty_name`, `no_conditions`, `too_many_conditions`,
         `empty_value`, `bad_pattern`, `unknown_key`, `bad_range`, `no_bounds`,
         `name_too_long`, and `error.details.condition` is the 0-based index of the condition at
-        fault, or null. A name another format has (ignoring case) is
+        fault, or null. `no_room` is for all formats of the server together:
+        it holds 2,000 formats with 10,000 conditions at most, and their
+        patterns may take only so much memory. A change that makes a format
+        smaller is always allowed. A name another format has (ignoring case) is
         `format_name_taken`.
       tags: [admin]
       security:
@@ -1760,6 +1805,13 @@ paths:
                   items: { type: string }
                   description: Flags the indexer set, for example `freeleech`.
                 format: { $ref: "#/components/schemas/CustomFormatInput" }
+                original_language:
+                  description: |
+                    The original language of the title, for a language
+                    condition. Left out or null: not known.
+                  oneOf:
+                    - $ref: "#/components/schemas/ReleaseLanguage"
+                    - type: "null"
       responses:
         "200":
           description: What the name says and what it matches.
@@ -1772,6 +1824,194 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/rule-files/{kind}:
+    get:
+      operationId: exportRuleFile
+      summary: Export custom formats, quality profiles or quality definitions
+      description: |
+        The file a person keeps or gives to someone, for
+        `readRuleFile`. A profile names its custom formats by name and carries
+        their definitions. The quality definitions are always the whole table.
+        The `origin` of a format or a profile is not in the file.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: kind
+          in: path
+          required: true
+          schema: { $ref: "#/components/schemas/RuleFileKind" }
+        - name: ids
+          in: query
+          description: The formats or profiles to export, separated by commas. Left out, all of them.
+          schema: { type: string }
+      responses:
+        "200":
+          description: The file.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleFile" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/rule-file-readings:
+    post:
+      operationId: readRuleFile
+      summary: Read a file of custom formats, quality profiles or quality definitions
+      description: |
+        Says what a file holds, translated to kownip and compared with this
+        server. Nothing is stored; `importRules` does that. It reads a kownip
+        export, an export or an API answer of Sonarr or Radarr, and the JSON of
+        the TRaSH Guides.
+
+        Sonarr and Radarr use other numbers for the same thing. The app is
+        found from what only one of them has. When it is not clear and makes a
+        difference, the answer has `needs_app` and no items: send the text
+        again with `app`.
+
+        A text that cannot be read is `invalid_rule_file`;
+        `error.details.reason` is `not_json`, `empty`, `unknown_shape`,
+        `wrong_kind` (`kind` says what it holds), `newer_version`, `too_many`
+        or `mixed_apps`, and the message is a sentence for a person. The text
+        is only parsed: no path or address in it is opened.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [kind, text]
+              additionalProperties: false
+              properties:
+                kind: { $ref: "#/components/schemas/RuleFileKind" }
+                text: { type: string, description: "The text of the file. The whole request is at most 1 MiB." }
+                app:
+                  type: [string, "null"]
+                  enum: [sonarr, radarr, null]
+                  description: The app the file is from, when a person said so.
+      responses:
+        "200":
+          description: What the file holds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RuleFileReading" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/rule-file-imports:
+    post:
+      operationId: importRules
+      summary: Store custom formats, quality profiles and quality definitions together
+      description: |
+        Stores what a person took from a `readRuleFile` or `readRulePreset`
+        answer: all of it, or nothing when any part is refused. It only adds formats and profiles;
+        it never changes one. A quality that is not named keeps its values.
+
+        Each part follows the rules of its own route (`invalid_format`,
+        `invalid_profile`, `unknown_format`, `invalid_size_limits`,
+        `invalid_title`, `format_name_taken`, `profile_name_taken`), and
+        `error.details.name` names the format or profile. Otherwise it is
+        `invalid_rule_file`, and `error.details.reason` is `empty`, `too_many`
+        (for one request), `no_room` (for all formats of the server together,
+        as in `createCustomFormat`), `duplicate_ref` or `unknown_guide_id` (not
+        in the guide of this server).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/RuleImportInput" }
+      responses:
+        "200":
+          description: How much was stored.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [formats, profiles, qualities]
+                properties:
+                  formats: { type: integer, minimum: 0, description: New custom formats. }
+                  profiles: { type: integer, minimum: 0, description: New quality profiles. }
+                  qualities: { type: integer, minimum: 0, description: Qualities whose values were set. }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "A name is taken: `format_name_taken` or `profile_name_taken`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/rule-presets:
+    get:
+      operationId: listRulePresets
+      summary: Ready-made quality profiles
+      description: |
+        The quality profiles of the TRaSH Guides, from the copy that is part of
+        this server. Nothing is fetched. A preset changes nothing until a
+        person stores it: read it with `readRulePreset`, then use
+        `importRules`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The presets, in the order of the guide.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RulePresets" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/rule-presets/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: The `id` of a preset in `listRulePresets`.
+        schema: { type: string }
+    get:
+      operationId: readRulePreset
+      summary: What a ready-made quality profile holds
+      description: |
+        A preset with its custom formats, their scores and its size limits,
+        compared with this server. `reading` has the shape of a `readRuleFile`
+        answer and holds every format a person can take; `groups` says which
+        ones belong together. Nothing is stored; `importRules` does that.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: What the preset holds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/RulePresetReading" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/indexers:
     get:
       operationId: listIndexers
@@ -2741,7 +2981,10 @@ paths:
         The open grabs (grabbed, downloading, completed, importing) and the grabs whose
         import failed (`import_failed`, with `message` saying why), newest first, each
         with what its client says about it now. Each client is asked once; a
-        client that fails gives `client_error` on its grabs.
+        client that fails gives `client_error` on its grabs. `held` lists the
+        releases that were found and wait before they go to a client (the
+        delay profile, the minimum age, or a download that did not start),
+        season packs first, then the one due first.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -2753,15 +2996,150 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, held]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/QueueEntry" }
+                  held:
+                    type: array
+                    items: { $ref: "#/components/schemas/HeldRelease" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/held-releases/{id}/grab:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: grabHeldRelease
+      summary: Download a held release now
+      description: |
+        Sends the best release of a hold to a download client now, whatever
+        it waits for. A release that was blocked meanwhile, or that no longer
+        improves on the file, is skipped. When none is left the hold is
+        removed and the answer is `held_release_gone` (409). When the download
+        does not start the hold stays as it was, and the answer is the error,
+        as for `createGrab`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "201":
+          description: The grab.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Grab" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            Nothing is left to download (`held_release_gone`), or the
+            download did not start (`no_download_client`,
+            `indexer_limit_reached`, `grab_exists`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/GrabFailed"
+  /api/v1/admin/held-releases/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    delete:
+      operationId: deleteHeldRelease
+      summary: Remove a held release
+      description: |
+        Lets go of everything the hold has; a later search may find it again.
+        With `blocklist=true` only its best release goes, onto the blocklist,
+        and the hold goes on with the next one. A hold left with none is
+        removed. Another `blocklist` value is `invalid_removal`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: blocklist
+          in: query
+          schema: { type: boolean, default: false }
+          description: Put the best release on the blocklist.
+      responses:
+        "204":
+          description: Removed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/delay-profiles:
+    get:
+      operationId: listDelayProfiles
+      summary: The delay profiles
+      description: |
+        How long a found release waits before an automatic download, so a
+        better one can take its place. Today there is one, `default`, for
+        every title.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The profiles, in the order they are asked; `default` is last.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/DelayProfile" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/delay-profiles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      operationId: updateDelayProfile
+      summary: Change a delay profile
+      description: |
+        Replaces the rules of the profile. They apply at once, also to the
+        releases that wait now: with a shorter delay they go out sooner. A
+        profile with both protocols off, with a preferred protocol that is
+        off, or with a number out of range is `invalid_delay_profile`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DelayProfileInput" }
+      responses:
+        "200":
+          description: The profile as stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DelayProfile" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/acquisition-defaults:
     get:
       operationId: getAcquisitionDefaults
@@ -4556,7 +4934,9 @@ paths:
         release is grabbed and `grabbed` history is written without
         `manual`. Sets `searched_at`.
 
-        `outcome` is `grabbed` (with `grab`), `nothing_accepted` (with the
+        `outcome` is `grabbed` (with `grab`), `held` (with `held_until`: the
+        post is newer than the minimum age; the delay profile does not hold a
+        search by hand), `nothing_accepted` (with the
         top 5 `reasons` and how many releases each refused) or `no_results`.
         When releases were accepted but every grab failed, the answer is the
         error of the last grab, as for `createGrab`. No quality profile at
@@ -4950,6 +5330,10 @@ paths:
           in: query
           description: Rows per page.
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: offset
+          in: query
+          description: Rows to skip in the sorted list, to open a page by its number. Not together with `cursor`.
+          schema: { type: integer, minimum: 0, default: 0 }
       responses:
         "200":
           description: One page of rows.
@@ -4960,7 +5344,8 @@ paths:
           description: |
             A filter is invalid: `invalid_level`, `invalid_priority`,
             `invalid_time` (a bad time, or `q` without `from`), `invalid_id`,
-            `invalid_query` (`q` too long), `invalid_cursor` or `invalid_limit`.
+            `invalid_query` (`q` too long), `invalid_cursor`, `invalid_limit` or
+            `invalid_offset` (not a whole number of 0 or more, or with a cursor).
             `error.details` is a `ValidationDetails`.
           content:
             application/json:
@@ -6665,10 +7050,12 @@ paths:
       operationId: getQueue
       summary: The task queue
       description: |
-        The scheduler's lanes (slots in use and their size), the tasks waiting
-        at each priority (a background task that waited past the aging
-        threshold counts as `normal`; tasks of paused jobs are not counted) and
-        the tasks running now.
+        What moss works on: the kinds of work with a plain name (`work`), the
+        scheduler's lanes behind them, the tasks waiting at each priority (a
+        background task that waited past the aging threshold counts as
+        `normal`; tasks of paused jobs are not counted), the tasks running now,
+        the tasks that start next, and the tasks that finished in the last 24
+        hours.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -9075,7 +9462,7 @@ paths:
           | `browse` | yes | `pinnedLibraries`, `searchView` |
           | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
           | `recent-searches` | yes | `items` |
-          | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+          | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
 
           IDs (`item_id`, `series_id`) contain letters, digits, underscores or
           hyphens, up to 128 characters. The user settings registry names
@@ -9159,10 +9546,10 @@ paths:
         `AppearancePreference`, `SubtitleStylePreference`, ...): `version` 1,
         and only the fields that shape names, each with its type, range or set
         of values. A field the shape does not name is refused. Size limits:
-        256 bytes for `swipe-actions` and the series and item keys, 128 for
-        `admin-portal`, 64 for the language keys, 512 for `appearance`, 1 KiB
-        for `playback`, 2 KiB for `subtitle-style` and 16 KiB for `browse` and
-        `recent-searches`. All of one user's documents together may hold 2 MiB of
+        256 bytes for `swipe-actions` and the series and item keys, 64 for the
+        language keys, 512 for `appearance`, 1 KiB for `playback`, 2 KiB for
+        `subtitle-style` and 16 KiB for `browse`, `recent-searches` and
+        `admin-portal`. All of one user's documents together may hold 2 MiB of
         characters.
       tags: [admin, user]
       security:
@@ -9398,8 +9785,9 @@ paths:
       summary: Remove your own password
       description: |
         Leaves passkeys as the only way to sign in. Answers 409
-        `last_sign_in_method` when the account has no passkey, because it
-        would have no way to sign in.
+        `last_sign_in_method` when the account would have no way to sign in
+        that works: no passkey for the host name in use and no linked account
+        of a provider that is on.
       tags: [user]
       security:
         - bearerAuth: []
@@ -9410,7 +9798,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "409":
-          description: The account has no passkey (`last_sign_in_method`).
+          description: The account has no other way to sign in (`last_sign_in_method`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -10014,9 +10402,9 @@ paths:
       operationId: deleteMyPasskey
       summary: Delete one of your passkeys
       description: |
-        Answers 409 `last_sign_in_method` when it is the only passkey and the
-        account has no password, because the account would have no way to
-        sign in.
+        Answers 409 `last_sign_in_method` when the account would have no way
+        to sign in that works. A password does not count while password sign-in
+        is off, nor a passkey made for another host name.
       tags: [user]
       security:
         - bearerAuth: []
@@ -10128,8 +10516,8 @@ paths:
       summary: Unlink one of your outside accounts
       description: |
         Answers 409 `last_sign_in_method` when the account would have no
-        way to sign in left (no password, no passkey, no other link of a
-        provider that is on). Unlinking your own ends no session.
+        way to sign in left that works (no password, no passkey, no other
+        link of a provider that is on). Unlinking your own ends no session.
       tags: [user]
       security:
         - bearerAuth: []
@@ -10362,9 +10750,9 @@ paths:
         Any subset of the fields. Disabling a user, resetting the password or
         demoting an administrator ends all of that user's sessions and revokes
         every refresh token other apps hold for them (OpenID Connect). A
-        change that would leave no
-        enabled administrator (demoting or disabling the last one, yourself
-        included) answers 409 `last_admin`. These changes need a sign-in in
+        change that would leave no enabled administrator who can sign in
+        (demoting or disabling the last one, yourself included) answers 409
+        `last_admin`. These changes need a sign-in in
         the last 10 minutes, else 403 `recent_sign_in_required` and nothing
         is written: one that makes the user an enabled administrator
         (`is_admin` true on a non-admin, or `disabled` false on a disabled
@@ -10414,7 +10802,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The change would leave no enabled administrator (`last_admin`).
+          description: The change would leave no enabled administrator who can sign in (`last_admin`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -10512,9 +10900,10 @@ paths:
       operationId: deleteUserPasskey
       summary: Delete a user's passkey
       description: |
-        Has no last-sign-in-method check: an administrator can still set a
-        password for the user afterwards. An unknown user or passkey answers
-        404 `not_found`.
+        It may be the user's last way to sign in: an administrator can still
+        set a password for them afterwards. Answers 409 `last_sign_in_method`
+        when it is your own last way to sign in, or when no administrator could
+        sign in any more. An unknown user or passkey answers 404 `not_found`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10534,6 +10923,11 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: You, or every administrator, could not sign in any more (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/users/{id}/sign-in-links:
     get:
       operationId: listUserSignInLinks
@@ -10568,8 +10962,10 @@ paths:
       operationId: deleteUserSignInLink
       summary: Unlink a user's outside account
       description: |
-        Has no last-sign-in-method check: an administrator can give the user
-        a login code afterwards. The sessions that signed in through the link
+        It may be the user's last way to sign in: an administrator can give them
+        a login code afterwards. Answers 409 `last_sign_in_method` when it is
+        your own last way to sign in, or when no administrator could sign in
+        any more. The sessions that signed in through the link
         end. An unknown user or link answers 404 `not_found`.
         Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
       tags: [admin]
@@ -10591,6 +10987,11 @@ paths:
           $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
+        "409":
+          description: You, or every administrator, could not sign in any more (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/admin/users/{id}/login-codes:
     post:
       operationId: createLoginCode
@@ -11774,7 +12175,9 @@ paths:
         Replaces every field; `client_secret` left out keeps the stored
         secret. The issuer cannot change while people have linked accounts
         from it (`issuer_has_links`): the same `sub` at another issuer is
-        another person. Changing the client id keeps the links.
+        another person. Changing the client id keeps the links. Turning the
+        provider off answers 409 `last_sign_in_method` when you, or every
+        administrator, could then not sign in.
         Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
       tags: [admin]
       security:
@@ -11802,7 +12205,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`provider_label_taken`, `issuer_taken`, `issuer_has_links`, or `public_url_required`."
+          description: "`provider_label_taken`, `issuer_taken`, `issuer_has_links`, `public_url_required`, or `last_sign_in_method`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -11817,7 +12220,8 @@ paths:
         Refused with `provider_has_dependents` (`details.count`) while
         someone could then sign in no other way, unless
         `?dependents=remove`: they keep their account and need a sign-in
-        code. Sign-ins in progress fail.
+        code. Refused with `last_sign_in_method` in any case when you, or every
+        administrator, could then not sign in. Sign-ins in progress fail.
         Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
       tags: [admin]
       security:
@@ -11844,7 +12248,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: "`provider_has_dependents`; `details.count` says how many people."
+          description: "`provider_has_dependents` (`details.count` says how many people), or `last_sign_in_method`."
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -13006,7 +13410,7 @@ components:
         task_id: { type: string }
     LogPage:
       type: object
-      required: [items, next_cursor]
+      required: [items, next_cursor, total]
       properties:
         items:
           type: array
@@ -13014,6 +13418,7 @@ components:
         next_cursor:
           type: string
           nullable: true
+        total: { type: integer, format: int64, description: "Every row the filters match, on any page." }
     LogStatus:
       type: object
       required: [stored, file, used_bytes, max_bytes, max_age_seconds, dropped, purged, last_purge, debug_until]
@@ -13656,9 +14061,10 @@ components:
                 covers `invalid_json`, `empty_patch`, `not_a_directory` and
                 every `invalid_*` code except these, which keep their own
                 shape: `invalid_setting` (`key` or `keys`), `dotted_setting_name` (`key`, `use`), `invalid_value`
-                (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
-                `invalid_format` (`reason`, `condition`). `invalid_query_string`
-                has no `details`.
+                (`key`, `reason`), `invalid_profile` (`reason`, `quality`),
+                `invalid_format` (`reason`, `condition`) and
+                `invalid_rule_file` (`reason`, and `kind` or `line` and
+                `column`). `invalid_query_string` has no `details`.
             request_id:
               type: string
               description: |
@@ -13721,6 +14127,7 @@ components:
         - `invalid_client_version` (400): The client version is too long.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_delay_profile` (400): The delay profile is invalid. `details.field` names the field.
         - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
         - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
         - `invalid_download_client` (400): The download client settings are invalid.
@@ -13762,6 +14169,7 @@ components:
         - `invalid_report` (400): The report names neither a request nor a job.
         - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
         - `invalid_root_path` (400): The library root path is invalid.
+        - `invalid_rule_file` (400): The file of custom formats, quality profiles or quality definitions cannot be imported. `details.reason` says why.
         - `invalid_scan_interval` (400): The scan interval is out of range.
         - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
         - `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.
@@ -13827,14 +14235,15 @@ components:
         - `frames_unreadable` (409): The pictures of the file cannot be read: it has no video track, or ffmpeg failed.
         - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
         - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
+        - `held_release_gone` (409): Nothing that waited can be downloaded any more: the release is gone, or the title no longer needs it.
         - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
         - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
         - `issuer_has_links` (409): People have linked accounts from the issuer, so it cannot change; add a new provider instead.
         - `issuer_taken` (409): Another sign-in provider uses the issuer.
         - `job_inactive` (409): The task's job was canceled or failed.
-        - `last_admin` (409): The change would leave no enabled administrator.
-        - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
+        - `last_admin` (409): The change would leave no enabled administrator who can sign in.
+        - `last_sign_in_method` (409): The change would leave the account, or every administrator, with no way to sign in.
         - `library_busy` (409): A scan, metadata refresh or title move holds the library.
         - `library_exists` (409): Another library uses this root path.
         - `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.
@@ -13847,7 +14256,7 @@ components:
         - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
-        - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
+        - `not_runnable` (409): The schedule has no "Run now".
         - `not_running` (409): The job is no longer active.
         - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
         - `passkey_exists` (409): The passkey is already registered.
@@ -13861,6 +14270,7 @@ components:
         - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
         - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
         - `request_state` (409): The request is not in a state that allows this.
+        - `sign_in_lockout` (409): After the change of the sign-in settings the caller, or every administrator, could not sign in. `details.fix` says what to do first and `details.key` names the setting.
         - `signin_provider_off` (409): The sign-in provider is turned off.
         - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `torrent_client_exists` (409): A built-in torrent client already exists; there can be only one.
@@ -13903,6 +14313,7 @@ components:
         - invalid_client_version
         - invalid_collection_id
         - invalid_cursor
+        - invalid_delay_profile
         - invalid_dependents
         - invalid_device
         - invalid_download_client
@@ -13944,6 +14355,7 @@ components:
         - invalid_report
         - invalid_request
         - invalid_root_path
+        - invalid_rule_file
         - invalid_scan_interval
         - invalid_scan_schedule
         - invalid_schedule
@@ -14010,6 +14422,7 @@ components:
         - frames_unreadable
         - grab_closed
         - grab_exists
+        - held_release_gone
         - history_not_failable
         - indexer_limit_reached
         - indexer_name_taken
@@ -14044,6 +14457,7 @@ components:
         - reauthentication_required
         - request_exists
         - request_state
+        - sign_in_lockout
         - signin_provider_off
         - too_many_secrets
         - torrent_client_exists
@@ -14655,10 +15069,10 @@ components:
             uses), `logs.purge` (deletes old stored logs), `db.backup` (the
             daily database snapshot), `usenet.layouts` (keeps the Usenet post
             lists and the catalog in step), `downloads.refresh` (reads the
-            download clients' queues) and `requests.sweep` (searches again
-            for wanted requests); these set no `result`. `progress` and
-            `result` follow the kind.
-          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community, tasks.prune, metadata.sweep, logs.purge, db.backup, usenet.layouts, downloads.refresh, requests.sweep]
+            download clients' queues), `downloads.held` (looks at the releases
+            that wait before a download) and `requests.sweep` (searches again
+            for wanted requests). `progress` and `result` follow the kind.
+          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community, tasks.prune, metadata.sweep, logs.purge, db.backup, usenet.layouts, downloads.refresh, downloads.held, requests.sweep]
         key:
           type: string
           description: |
@@ -14745,6 +15159,14 @@ components:
             - `download-client-redownload`:
               `DownloadClientRedownloadJobResult`.
             - `export_strm`: `StrmExportJobResult`.
+            - `tasks.prune`: `PruneJobResult`.
+            - `metadata.sweep`: `TitleSweepJobResult`.
+            - `logs.purge`: `LogPurgeJobResult`.
+            - `db.backup`: `SnapshotJobResult`.
+            - `usenet.layouts`: `PostListsJobResult`.
+            - `downloads.refresh`: `DownloadRefreshJobResult`.
+            - `downloads.held`: `HeldReleasesJobResult`.
+            - `requests.sweep`: `RequestSweepJobResult`.
             - `segments`, `segments.now` and `segments.community`:
               `SegmentsJobResult` (what the comparisons and lookups found so
               far; set while the job runs).
@@ -14759,6 +15181,14 @@ components:
             - $ref: "#/components/schemas/UsenetHealthJobResult"
             - $ref: "#/components/schemas/DownloadClientRedownloadJobResult"
             - $ref: "#/components/schemas/StrmExportJobResult"
+            - $ref: "#/components/schemas/PruneJobResult"
+            - $ref: "#/components/schemas/TitleSweepJobResult"
+            - $ref: "#/components/schemas/LogPurgeJobResult"
+            - $ref: "#/components/schemas/SnapshotJobResult"
+            - $ref: "#/components/schemas/PostListsJobResult"
+            - $ref: "#/components/schemas/DownloadRefreshJobResult"
+            - $ref: "#/components/schemas/HeldReleasesJobResult"
+            - $ref: "#/components/schemas/RequestSweepJobResult"
             - $ref: "#/components/schemas/SegmentsJobResult"
         warnings:
           type: array
@@ -14815,23 +15245,119 @@ components:
         created_at: { type: string, format: date-time }
         started_at: { type: string, format: date-time }
         finished_at: { type: string, format: date-time }
+    QueueWorkId:
+      type: string
+      enum: [files, details, download_checks, intros, heavy, other]
+      description: |
+        One kind of work, as a person sees it. A task belongs to the kind of
+        its lane; a job to the kind of its `kind`. `other` is the work with no
+        lane of its own: searches, the RSS sync and the server's upkeep.
+    QueueHold:
+      type: object
+      required: [reason]
+      description: Why a lane starts nothing now.
+      properties:
+        reason:
+          type: string
+          enum: [quiet_hours, transcoding, unavailable]
+          description: |
+            `quiet_hours`: the lane works only in the quiet hours of intro
+            detection. `transcoding`: a stream transcodes now, and playback
+            comes first. `unavailable`: a service did not answer, and moss
+            waits before it asks again.
+        until:
+          type: string
+          format: date-time
+          description: When the lane opens again; absent when no time is known (`transcoding`).
+    QueueWork:
+      type: object
+      required: [id, name, state, running, limit, waiting, held]
+      description: One kind of work and where it stands.
+      properties:
+        id: { $ref: "#/components/schemas/QueueWorkId" }
+        name: { type: string, description: "Its plain name, such as `Library files`." }
+        state:
+          type: string
+          enum: [working, on_hold, waiting, idle]
+          description: |
+            `working`: a task runs. `on_hold`: none runs, and every waiting task
+            waits for `hold`. `waiting`: none runs, and at least one task waits
+            for something else (a free slot, its retry time). `idle`: nothing
+            runs or waits.
+        running: { type: integer, description: Tasks of this kind that run now. }
+        limit:
+          type: [integer, "null"]
+          description: The most tasks of this kind at once; null when only the `workers` lane limits them.
+        waiting: { type: integer, description: "Tasks that wait to run, the held ones included." }
+        held: { type: integer, description: Waiting tasks whose lane is on hold. }
+        hold:
+          $ref: "#/components/schemas/QueueHold"
+          description: What most of the held tasks wait for; absent when `held` is 0.
+    QueueTask:
+      type: object
+      required: [id, kind, key, work, priority]
+      description: A task that waits or runs, with what it works on in words.
+      properties:
+        id: { type: string }
+        job_id: { type: string, description: Absent for a task without a job. }
+        kind: { type: string }
+        key: { type: string }
+        work: { $ref: "#/components/schemas/QueueWorkId" }
+        subject:
+          type: string
+          description: |
+            The title, season, file or library it works on, such as
+            `Severance · Season 2`; absent when the task names none.
+        priority:
+          type: string
+          enum: [idle, background, normal, requested]
+          description: The priority it is ordered by now.
+        job:
+          type: object
+          required: [kind, done, total]
+          description: The job it belongs to; absent for a task without a job.
+          properties:
+            kind: { type: string }
+            subject: { type: string, description: "What the job runs on, such as the library's name; absent when it names none." }
+            done: { type: integer, description: Tasks of the job that succeeded or failed. }
+            total: { type: integer, description: Tasks of the job so far; a job can add tasks while it runs. }
+    QueueFinishedHour:
+      type: object
+      required: [start, work]
+      description: One hour of finished work.
+      properties:
+        start: { type: string, format: date-time, description: The start of the hour. }
+        work:
+          type: array
+          description: The kinds of work that finished tasks in this hour; empty when none did.
+          items:
+            type: object
+            required: [id, done, failed]
+            properties:
+              id: { $ref: "#/components/schemas/QueueWorkId" }
+              done: { type: integer, description: Tasks that succeeded. }
+              failed: { type: integer, description: Tasks that failed. }
     Queue:
       type: object
-      required: [lanes, pending, running, running_tasks]
+      required: [work, lanes, pending, running, running_tasks, next, finished]
       properties:
+        work:
+          type: array
+          description: Every kind of work, always all of them and in the same order.
+          items: { $ref: "#/components/schemas/QueueWork" }
         lanes:
           type: array
           items:
             type: object
-            required: [name, used, capacity]
+            required: [name, used, capacity, waiting]
             properties:
-              name: { type: string, description: "`workers`, `disk`, `cpu`, `tmdb`, or `kind:<name>` for a kind with no shared lane." }
+              name: { type: string, description: "`workers` (every task but short upkeep holds it), `disk`, `cpu`, `tmdb`, `tmdb_details`, `segments`, `segments_now` or `health_now`." }
               used: { type: integer }
-              capacity: { type: integer }
-              paused_until:
-                type: string
-                format: date-time
-                description: Set while the lane is paused after a dependency failed.
+              capacity: { type: integer, description: The slots that may be used now; 0 while the lane is closed. }
+              waiting: { type: integer, description: Waiting tasks that need this lane. }
+              hold:
+                $ref: "#/components/schemas/QueueHold"
+                description: Set while the lane is closed or paused.
         pending:
           type: object
           required: [idle, background, normal, requested]
@@ -14844,14 +15370,28 @@ components:
         running: { type: integer }
         running_tasks:
           type: array
+          description: The tasks that run now, oldest first.
           items:
-            type: object
-            required: [id, kind, key]
-            properties:
-              id: { type: string }
-              job_id: { type: string }
-              kind: { type: string }
-              key: { type: string }
+            allOf:
+              - $ref: "#/components/schemas/QueueTask"
+              - type: object
+                required: [started_at]
+                properties:
+                  started_at: { type: string, format: date-time }
+        next:
+          type: array
+          maxItems: 5
+          description: |
+            The tasks that start next, in order. A task on hold, or one that
+            waits for its retry time, is not among them.
+          items: { $ref: "#/components/schemas/QueueTask" }
+        finished:
+          type: array
+          description: |
+            The last 24 clock hours, oldest first, the current hour last. It is read
+            from the job history, which counts all tasks of a job in the hour the
+            job ended. A task without a job leaves no history and is not counted.
+          items: { $ref: "#/components/schemas/QueueFinishedHour" }
     LiveLogEntry:
       allOf:
         - $ref: "#/components/schemas/JobLogEntry"
@@ -15077,6 +15617,9 @@ components:
         KOWNIP_JOBS_PRUNE_SCHEDULE:
           type: [string, "null"]
           description: When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`.
+        KOWNIP_JOBS_SNAPSHOT_SCHEDULE:
+          type: [string, "null"]
+          description: When kownip writes a copy of the database (SQLite only), as an interval such as `24h` (the default; at least `1m`) or a cron schedule such as `0 4 * * *`, in the server time zone. Never `manual`, because the snapshot cannot be turned off. Live. An interval first runs ten minutes after start.
         KOWNIP_SEGMENTS_DETECT:
           type: [string, "null"]
           enum: ["true", "false", null]
@@ -15086,7 +15629,7 @@ components:
           description: When intro and credits detection may read files, as `HH:MM-HH:MM` in the server time zone (may wrap past midnight). Empty means any time. Applies after a restart.
         KOWNIP_SEGMENTS_SCHEDULE:
           type: [string, "null"]
-          description: How often kownip looks for episodes to detect intros and credits in, as an interval such as `6h` (at least `1m`) or a cron schedule such as `0 2 * * *`. Applies after a restart.
+          description: How often kownip looks for episodes to detect intros and credits in, as an interval such as `6h` (at least `1m`) or a cron schedule such as `0 2 * * *`. Live while detection is on.
         KOWNIP_SEGMENTS_NEW_ANYTIME:
           type: [string, "null"]
           enum: ["true", "false", null]
@@ -15319,13 +15862,13 @@ components:
             is NFSv3, read-only, with the mount protocol on the same port; it
             shows the libraries the user of `KOWNIP_EXPORT_MOUNT_KEY` may see.
             Turning it on without a mount key is `400 invalid_value`. The
-            listener's state is the `export.nfs` entry of
-            `GET /api/v1/admin/schedules` (`listener`).
+            listener's state is the `nfs` entry of
+            `GET /api/v1/admin/services`.
         KOWNIP_EXPORT_NFS_PORT:
           type: [integer, "null"]
           minimum: 1
           maximum: 65535
-          description: The port on `127.0.0.1` the NFS export listens on, for both NFS and the mount protocol. Default 11111. Live; a port that is taken shows in the `export.nfs` listener `error`.
+          description: The port on `127.0.0.1` the NFS export listens on, for both NFS and the mount protocol. Default 11111. Live; a port that is taken shows in the `nfs` entry of `GET /api/v1/admin/services` as `error`.
         KOWNIP_EXPORT_MOUNT_KEY:
           type: [string, "null"]
           description: |
@@ -15357,8 +15900,8 @@ components:
             folder while something it needs is missing is `400
             invalid_value` naming what is missing. A Linux build without FUSE,
             and every other platform, shows the state `unsupported`. The
-            mount's state is the `export.mount` entry of
-            `GET /api/v1/admin/schedules` (`mount`).
+            mount's state is the `mount` entry of
+            `GET /api/v1/admin/services`.
         KOWNIP_EXPORT_JELLYFIN_ENABLED:
           type: [string, "null"]
           enum: ["true", "false", null]
@@ -15370,13 +15913,12 @@ components:
             connection. The apps sign in with a kownip user name and password
             and see the libraries that user may see. Its routes are Jellyfin's
             and are not in this spec. The listener's state is the
-            `export.jellyfin` entry of `GET /api/v1/admin/schedules`
-            (`listener`).
+            `jellyfin` entry of `GET /api/v1/admin/services`.
         KOWNIP_EXPORT_JELLYFIN_PORT:
           type: [integer, "null"]
           minimum: 1
           maximum: 65535
-          description: The port of the listener for Jellyfin apps. Default 8096, the port of a Jellyfin server, which the apps try first. Live; a port that is taken shows in the `export.jellyfin` listener `error`.
+          description: The port of the listener for Jellyfin apps. Default 8096, the port of a Jellyfin server, which the apps try first. Live; a port that is taken shows in the `jellyfin` entry of `GET /api/v1/admin/services` as `error`.
         KOWNIP_SERVER_TLS:
           type: [string, "null"]
           enum: ["true", "false", null]
@@ -15495,6 +16037,26 @@ components:
           type: [string, "null"]
           enum: ["true", "false", null]
           description: Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.
+        KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 43200
+          description: How old a Usenet post must be before kownip downloads it, in minutes. A newer post waits until it is old enough. 0 for no minimum.
+        KOWNIP_ACQUISITION_RETENTION_DAYS:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000
+          description: How many days the Usenet provider keeps a post; an older post is not downloaded. 0 for no limit.
+        KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 10000000
+          description: The largest release kownip downloads on its own, in MB. 0 for no limit.
+        KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 1440
+          description: How often kownip reads the newest releases of every indexer, in minutes. 0 turns it off; any other value is at least 10. A change applies at once.
         KOWNIP_METADATA_STILLS:
           type: [string, "null"]
           enum: [all, "off", null]
@@ -17200,6 +17762,21 @@ components:
         version: { type: integer, enum: [1] }
         refreshSeconds: { type: integer, enum: [0, 5, 15, 60], description: Seconds between refreshes of the portal's lists; 0 is off. }
         showAdvancedSettings: { type: boolean }
+        dashboard:
+          type: array
+          maxItems: 60
+          description: |
+            The widgets of the portal's Dashboard, in order. Absent: the
+            portal's own first layout. moss does not know the widgets: the
+            portal skips an `id` or a `size` it has no widget for.
+          items:
+            type: object
+            additionalProperties: false
+            required: [id, size]
+            properties:
+              id: { type: string, minLength: 1, maxLength: 32, pattern: "^[A-Za-z0-9_-]+$" }
+              size: { type: string, minLength: 1, maxLength: 32, pattern: "^[A-Za-z0-9_-]+$" }
+              option: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$", description: "The widget's own choice, such as its range." }
     DownloaderSummary:
       type: object
       description: The brief live state of one built-in downloader, for the Clients list.
@@ -17940,7 +18517,7 @@ components:
     InsightsHistory:
       description: Body of `getInsightsHistory`.
       type: object
-      required: [range, items, next_cursor]
+      required: [range, items, next_cursor, total]
       properties:
         range: { $ref: "#/components/schemas/InsightsRange" }
         items:
@@ -17975,6 +18552,7 @@ components:
               completed: { type: boolean }
               bytes: { type: integer, minimum: 0, description: "Media bytes sent to the session." }
         next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        total: { type: integer, format: int64, description: "Every session the filters match, on any page." }
     InsightsEpisodeRef:
       description: An episode of a show.
       type: object
@@ -18430,12 +19008,31 @@ components:
         status:
           $ref: "#/components/schemas/RunStatus"
           description: How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass.
-        listener:
+        setting:
+          type: string
+          description: |
+            The key of the setting that holds this schedule, such as `KOWNIP_METADATA_SWEEP_SCHEDULE`.
+            Change the schedule with `PATCH /api/v1/admin/config` on this key; it applies at once, and
+            this list shows the new `schedule` and `next_run` after that. Absent when the schedule is
+            fixed, and on a library scan: a library keeps its own schedule (`scan_schedule` of
+            `PATCH /api/v1/libraries/{id}`), and the default in `KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE`
+            only seeds a library when it is created.
+    ServicesState:
+      type: object
+      description: |
+        The state of the services that are on or off and run no timed work: the NFS export,
+        the library mount and the listener for Jellyfin apps. A service that has not reported
+        yet is absent.
+      properties:
+        nfs:
           $ref: "#/components/schemas/ListenerStatus"
-          description: The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`) and the listener for Jellyfin apps (`export.jellyfin`).
+          description: The NFS export (`KOWNIP_EXPORT_NFS_ENABLED`).
         mount:
           $ref: "#/components/schemas/MountStatus"
-          description: The state of the library mount. Only on `export.mount`.
+          description: The library mount (`KOWNIP_EXPORT_MOUNT_PATH`).
+        jellyfin:
+          $ref: "#/components/schemas/ListenerStatus"
+          description: The listener for Jellyfin apps (`KOWNIP_EXPORT_JELLYFIN_ENABLED`).
     MountStatus:
       type: object
       description: |
@@ -18652,12 +19249,13 @@ components:
           description: |
             The titles that may search this indexer (see `listTags`). Left
             out: none. A bad tag is `invalid_indexer`, field `tags`.
+        multi_languages: { $ref: "#/components/schemas/MultiLanguages" }
     Indexer:
       type: object
       required: [id, name, kind, protocol, base_url, api_path, api_key_set, secret_problem, categories, extra_query,
                  priority, enable_automatic_search, enable_interactive_search, rss, minimum_seeders,
                  query_limit, grab_limit, limit_period, search_pages, cache_minutes, download_client_id,
-                 tags, caps, status, created_at, updated_at]
+                 tags, multi_languages, caps, status, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -18689,6 +19287,7 @@ components:
         cache_minutes: { type: integer }
         download_client_id: { type: string, nullable: true, description: "`null`: grabs go to the first client of the protocol." }
         tags: { $ref: "#/components/schemas/TagList" }
+        multi_languages: { $ref: "#/components/schemas/MultiLanguages" }
         status: { $ref: "#/components/schemas/IndexerStatus" }
         caps:
           nullable: true
@@ -18697,6 +19296,22 @@ components:
           description: The last caps a test read for this indexer; null before one.
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    MultiLanguages:
+      description: |
+        The languages of a release of this indexer whose name says `MULTi`.
+        They count beside the ones the name or the indexer gives. `Original` is
+        the original language of the title. Empty (the default): the word adds
+        nothing. A name outside the list is `invalid_indexer`, field
+        `multi_languages`.
+      type: array
+      maxItems: 34
+      uniqueItems: true
+      default: []
+      items:
+        anyOf:
+          - $ref: "#/components/schemas/ReleaseLanguage"
+          - type: string
+            enum: [Original]
     IndexerStatus:
       type: object
       description: |
@@ -19218,13 +19833,16 @@ components:
           maxItems: 5
           description: When nothing was accepted, the most common reasons, most first; else empty.
           items: { $ref: "#/components/schemas/TitleSearchReason" }
+        held_until: { type: string, format: date-time, description: "When `outcome` is `held`: when the release may be downloaded." }
         releases_found: { type: integer, description: Releases the indexers listed. }
         indexers_asked: { type: integer }
     TitleSearchOutcome:
       type: string
-      enum: [grabbed, nothing_accepted, no_results, grab_failed]
+      enum: [grabbed, held, nothing_accepted, no_results, grab_failed]
       description: |
-        `grabbed`: a release went to a download client. `nothing_accepted`:
+        `grabbed`: a release went to a download client. `held`: a release was
+        accepted and waits before it is downloaded (see
+        `getDownloadQueue`). `nothing_accepted`:
         releases were found, none was accepted. `no_results`: no indexer
         listed anything (or none is enabled for automatic search).
         `grab_failed` (job only): releases were accepted but every grab
@@ -19244,13 +19862,14 @@ components:
       type: object
       description: |
         The `result` (and `progress`) of a `title-search` job. Counts are of
-        items (films or episodes); once done, `grabbed + nothing_found +
+        items (films or episodes); once done, `grabbed + held + nothing_found +
         failed = wanted`.
-      required: [wanted, searched, grabbed, nothing_found, failed, searches]
+      required: [wanted, searched, grabbed, held, nothing_found, failed, searches]
       properties:
         wanted: { type: integer, description: Items wanted when the job started. }
         searched: { type: integer, description: Items searched so far. }
         grabbed: { type: integer, description: Items a grab covers; each episode of a grabbed pack counts. }
+        held: { type: integer, description: Items with a release that waits before it is downloaded. }
         nothing_found: { type: integer, description: Items with nothing accepted or no results. }
         failed: { type: integer, description: Items whose accepted releases all failed to grab. }
         searches:
@@ -19272,6 +19891,7 @@ components:
               grab_id: { type: string }
               release_title: { type: string }
               message: { type: string, description: Why the grab failed. }
+              held_until: { type: string, format: date-time, description: "When `outcome` is `held`: when the release may be downloaded." }
     WantedGrab:
       type: object
       description: One grab of a Wanted job or the RSS sync.
@@ -19301,8 +19921,9 @@ components:
         last 24 hours, and items an open grab is for, are skipped. A season
         with 3 or more wanted episodes is searched as a pack first. Counts
         are of items (films or episodes).
-      required: [titles, wanted, searched, grabbed, nothing_found, failed, skipped_recent, skipped_in_flight, titles_failed, grabs]
+      required: [titles, wanted, searched, grabbed, held, nothing_found, failed, skipped_recent, skipped_in_flight, titles_failed, grabs]
       properties:
+        held: { type: integer, description: Items with a release that waits before it is downloaded. }
         titles: { type: integer, description: Monitored titles looked at. }
         wanted: { type: integer, description: "Items to search, once the skips are taken out." }
         searched: { type: integer, description: Items searched so far. }
@@ -19318,13 +19939,14 @@ components:
     RssSyncJobResult:
       type: object
       description: |
-        The `result` (and `progress`) of an `rss-sync` job (every 15
-        minutes). It reads the recent feed of each indexer with `rss` on
+        The `result` (and `progress`) of an `rss-sync` job (every
+        `KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES`). It reads the recent feed of each indexer with `rss` on
         (honouring back-off and limits), skips items published no later than
         the newest one read before, matches the rest to monitored titles,
         and grabs the best release for each wanted item.
-      required: [indexers, items, new_items, skipped_read, unmatched, not_wanted, matched, searched, grabbed, nothing_accepted, failed, skipped_in_flight, grabs]
+      required: [indexers, items, new_items, skipped_read, unmatched, not_wanted, matched, searched, grabbed, held, nothing_accepted, failed, skipped_in_flight, grabs]
       properties:
+        held: { type: integer, description: "Of the wanted items judged, those with a release that waits before it is downloaded." }
         indexers:
           type: array
           items:
@@ -19381,6 +20003,75 @@ components:
               to: { type: string, description: Relative to the new library root. }
               result: { type: string, enum: [moved, unchanged, failed, not_moved] }
               error: { type: string, description: Why it failed. }
+    PruneJobResult:
+      type: object
+      description: The `result` of a `tasks.prune` job, which is what the history clean-up deleted.
+      required: [jobs, tasks, log_lines]
+      properties:
+        jobs: { type: integer, description: Finished jobs deleted. }
+        tasks: { type: integer, description: Tasks deleted. }
+        log_lines: { type: integer, description: Job log lines deleted. }
+    TitleSweepJobResult:
+      type: object
+      description: The `result` of a `metadata.sweep` job, which is what the sweep of stored provider data did.
+      required: [refreshed, deleted, failed]
+      properties:
+        refreshed: { type: integer, description: Library titles whose provider data was fetched again. }
+        deleted: { type: integer, description: "Stored titles that no library holds, deleted." }
+        failed: { type: integer, description: Refreshes that failed; they are tried again at the next sweep. }
+    LogPurgeJobResult:
+      type: object
+      description: The `result` of a `logs.purge` job, which is what the clean-up of stored logs and resolved issues deleted.
+      required: [by_age, by_size, issues]
+      properties:
+        by_age: { type: integer, description: Log lines deleted because they were older than the retention of their priority. }
+        by_size: { type: integer, description: Log lines deleted to get under the size limit. }
+        issues: { type: integer, description: Resolved issues deleted because they were old. }
+    SnapshotJobResult:
+      type: object
+      description: |
+        The `result` of a `db.backup` job: the snapshot it wrote. A failed job has none; its
+        `error` says why.
+      required: [path, removed]
+      properties:
+        path: { type: string, description: The snapshot file. }
+        removed: { type: integer, description: Older snapshots deleted to keep the newest ones only. }
+    PostListsJobResult:
+      type: object
+      description: The `result` of a `usenet.layouts` job, which is how the Usenet post lists matched the catalog.
+      required: [kept, removed, adopted, waiting, partials, failed]
+      properties:
+        kept: { type: integer, description: Post lists that a file uses. }
+        removed: { type: integer, description: "Post lists that no file uses, deleted." }
+        adopted: { type: integer, description: Post lists of another database taken over. }
+        waiting: { type: integer, description: Post lists of another database whose library is not here yet. }
+        partials: { type: integer, description: Half-written post lists removed. }
+        failed: { type: integer, description: Post lists that could not be read or changed. }
+    DownloadRefreshJobResult:
+      type: object
+      description: The `result` of a `downloads.refresh` job, which is what the open downloads did since the last one.
+      required: [checked, imported, failed, lost]
+      properties:
+        checked: { type: integer, description: Open downloads looked at. }
+        imported: { type: integer, description: Downloads imported into a library. }
+        failed: { type: integer, description: Downloads that failed. }
+        lost: { type: integer, description: Downloads their client no longer has. }
+    HeldReleasesJobResult:
+      type: object
+      description: The `result` of a `downloads.held` job, which is what became of the releases that wait before a download.
+      required: [waiting, grabbed, failed, dropped]
+      properties:
+        waiting: { type: integer, description: Items that still wait. }
+        grabbed: { type: integer, description: Releases sent to a download client. }
+        failed: { type: integer, description: Downloads that did not start; they are tried again. }
+        dropped: { type: integer, description: "Items let go: nothing is left to download, or it is no longer wanted." }
+    RequestSweepJobResult:
+      type: object
+      description: The `result` of a `requests.sweep` job.
+      required: [searched, grabbed]
+      properties:
+        searched: { type: integer, description: Wanted requests searched again. }
+        grabbed: { type: integer, description: "Of those, requests a release was downloaded for." }
     SegmentsJobResult:
       type: object
       description: |
@@ -19570,7 +20261,7 @@ components:
             properties:
               code:
                 type: string
-                description: A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`.
+                description: A decision engine code (`quality_not_allowed`, `blocklisted`, `past_retention`, `above_size_limit`, `below_minimum_age`, `protocol_not_allowed`, ...) or `not_enough_seeders`.
               text: { type: string }
         languages:
           type: array
@@ -19726,6 +20417,94 @@ components:
                 True when the client still exists and its kind can pause
                 (see `pauseGrab`). Blackhole clients and the built-in
                 Usenet engine cannot pause.
+    HeldRelease:
+      type: object
+      description: |
+        What waits for one film, episode or season before an automatic
+        download. The release shown is the best one found so far.
+      required: [id, target, release_title, protocol, indexer_id, indexer_name, size, quality, quality_name,
+                 custom_formats, languages, info_url, releases, due_at, reason, message, request_id, by_hand,
+                 created_at, updated_at]
+      properties:
+        id: { type: string }
+        target: { $ref: "#/components/schemas/StoredGrabTarget" }
+        release_title: { type: string }
+        protocol: { type: string, enum: [usenet, torrent] }
+        indexer_id: { type: string }
+        indexer_name: { type: string }
+        size: { type: integer, nullable: true }
+        quality: { type: string, description: A quality key. }
+        quality_name: { type: string, nullable: true, description: The quality's display name. }
+        custom_formats:
+          type: array
+          items:
+            type: object
+            required: [name, score]
+            properties:
+              name: { type: string }
+              score: { type: integer }
+        languages:
+          type: array
+          items: { type: string }
+        info_url: { type: string, nullable: true, description: The release's page on its indexer. }
+        releases: { type: integer, minimum: 1, description: "How many releases wait, the shown one included." }
+        due_at: { type: string, format: date-time, description: "When it is downloaded, or tried again." }
+        reason:
+          type: string
+          enum: [delay, minimum_age, retry]
+          description: |
+            `delay`: the delay profile waits for a better release.
+            `minimum_age`: the post is newer than the minimum age. `retry`:
+            the download did not start (`message` says why).
+        message: { type: string, nullable: true, description: Why the last download did not start. }
+        request_id: { type: string, nullable: true, description: The request it is for. }
+        by_hand: { type: boolean, description: "True when a person started the search; then only the minimum age holds it." }
+        created_at: { type: string, format: date-time, description: When the first release was found. }
+        updated_at: { type: string, format: date-time }
+    DelayProfileInput:
+      type: object
+      additionalProperties: false
+      required: [enable_usenet, enable_torrent, usenet_delay, torrent_delay, bypass_if_highest_quality,
+                 bypass_if_above_score, minimum_score]
+      properties:
+        enable_usenet: { type: boolean, description: Usenet releases may be downloaded. }
+        enable_torrent: { type: boolean, description: Torrents may be downloaded. }
+        preferred_protocol:
+          type: string
+          nullable: true
+          enum: [usenet, torrent]
+          description: Ranks first among otherwise equal releases. Null for no preference.
+        usenet_delay: { type: integer, minimum: 0, maximum: 43200, description: "Minutes a Usenet release waits, counted from its post. 0: no wait." }
+        torrent_delay: { type: integer, minimum: 0, maximum: 43200, description: "Minutes a torrent waits, counted from its release. 0: no wait." }
+        bypass_if_highest_quality:
+          type: boolean
+          description: A release of the best quality the quality profile allows does not wait.
+        bypass_if_above_score:
+          type: boolean
+          description: A release that scores `minimum_score` or more does not wait.
+        minimum_score: { type: integer, minimum: -1000000, maximum: 1000000, description: The custom format score of `bypass_if_above_score`. }
+    DelayProfile:
+      type: object
+      description: |
+        With a preferred protocol, only its releases can skip the wait. The
+        minimum age of a Usenet post is never skipped.
+      required: [id, enable_usenet, enable_torrent, preferred_protocol, usenet_delay, torrent_delay,
+                 bypass_if_highest_quality, bypass_if_above_score, minimum_score, tags, order]
+      properties:
+        id: { type: string }
+        enable_usenet: { type: boolean }
+        enable_torrent: { type: boolean }
+        preferred_protocol: { type: string, nullable: true, enum: [usenet, torrent] }
+        usenet_delay: { type: integer }
+        torrent_delay: { type: integer }
+        bypass_if_highest_quality: { type: boolean }
+        bypass_if_above_score: { type: boolean }
+        minimum_score: { type: integer }
+        tags:
+          type: array
+          items: { type: string }
+          description: Empty for `default`, which is for every title.
+        order: { type: integer, description: Its place in the list. }
     TitleAcquisition:
       type: object
       description: |
@@ -20208,11 +20987,25 @@ components:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"
         - type: object
-          required: [id, formats, scores, sizes, created_at, updated_at]
+          required: [id, formats, scores, sizes, origin, created_at, updated_at]
           properties:
             id: { type: string }
+            origin: { $ref: "#/components/schemas/RuleOrigin" }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
+    RuleOrigin:
+      description: |
+        Where a custom format or a quality profile came from, when it was added
+        from a preset. A change of it keeps its origin; a copy has none. Null:
+        a person made it or took it from a file.
+      type: [object, "null"]
+      required: [guide, commit, date, changed, newer]
+      properties:
+        guide: { type: string, enum: [trash] }
+        commit: { type: string, description: The commit of the guide it was added from. }
+        date: { type: string, format: date, description: The date of that commit. }
+        changed: { type: boolean, description: It was changed here after it was added. A new name does not count. }
+        newer: { type: boolean, description: This server has a newer version of it. Nothing changes by itself. }
     ConditionFlags:
       type: object
       properties:
@@ -20226,7 +21019,7 @@ components:
           required: [type, pattern]
           properties:
             type: { type: string, enum: [title] }
-            pattern: { type: string, maxLength: 500, description: "A regular expression on the whole release name. Case does not matter. No look-around or back-references." }
+            pattern: { type: string, maxLength: 500, description: "A regular expression on the whole release name. Case does not matter. Look-around and back-references work, with a limit on the work for one release: a format with a pattern that reaches it does not match that release." }
     GroupCondition:
       allOf:
         - $ref: "#/components/schemas/ConditionFlags"
@@ -20250,7 +21043,44 @@ components:
           required: [type, value]
           properties:
             type: { type: string, enum: [language] }
-            value: { type: string, description: "A language name, for example `French`. Case does not matter." }
+            value: { type: string, description: "A language name, for example `French`, or `Original`: the original language of the title. Case does not matter. A release that names no language counts as one in the original language. When that is not known, it has no language and `Original` does not match." }
+    ReleaseLanguage:
+      description: A language that kownip reads from release names.
+      type: string
+      enum:
+        - English
+        - French
+        - German
+        - Spanish
+        - Spanish (Latino)
+        - Italian
+        - Japanese
+        - Korean
+        - Chinese
+        - Russian
+        - Portuguese
+        - Portuguese (Brazil)
+        - Dutch
+        - Swedish
+        - Norwegian
+        - Danish
+        - Finnish
+        - Polish
+        - Hindi
+        - Tamil
+        - Telugu
+        - Malayalam
+        - Turkish
+        - Arabic
+        - Hebrew
+        - Greek
+        - Czech
+        - Hungarian
+        - Thai
+        - Vietnamese
+        - Ukrainian
+        - Romanian
+        - Icelandic
     SourceCondition:
       allOf:
         - $ref: "#/components/schemas/ConditionFlags"
@@ -20465,6 +21295,277 @@ components:
               to: { type: string }
               result: { type: string, enum: [moved, changed, failed] }
               error: { type: string }
+    RuleFileKind:
+      type: string
+      enum: [custom-formats, quality-profiles, quality-definitions]
+    RuleFile:
+      description: |
+        A kownip export. `formats` is in a file of custom formats and in one of
+        quality profiles, `profiles` only in one of quality profiles,
+        `qualities` only in one of quality definitions.
+      type: object
+      required: [kownip, version]
+      properties:
+        kownip: { $ref: "#/components/schemas/RuleFileKind" }
+        version: { type: integer, enum: [1], description: The version of this kind of file. }
+        formats:
+          type: array
+          items: { $ref: "#/components/schemas/CustomFormatInput" }
+        profiles:
+          description: In a file, a score names its custom format by name.
+          type: array
+          items: { $ref: "#/components/schemas/QualityProfileInput" }
+        qualities:
+          type: array
+          items:
+            allOf:
+              - $ref: "#/components/schemas/SizeLimits"
+              - type: object
+                required: [quality, title]
+                properties:
+                  quality: { type: string, description: A quality key. }
+                  title: { type: string }
+    RuleFileNote:
+      description: Something that was changed or left out, and why.
+      type: object
+      required: [code, text, condition]
+      properties:
+        code:
+          type: string
+          enum:
+            - pattern
+            - language
+            - flag
+            - release_type
+            - unknown_kind
+            - bad_value
+            - format_left_out
+            - rewritten
+            - approximate
+            - renamed
+            - unknown_quality
+            - bad_size
+            - cutoff_moved
+            - score_left_out
+            - score_changed
+            - profile_language
+            - profile_left_out
+        text: { type: string, description: A sentence for a person. }
+        condition: { type: [string, "null"], description: "The name of the condition it is about." }
+    RuleFileReading:
+      type: object
+      required: [kind, app, needs_app, formats, profiles, qualities, notes]
+      properties:
+        kind: { $ref: "#/components/schemas/RuleFileKind" }
+        app:
+          type: [string, "null"]
+          enum: [sonarr, radarr, null]
+          description: The app the file is from. Null for a kownip file, and when it makes no difference.
+        needs_app:
+          type: boolean
+          description: The file means something else in each app. The lists are empty; send it again with `app`.
+        formats:
+          description: The custom formats, also those a profile file carries.
+          type: array
+          items: { $ref: "#/components/schemas/RuleFileFormat" }
+        profiles:
+          type: array
+          items: { $ref: "#/components/schemas/RuleFileProfile" }
+        qualities:
+          type: array
+          items: { $ref: "#/components/schemas/RuleFileQuality" }
+        notes:
+          description: Notes about the file as a whole.
+          type: array
+          items: { $ref: "#/components/schemas/RuleFileNote" }
+    RuleFileFormat:
+      type: object
+      required: [ref, name, state, existing_id, guide_id, free_name, needs_choice, source, format, notes]
+      properties:
+        ref: { type: string, description: "Its key in this reading. The scores of the profiles name it so." }
+        name: { type: string, description: Its name in the file. }
+        state:
+          type: string
+          enum: [new, same, clash, changed, older, left_out]
+          description: |
+            `new`: no format here has its name. `same`: the format here with
+            its name has the same conditions. `clash`: it has other
+            conditions. `left_out`: it cannot be imported; the notes say why.
+            Only in a preset: `changed` is a format here that came from the
+            same entry of the guide and was changed here, `older` is one that
+            came from an older version of it. Either is used as it is.
+        existing_id: { type: [string, "null"], description: "The format here with the same name, or from the same entry of the guide." }
+        guide_id: { $ref: "#/components/schemas/GuideId" }
+        free_name: { type: [string, "null"], description: "With `clash`: a free name, to add it beside the one here." }
+        needs_choice:
+          type: boolean
+          description: The translation does not match the same releases. A person takes it as translated or leaves it out.
+        source:
+          description: "With `needs_choice`: the conditions at issue, as the app has them."
+          type: array
+          items: { type: string }
+        format:
+          description: The format, ready to store.
+          oneOf:
+            - $ref: "#/components/schemas/CustomFormatInput"
+            - type: "null"
+        notes:
+          type: array
+          items: { $ref: "#/components/schemas/RuleFileNote" }
+    GuideId:
+      description: "The entry of the guide, in the reading of a preset. Null in the reading of a file."
+      type: [string, "null"]
+    RuleFileProfile:
+      type: object
+      required: [name, guide_id, profile, notes]
+      properties:
+        name: { type: string, description: Its name in the file. }
+        guide_id: { $ref: "#/components/schemas/GuideId" }
+        profile:
+          description: |
+            The profile under a name that is free. A score names its format by
+            the `ref` of a format of this reading or the id of a format here.
+            Null when the profile is left out; the notes say why.
+          oneOf:
+            - $ref: "#/components/schemas/QualityProfileInput"
+            - type: "null"
+        notes:
+          type: array
+          items: { $ref: "#/components/schemas/RuleFileNote" }
+    RuleFileQuality:
+      type: object
+      required: [quality, name, limits, title, current_limits, current_title, changed]
+      properties:
+        quality: { type: string, description: A quality key. }
+        name: { type: string }
+        limits:
+          description: The limits of the file. Null when it has none to use.
+          oneOf:
+            - $ref: "#/components/schemas/SizeLimits"
+            - type: "null"
+        title: { type: [string, "null"], description: "The title of the file. Null when it has none to use." }
+        current_limits: { $ref: "#/components/schemas/SizeLimits" }
+        current_title: { type: string }
+        changed: { type: boolean, description: The file has other values than this server. }
+    RuleImportInput:
+      type: object
+      additionalProperties: false
+      properties:
+        formats:
+          type: array
+          maxItems: 500
+          items:
+            type: object
+            required: [ref, format]
+            additionalProperties: false
+            properties:
+              ref: { type: string, description: A key of its own in this request. }
+              format: { $ref: "#/components/schemas/CustomFormatInput" }
+              guide_id:
+                type: [string, "null"]
+                description: The `guide_id` of the reading of a preset. The server stores the origin with the format.
+        profiles:
+          description: A score names its format by the `ref` of a new format in this request or the id of a stored one.
+          type: array
+          maxItems: 100
+          items:
+            allOf:
+              - $ref: "#/components/schemas/QualityProfileInput"
+              - type: object
+                properties:
+                  guide_id:
+                    type: [string, "null"]
+                    description: The `guide_id` of the reading of a preset. The server stores the origin with the profile.
+        qualities:
+          type: array
+          items:
+            type: object
+            required: [quality]
+            additionalProperties: false
+            properties:
+              quality: { type: string, description: A quality key. }
+              limits:
+                description: Left out or null keeps the limits. The built-in ones remove the change.
+                oneOf:
+                  - $ref: "#/components/schemas/SizeLimits"
+                  - type: "null"
+              title:
+                type: [string, "null"]
+                maxLength: 100
+                description: Left out or null keeps the title. An empty one, or the quality's name, clears it.
+    RulePresetSource:
+      type: object
+      required: [guide, name, url, commit, date]
+      properties:
+        guide: { type: string, enum: [trash] }
+        name: { type: string, examples: [TRaSH Guides] }
+        url: { type: string, description: The site of the guide. }
+        commit: { type: string }
+        date: { type: string, format: date, description: The date of the commit. }
+    RulePresetKind:
+      description: What a preset is made for. A profile of one can still be used for the other.
+      type: string
+      enum: [movies, series]
+    RulePresets:
+      type: object
+      required: [source, items]
+      properties:
+        source: { $ref: "#/components/schemas/RulePresetSource" }
+        items:
+          type: array
+          items:
+            type: object
+            required: [id, kind, group, name, qualities]
+            properties:
+              id: { type: string }
+              kind: { $ref: "#/components/schemas/RulePresetKind" }
+              group: { type: string, description: "The guide's group of profiles, for example `Standard` or `Anime`." }
+              name: { type: string }
+              qualities:
+                description: The steps the profile accepts, best first. A group of qualities is one step.
+                type: array
+                items: { type: string }
+    RulePresetReading:
+      type: object
+      required: [source, kind, reading, groups, exclusive, unscored]
+      properties:
+        source: { $ref: "#/components/schemas/RulePresetSource" }
+        kind: { $ref: "#/components/schemas/RulePresetKind" }
+        reading:
+          description: |
+            One profile with a score for every format of `formats`, also those
+            of the groups. Take the score of a format out of the profile to
+            leave the format out.
+          allOf:
+            - $ref: "#/components/schemas/RuleFileReading"
+        groups:
+          description: |
+            The formats a person can take or leave. A format of `reading` in no
+            group belongs to the profile itself. No format is in two groups.
+          type: array
+          items:
+            type: object
+            required: [name, description, default, formats, picked, unscored]
+            properties:
+              name: { type: string }
+              description: { type: string, description: Plain text of the guide. It can be empty. }
+              default: { type: boolean, description: The guide takes this group for this profile. }
+              formats:
+                description: The `ref`s of its formats.
+                type: array
+                items: { type: string }
+              picked:
+                description: The `ref`s that the guide takes when a person takes the group.
+                type: array
+                items: { type: string }
+              unscored: { type: integer, minimum: 0, description: Formats of the group with no score for this profile. They are left out. }
+        exclusive:
+          description: Sets of `ref`s of which a profile uses only one.
+          type: array
+          items:
+            type: array
+            items: { type: string }
+        unscored: { type: integer, minimum: 0, description: Formats of the profile itself with no score. They are left out. }
     CustomFormatInput:
       type: object
       required: [name, conditions]
@@ -20473,7 +21574,7 @@ components:
         conditions:
           type: array
           minItems: 1
-          maxItems: 40
+          maxItems: 200
           items: { $ref: "#/components/schemas/FormatCondition" }
         include_in_name:
           type: boolean
@@ -20486,7 +21587,7 @@ components:
       allOf:
         - $ref: "#/components/schemas/CustomFormatInput"
         - type: object
-          required: [id, include_in_name, created_at, updated_at]
+          required: [id, include_in_name, origin, created_at, updated_at]
           properties:
             conditions:
               type: array
@@ -20495,6 +21596,7 @@ components:
                   - $ref: "#/components/schemas/FormatCondition"
                   - required: [negate, required]
             id: { type: string }
+            origin: { $ref: "#/components/schemas/RuleOrigin" }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
     CustomFormatTest:
@@ -20513,7 +21615,10 @@ components:
             modifier: { type: string }
             group: { type: [string, "null"] }
             edition: { type: [string, "null"] }
-            languages: { type: array, items: { type: string } }
+            languages:
+              type: array
+              items: { type: string }
+              description: The languages the release counts as. With none in the name, the original language that was sent.
             release_type:
               type: [string, "null"]
               enum: [single_episode, multi_episode, season_pack, null]
@@ -20649,6 +21754,7 @@ components:
         id: { type: string }
         kind: { type: string, enum: [movie, episode] }
         title: { type: string, description: "The movie's title, or the episode's." }
+        series_id: { type: string, description: "Episodes only: the series the episode belongs to." }
         series_title: { type: string, description: "Episodes only." }
         season: { type: integer, minimum: 0, description: "Episodes only. 0 is specials." }
         episode: { type: integer, minimum: 0, description: "Episodes only." }

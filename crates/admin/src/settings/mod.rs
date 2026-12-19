@@ -41,4 +41,6 @@ impl fmt::Display for Error {
 impl std::error::Error for Error {}
 
 #[cfg(test)]
+mod sign_in_tests;
+#[cfg(test)]
 mod tests;

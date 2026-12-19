@@ -120,6 +120,7 @@ async fn setup() -> Setup {
         download_client_id: None,
         tags: Vec::new(),
         rss: true,
+        multi_languages: Vec::new(),
     };
     clients
         .create_indexer(

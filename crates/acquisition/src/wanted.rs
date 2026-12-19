@@ -7,7 +7,8 @@
 //!   and episode whose file is below the cutoff of a profile that allows
 //!   upgrades; a grab must be an upgrade (the upgrade rules of
 //!   `crates/release`).
-//! - `rss-sync` (every [`RSS_EVERY`]) reads the newest releases of every
+//! - `rss-sync` (`KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES`, off at 0) reads
+//!   the newest releases of every
 //!   indexer with `rss` on, matches each to a monitored title and grabs the
 //!   best release per wanted item.
 //!
@@ -24,6 +25,9 @@
 //! - The indexer back-off and limits, and the tag rule, are those of every
 //!   automatic search (`super::search`, `super::tags`).
 //!
+//! A release found may wait for the delay profile or the minimum age before it
+//! is downloaded (`super::holds`).
+//!
 //! The jobs run one at a time per kind: a timer does not start a job while
 //! one of the kind is active.
 
@@ -34,11 +38,9 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
 use super::grab::{GrabRecord, GrabStore};
+use super::holds::{How, Source, Want};
 use super::search::{Recent, Searcher};
-use super::titles::{
-    apply_fit, grab_best, worse, Error, Fit, Item, JobResult, OutcomeKind, TargetItem, Title,
-    TitleKind, TitleSearch,
-};
+use super::titles::{Error, Item, JobResult, OutcomeKind, Title, TitleKind, TitleSearch};
 use crate::clients::store::{Store as AcquisitionStore, StoredIndexer};
 use moss_catalog::tables::TitleTable;
 use moss_catalog::{TITLE_MOVIE, TITLE_SERIES};
@@ -46,8 +48,9 @@ use moss_download::indexer::IndexerRelease;
 use moss_jobs::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
 use moss_jobs::timer::{First, Timer, When};
 use moss_platform::db::{self, Db};
+use moss_platform::schedule::{Live, Schedule, ServerZone};
 use moss_platform::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
-use moss_release::{Held, Profile, Release};
+use moss_release::{Profile, Release};
 
 /// The job kind of the missing search; its key is the kind.
 pub const JOB_MISSING: &str = "wanted-missing";
@@ -66,8 +69,10 @@ pub const KIND_RSS: &str = "rss-sync.run";
 pub const MISSING_EVERY: Duration = Duration(6 * HOUR.0);
 /// How often the cutoff search runs.
 pub const CUTOFF_EVERY: Duration = Duration(DAY.0);
-/// How often the RSS sync runs.
-pub const RSS_EVERY: Duration = Duration(15 * MINUTE.0);
+/// The setting of how often the RSS sync runs.
+pub const RSS_SETTING: &str = "KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES";
+/// The RSS sync's id on the Schedules page.
+pub const RSS_SCHEDULE: &str = "wanted.rss";
 /// An item searched less than this long ago is not searched again.
 pub const RESEARCH_AFTER: Duration = Duration(DAY.0);
 /// The wait before a timer's first job when the job never ran.
@@ -170,7 +175,7 @@ pub struct WantedGrab {
 }
 
 /// The progress and result of a `wanted-missing` or `wanted-cutoff` job.
-/// Counts are of items (films and episodes): `grabbed + nothing_found +
+/// Counts are of items (films and episodes): `grabbed + held + nothing_found +
 /// failed = searched`; `searched` reaches `wanted` unless a title fails.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WantedResult {
@@ -182,6 +187,9 @@ pub struct WantedResult {
     pub searched: usize,
     /// Items a grab covers.
     pub grabbed: usize,
+    /// Items with a release that waits before it is downloaded.
+    #[serde(default)]
+    pub held: usize,
     /// Items searched with nothing accepted or no results.
     pub nothing_found: usize,
     /// Items whose accepted releases all failed to grab.
@@ -203,6 +211,7 @@ impl WantedResult {
         let mut out = self.clone();
         out.searched += part.searched;
         out.grabbed += part.grabbed;
+        out.held += part.held;
         out.nothing_found += part.nothing_found;
         out.failed += part.failed;
         out.grabs.extend(
@@ -265,6 +274,9 @@ pub struct RssResult {
     pub searched: usize,
     /// Of those, items a release was grabbed for.
     pub grabbed: usize,
+    /// Of those, items with a release that waits before it is downloaded.
+    #[serde(default)]
+    pub held: usize,
     /// Of those, items no release was accepted for.
     pub nothing_accepted: usize,
     /// Of those, items whose accepted releases all failed to grab.
@@ -279,7 +291,7 @@ pub struct RssResult {
 
 /// The films, episodes and seasons open grabs are for.
 #[derive(Debug, Default)]
-struct InFlight {
+pub(super) struct InFlight {
     movies: HashSet<String>,
     episodes: HashSet<String>,
     /// `(series id, season)` of a grab naming a season but no episode in
@@ -288,7 +300,7 @@ struct InFlight {
 }
 
 impl InFlight {
-    async fn load(db: &Db) -> Result<InFlight, db::Error> {
+    pub(super) async fn load(db: &Db) -> Result<InFlight, db::Error> {
         let mut out = InFlight::default();
         for grab in GrabStore::new(db.clone()).active().await? {
             out.add(db, &grab).await?;
@@ -323,7 +335,7 @@ impl InFlight {
         Ok(())
     }
 
-    fn holds(&self, title: &Title, item: &Item) -> bool {
+    pub(super) fn holds(&self, title: &Title, item: &Item) -> bool {
         match title.kind {
             TitleKind::Movie => self.movies.contains(&item.id),
             TitleKind::Series => {
@@ -529,7 +541,7 @@ impl Wanted {
             let report = |r: &JobResult| progress(&base.with(&title, r));
             let outcome = self
                 .titles
-                .search_items(&title, &items, &mut part, &report)
+                .search_items(&title, &items, How::Automatic, &mut part, &report)
                 .await;
             result = result.with(&title, &part);
             if let Err(e) = outcome {
@@ -739,15 +751,6 @@ impl Wanted {
                 continue;
             }
             let pack = key.season;
-            let held = match pack {
-                Some(_) => chosen
-                    .iter()
-                    .map(|e| e.held)
-                    .collect::<Option<Vec<Held>>>()
-                    .and_then(|all| all.into_iter().reduce(|a, b| worse(&title.profile, a, b))),
-                None => chosen.iter().map(|i| i.held).next().flatten(),
-            };
-            let input = TitleSearch::input(title, chosen[0], false, held, pack.is_some());
             let mut by_indexer: BTreeMap<usize, Vec<IndexerRelease>> = BTreeMap::new();
             for (n, item) in releases {
                 by_indexer.entry(n).or_default().push(item);
@@ -756,29 +759,27 @@ impl Wanted {
                 .into_iter()
                 .map(|(n, items)| (indexers[n].clone(), items))
                 .collect();
-            let mut outcome = match self.searcher().judge(&input, read).await {
+            let season = chosen[0].season;
+            let wanted: Vec<Item> = chosen.iter().map(|i| (*i).clone()).collect();
+            let want = Want {
+                title,
+                items: &wanted,
+                pack,
+            };
+            let outcome = match self
+                .titles
+                .take(want, Source::Read(read), How::Automatic)
+                .await
+            {
                 Ok(o) => o,
                 Err(e) => {
                     warn(format!("{} \"{}\": {e}", title.kind.key(), title.title));
                     continue;
                 }
             };
-            let fit = match (title.kind, pack) {
-                (TitleKind::Movie, _) => Fit::Movie,
-                (TitleKind::Series, Some(season)) => Fit::Pack(season),
-                (TitleKind::Series, None) => chosen[0].fit(),
-            };
-            apply_fit(&mut outcome, fit);
-            let season = chosen[0].season;
-            let numbers: Vec<TargetItem> =
-                chosen.iter().filter_map(|i| i.target_episode()).collect();
-            let target = match title.kind {
-                TitleKind::Movie => TitleSearch::target(title, None, &[]),
-                TitleKind::Series => TitleSearch::target(title, season, &numbers),
-            };
             result.searched += 1;
-            match grab_best(self.titles.grabber(), outcome.found.iter(), &target, false).await {
-                Ok(Some(record)) => {
+            match (outcome.grab, outcome.grab_error) {
+                (Some(record), _) => {
                     result.grabbed += 1;
                     in_flight.mark(title, &chosen);
                     result.grabs.push(WantedGrab {
@@ -805,11 +806,12 @@ impl Wanted {
                         release_title: record.release_title,
                     });
                 }
-                Ok(None) => result.nothing_accepted += 1,
-                Err((e, _)) => {
+                (None, Some((e, _))) => {
                     result.failed += 1;
                     warn(format!("{} \"{}\": {e}", title.kind.key(), title.title));
                 }
+                (None, None) if outcome.kind == OutcomeKind::Held => result.held += 1,
+                (None, None) => result.nothing_accepted += 1,
             }
             progress(result);
         }
@@ -1305,9 +1307,8 @@ pub async fn start(scheduler: &Arc<Scheduler>, job: &'static str) -> tasks::Resu
     })
 }
 
-/// The timers: `(job kind, schedule id, label, interval)`.
-pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
-    (JOB_RSS, "wanted.rss", "RSS sync", RSS_EVERY),
+/// The timers of the two searches: `(job kind, schedule id, label, interval)`.
+pub const TIMERS: [(&str, &str, &str, Duration); 2] = [
     (
         JOB_MISSING,
         "wanted.missing",
@@ -1322,28 +1323,72 @@ pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
     ),
 ];
 
+/// The RSS sync's schedule for `minutes` ([`RSS_SETTING`]): never at 0.
+pub fn rss_schedule(minutes: i64) -> Schedule {
+    if minutes <= 0 {
+        Schedule::Manual
+    } else {
+        Schedule::Every(Duration(minutes.saturating_mul(MINUTE.0)))
+    }
+}
+
+/// When the RSS sync runs, changed without a restart.
+pub struct RssTimer {
+    live: Arc<Live>,
+    schedules: Arc<moss_jobs::schedules::Registry>,
+}
+
+impl RssTimer {
+    /// Runs the sync every `minutes` from now on; 0 turns it off.
+    pub fn set_minutes(&self, minutes: i64) {
+        let schedule = rss_schedule(minutes);
+        self.schedules.set_schedule(RSS_SCHEDULE, &schedule);
+        self.live.set(schedule);
+    }
+}
+
 /// Starts the three timers: each starts its job every interval (the first
 /// one an interval after the last job of the kind was created, else after
-/// [`FIRST_RUN_AFTER`]), and records its passes in `schedules`. Runs on
-/// `background` until it is cancelled.
+/// [`FIRST_RUN_AFTER`]), and records its passes in `schedules`. The RSS sync
+/// runs every `rss_minutes`, and the answer changes that. Runs on `background`
+/// until it is cancelled.
 pub fn start_timers(
     scheduler: Arc<Scheduler>,
     schedules: Arc<moss_jobs::schedules::Registry>,
+    rss_minutes: i64,
     background: &moss_platform::background::Background,
-) {
+) -> RssTimer {
+    let rss = rss_schedule(rss_minutes);
+    schedules.register(RSS_SCHEDULE, "RSS sync", &rss, true);
+    schedules.set_setting(RSS_SCHEDULE, RSS_SETTING);
+    if matches!(rss, Schedule::Manual) {
+        // Says why there is no next run.
+        schedules.set_schedule(RSS_SCHEDULE, &rss);
+    }
+    schedules.set_runner(
+        RSS_SCHEDULE,
+        self::job(JOB_RSS).runner(Arc::clone(&scheduler)),
+    );
+    let live = Live::new(rss, Arc::new(ServerZone::default()));
+    let mut timers = vec![(
+        JOB_RSS,
+        RSS_SCHEDULE,
+        Duration(rss_minutes.saturating_mul(MINUTE.0)),
+        When::Planned(Arc::clone(&live)),
+    )];
     for (job, id, label, every) in TIMERS {
-        schedules.register(
-            id,
-            label,
-            &moss_platform::schedule::Schedule::Every(every),
-            true,
-        );
+        schedules.register(id, label, &Schedule::Every(every), true);
         schedules.set_runner(id, self::job(job).runner(Arc::clone(&scheduler)));
+        timers.push((job, id, every, When::Every(every.std())));
     }
     let token = background.token();
+    let timer = RssTimer {
+        live,
+        schedules: Arc::clone(&schedules),
+    };
     let background = background.clone();
     background.clone().spawn("wanted.timers", async move {
-        for (job, id, _, every) in TIMERS {
+        for (job, id, every, when) in timers {
             let now = Timestamp::now();
             let first = match scheduler.store().latest_job(job, job).await {
                 Ok(Some(last)) => last.created_at.add(every).max(now.add(FIRST_RUN_AFTER)),
@@ -1355,7 +1400,7 @@ pub fn start_timers(
             let scheduler = Arc::clone(&scheduler);
             let records = Arc::clone(&schedules);
             let delay = std::time::Duration::from_millis((first.0 - now.0).max(0) as u64);
-            Timer::new(id, When::Every(every.std()))
+            Timer::new(id, when)
                 .first(First::After(delay))
                 .run_records_ran()
                 .spawn(&background, Some(Arc::clone(&schedules)), move |_| {
@@ -1375,4 +1420,5 @@ pub fn start_timers(
                 });
         }
     });
+    timer
 }

@@ -9,6 +9,7 @@ use serde_json::json;
 use serde_json::value::RawValue;
 use tokio_util::sync::CancellationToken;
 
+use moss_admin::settings::service::SERVER;
 use moss_config::Config;
 use moss_jobs::tasks::JobState;
 use moss_mock::vod as stub;
@@ -64,6 +65,7 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         search_alias_languages: "en".to_string(),
         search_alias_countries: "US".to_string(),
         acquisition_enabled: Some(true),
+        acquisition_rss_interval_minutes: moss_config::DEFAULT_RSS_INTERVAL_MINUTES,
         ..Config::default()
     }
 }
@@ -279,7 +281,7 @@ async fn a_patch_applies_to_each_applier_group() {
             RawValue::from_string(value.to_string()).expect("raw"),
         );
     }
-    app.settings.patch(patch).await.expect("patch");
+    app.settings.patch(SERVER, patch).await.expect("patch");
 
     assert_eq!(handle.level(), Some(Level::Debug));
     assert_eq!(
@@ -300,6 +302,108 @@ async fn a_patch_applies_to_each_applier_group() {
     assert_eq!(text("tasks.prune").as_deref(), Some("6h0m0s"));
     assert_eq!(app.online_policy().per_minute, 3);
     assert!(!app.online_policy().users_allowed);
+    app.close().await.expect("close");
+}
+
+/// Each schedule that names a setting follows that setting at once, and the
+/// row shows the new interval and the next run (item "change a schedule"). A
+/// listed schedule is real work on a timer: the NFS export, the library mount
+/// and the Jellyfin listener are services, not schedules.
+#[tokio::test]
+async fn each_named_schedule_setting_changes_its_timer_at_once() {
+    let base = tempfile::tempdir().expect("temp dir");
+    let data_dir = base.path().join("data");
+    let app = App::new(
+        test_config(&data_dir),
+        Deps {
+            engine: Some(fake_engine()),
+            ..Deps::default()
+        },
+    )
+    .await
+    .expect("new");
+
+    let before = app.schedules.snapshot();
+    for t in &before {
+        assert!(
+            !t.id.starts_with("export.nfs") && t.id != "export.mount" && t.id != "export.jellyfin",
+            "{} is a service, not a schedule",
+            t.id
+        );
+        if t.scope == "server" && t.id != "export.strm" {
+            assert_ne!(t.schedule, "manual", "{} has no timer", t.id);
+        }
+    }
+    let named: Vec<(String, String)> = before
+        .iter()
+        .filter_map(|t| t.setting.clone().map(|key| (t.id.clone(), key)))
+        .collect();
+    // The snapshot is listed only when the database has snapshots.
+    for id in [
+        "metadata.changes",
+        "metadata.sweep",
+        "tasks.prune",
+        moss_acquisition::wanted::RSS_SCHEDULE,
+    ] {
+        assert!(
+            named.iter().any(|(named_id, _)| named_id == id),
+            "{id} names no setting"
+        );
+    }
+
+    let mut patch: BTreeMap<String, Box<RawValue>> = BTreeMap::new();
+    for (_, key) in &named {
+        // The RSS sync is set in minutes.
+        let value = if key == moss_acquisition::wanted::RSS_SETTING {
+            json!(7 * 60)
+        } else {
+            json!("7h0m0s")
+        };
+        patch.insert(
+            key.clone(),
+            RawValue::from_string(value.to_string()).expect("raw"),
+        );
+    }
+    app.settings.patch(SERVER, patch).await.expect("patch");
+
+    let after = app.schedules.snapshot();
+    for (id, key) in &named {
+        let row = after.iter().find(|t| &t.id == id).expect("row");
+        assert_eq!(row.schedule, "7h0m0s", "{id} did not follow {key}");
+        assert_eq!(row.cadence_s, Some(7 * 3600), "{id} cadence");
+        assert!(row.next_run.is_some(), "{id} shows no next run");
+    }
+    app.close().await.expect("close");
+}
+
+/// The snapshot schedule is never `manual`: the setting refuses it.
+#[tokio::test]
+async fn the_snapshot_schedule_refuses_manual() {
+    let base = tempfile::tempdir().expect("temp dir");
+    let data_dir = base.path().join("data");
+    let app = App::new(
+        test_config(&data_dir),
+        Deps {
+            engine: Some(fake_engine()),
+            ..Deps::default()
+        },
+    )
+    .await
+    .expect("new");
+    let mut patch: BTreeMap<String, Box<RawValue>> = BTreeMap::new();
+    patch.insert(
+        "KOWNIP_JOBS_SNAPSHOT_SCHEDULE".to_string(),
+        RawValue::from_string(json!("manual").to_string()).expect("raw"),
+    );
+    assert!(app.settings.patch(SERVER, patch).await.is_err());
+    if let Some(row) = app
+        .schedules
+        .snapshot()
+        .into_iter()
+        .find(|t| t.id == "db.backup")
+    {
+        assert_eq!(row.schedule, "24h0m0s");
+    }
     app.close().await.expect("close");
 }
 
@@ -330,7 +434,10 @@ async fn patch_work_dir(app: &Arc<App>, work: &str) {
         "KOWNIP_TRANSCODE_WORK_DIR".to_string(),
         RawValue::from_string(json!(work).to_string()).expect("raw"),
     );
-    app.settings.patch(patch).await.expect("patch work dir");
+    app.settings
+        .patch(SERVER, patch)
+        .await
+        .expect("patch work dir");
 }
 
 /// `TestStoredWorkDirWithVodMarkerIsAdopted`.

@@ -155,6 +155,54 @@ fn governor_closes_only_the_segments_lane() {
 }
 
 #[test]
+fn governor_says_why_a_lane_is_closed_and_until_when() {
+    use sched::{Governor as _, Hold, HoldReason};
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let hour = |h: i64| Timestamp(h * 3_600_000);
+    let now = Arc::new(std::sync::atomic::AtomicI64::new(hour(12).0));
+    let gov = {
+        let busy = Arc::clone(&busy);
+        let now = Arc::clone(&now);
+        Governor::new(
+            QuietHours::parse("01:00-05:00").unwrap(),
+            Arc::new(ServerZone::default()),
+            Arc::new(move || {
+                busy.load(std::sync::atomic::Ordering::Relaxed)
+                    .then_some(Timestamp(i64::MAX))
+            }),
+        )
+        .with_clock(Arc::new(move || {
+            Timestamp(now.load(std::sync::atomic::Ordering::Relaxed))
+        }))
+    };
+    let quiet = Some(Hold {
+        reason: HoldReason::QuietHours,
+        until: Some(hour(25)),
+    });
+    let playback = Some(Hold {
+        reason: HoldReason::Transcoding,
+        until: None,
+    });
+    assert_eq!(gov.hold(sched::LANE_SEGMENTS), quiet);
+    assert_eq!(gov.hold(sched::LANE_SEGMENTS_NOW), None);
+
+    busy.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        gov.hold(sched::LANE_SEGMENTS),
+        quiet,
+        "the end of playback does not open it at noon"
+    );
+    assert_eq!(gov.hold(sched::LANE_SEGMENTS_NOW), playback);
+
+    now.store(hour(2).0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(gov.hold(sched::LANE_SEGMENTS), playback);
+    assert_eq!(gov.hold(sched::LANE_DISK), None, "other lanes pass");
+
+    busy.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(gov.hold(sched::LANE_SEGMENTS), None, "open");
+}
+
+#[test]
 fn governor_plans_its_next_change() {
     use sched::Governor as _;
     let busy_until = Arc::new(std::sync::atomic::AtomicI64::new(0));

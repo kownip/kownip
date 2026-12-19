@@ -617,7 +617,7 @@ impl Scheduler {
 
     /// The kinds that must wait for another kind now ([`Kind::after`]), with
     /// the highest priority that waits.
-    fn held(inner: &Inner, now: Timestamp) -> BTreeMap<String, Priority> {
+    pub(super) fn held(inner: &Inner, now: Timestamp) -> BTreeMap<String, Priority> {
         let mut held = BTreeMap::new();
         for kind in inner.kinds.values().filter(|k| !k.after.is_empty()) {
             let runs = inner
@@ -634,6 +634,29 @@ impl Scheduler {
             }
         }
         held
+    }
+
+    /// Why `lane` is closed, as its governor says.
+    pub(super) fn governor_hold(&self, lane: &str) -> Option<super::Hold> {
+        self.gov.hold(lane)
+    }
+
+    /// The lanes of the registered kinds that [`super::LANE_WORK`] does not
+    /// name: there is no row for their tasks on the Activity page.
+    pub fn unnamed_lanes(&self) -> Vec<String> {
+        let Ok(inner) = self.inner.lock() else {
+            return Vec::new();
+        };
+        let mut out: Vec<String> = inner
+            .kinds
+            .values()
+            .flat_map(|kind| &kind.lanes)
+            .filter(|lane| *lane != LANE_WORKERS && super::Work::of_lane(lane).is_none())
+            .cloned()
+            .collect();
+        out.sort();
+        out.dedup();
+        out
     }
 
     pub(super) fn capacities(&self) -> BTreeMap<String, i64> {

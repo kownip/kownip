@@ -184,6 +184,11 @@ async fn indexer_refusals() {
             "categories",
         ),
         (
+            json!({"name": "A", "kind": "newznab", "base_url": "https://x", "multi_languages": ["Klingon"]}),
+            "invalid_indexer",
+            "multi_languages",
+        ),
+        (
             json!({"name": "A", "kind": "newznab", "base_url": "https://x", "minimum_seeders": -1}),
             "invalid_indexer",
             "minimum_seeders",
@@ -2258,4 +2263,250 @@ async fn several_blocklist_entries_are_removed_in_one_call() {
     .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
     assert_eq!(blocklist.list().await.unwrap().len(), 1);
+}
+
+// --- the delay profile and held releases ---------------------------------------
+
+const DELAYS: &str = "/api/v1/admin/delay-profiles";
+
+fn delay_profile() -> Value {
+    json!({
+        "enable_usenet": true,
+        "enable_torrent": true,
+        "preferred_protocol": "usenet",
+        "usenet_delay": 60,
+        "torrent_delay": 90,
+        "bypass_if_highest_quality": true,
+        "bypass_if_above_score": true,
+        "minimum_score": 500,
+    })
+}
+
+#[tokio::test]
+async fn the_delay_profile_is_read_and_replaced() {
+    let (app, _db) = app().await;
+    let (status, body) = call(&app, Method::GET, DELAYS, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let items = body["items"].as_array().unwrap();
+    assert_eq!(items.len(), 1);
+    let mut want = json!({
+        "id": "default",
+        "enable_usenet": true,
+        "enable_torrent": true,
+        "preferred_protocol": null,
+        "usenet_delay": 0,
+        "torrent_delay": 0,
+        "bypass_if_highest_quality": false,
+        "bypass_if_above_score": false,
+        "minimum_score": 0,
+        "tags": [],
+        "order": 0,
+    });
+    assert_eq!(items[0], want, "a new server waits for nothing");
+
+    let uri = format!("{DELAYS}/default");
+    let (status, body) = call(&app, Method::PUT, &uri, Some(delay_profile()), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for (key, value) in delay_profile().as_object().unwrap() {
+        want[key] = value.clone();
+    }
+    assert_eq!(body, want);
+    let (_, body) = call(&app, Method::GET, DELAYS, None, ADMIN).await;
+    assert_eq!(body["items"][0], want, "it is stored");
+
+    let (status, _) = call(
+        &app,
+        Method::PUT,
+        &format!("{DELAYS}/other"),
+        Some(delay_profile()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = call(&app, Method::GET, DELAYS, None, Some(false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn a_bad_delay_profile_is_refused_and_changes_nothing() {
+    let (app, _db) = app().await;
+    let uri = format!("{DELAYS}/default");
+    for (changes, field) in [
+        (
+            json!({"enable_usenet": false, "enable_torrent": false, "preferred_protocol": null}),
+            "enable_usenet",
+        ),
+        (json!({"enable_usenet": false}), "preferred_protocol"),
+        (json!({"preferred_protocol": "ftp"}), "preferred_protocol"),
+        (json!({"usenet_delay": -1}), "usenet_delay"),
+        (json!({"usenet_delay": 43_201}), "usenet_delay"),
+        (json!({"torrent_delay": 5_000_000_000_i64}), "torrent_delay"),
+        (json!({"minimum_score": 1_000_001}), "minimum_score"),
+        (json!({"minimum_score": -1_000_001}), "minimum_score"),
+    ] {
+        let mut body = delay_profile();
+        for (key, value) in changes.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        let (status, body) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{changes}: {body}");
+        assert_eq!(code(&body), "invalid_delay_profile", "{changes}");
+        assert_eq!(body["error"]["details"]["field"], field, "{changes}");
+    }
+    let mut missing = delay_profile();
+    missing.as_object_mut().unwrap().remove("usenet_delay");
+    let (status, body) = call(&app, Method::PUT, &uri, Some(missing), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let (_, body) = call(&app, Method::GET, DELAYS, None, ADMIN).await;
+    assert_eq!(body["items"][0]["usenet_delay"], 0);
+}
+
+/// A hold for film `movie` with one Usenet release on `indexer`, due in an
+/// hour.
+async fn insert_hold(db: &moss_platform::db::Db, movie: &str, indexer: &str, link: &str) {
+    let now = Timestamp::now().0;
+    let releases = json!([{
+        "indexer_id": indexer,
+        "indexer_name": "Fake",
+        "protocol": "usenet",
+        "found_at": now,
+        "quality": "webdl-1080p",
+        "custom_formats": [{"name": "Good group", "score": 100}],
+        "languages": ["English"],
+        "release": moss_download::indexer::IndexerRelease {
+            title: "Dune.2021.1080p.WEB-DL.H.264-GRP".into(),
+            guid: "g1".into(),
+            download_url: Some(link.into()),
+            size: Some(1 << 30),
+            ..Default::default()
+        },
+    }]);
+    let target = json!({"kind": "movie", "library_id": "lib", "title": "Dune", "year": 2021, "imdb_id": null, "tmdb_id": 1});
+    db.query(
+        "INSERT INTO held_releases (id, wanted_key, title_kind, title_id, item_ids, by_hand, \
+         monitored, target, releases, due_at, reason, created_at, updated_at) \
+         VALUES ('h1', ?, 'movie', ?, ?, FALSE, FALSE, ?, ?, ?, 'delay', ?, ?)",
+    )
+    .bind(format!("movie:{movie}"))
+    .bind(movie)
+    .bind(json!([movie]).to_string())
+    .bind(target.to_string())
+    .bind(releases.to_string())
+    .bind(now + 3_600_000)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await
+    .unwrap();
+}
+
+fn held_router(db: &moss_platform::db::Db) -> axum::Router {
+    let waker = moss_acquisition::poll::PollWaker::default();
+    let mut mux = api::Mux::new();
+    Handler::new(
+        Store::new(db.clone()),
+        moss_acquisition::quality::Store::new(db.clone()),
+        waker.clone(),
+    )
+    .with_holds(moss_acquisition::holds::Holds::new(
+        Arc::new(moss_acquisition::titles::TitleSearch::from_db(
+            db.clone(),
+            waker.clone(),
+        )),
+        Arc::new(moss_acquisition::requests::Requests::from_db(
+            db.clone(),
+            Arc::new(moss_catalog::Store::new(db.clone())),
+            moss_platform::background::Background::new(),
+            waker,
+        )),
+    ))
+    .routes(&mut mux);
+    mux.router()
+}
+
+#[tokio::test]
+async fn the_queue_shows_a_held_release_without_its_link_and_lets_it_go() {
+    let db = dbtest::open_test_db().await;
+    let app = held_router(db.db());
+    insert_hold(db.db(), "m1", "i1", "https://x.example/get?apikey=s3cret").await;
+    let queue = "/api/v1/admin/download-queue";
+    let (status, body) = call(&app, Method::GET, queue, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["items"], json!([]));
+    let held = &body["held"][0];
+    assert_eq!(held["id"], "h1");
+    assert_eq!(held["release_title"], "Dune.2021.1080p.WEB-DL.H.264-GRP");
+    assert_eq!(held["reason"], "delay");
+    assert_eq!(held["releases"], 1);
+    assert_eq!(held["quality_name"], "WEBDL-1080p");
+    assert_eq!(held["target"]["title"], "Dune");
+    assert!(held["due_at"].is_string(), "{held}");
+    assert!(!body.to_string().contains("s3cret"), "the link is secret");
+
+    let held = "/api/v1/admin/held-releases/h1";
+    let (status, body) = call(
+        &app,
+        Method::DELETE,
+        &format!("{held}?blocklist=search"),
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(code(&body), "invalid_removal");
+    let (status, _) = call(&app, Method::DELETE, held, None, Some(false)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = call(&app, Method::DELETE, held, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, body) = call(&app, Method::GET, queue, None, ADMIN).await;
+    assert_eq!(body["held"], json!([]));
+    for (method, uri) in [
+        (Method::DELETE, held.to_string()),
+        (Method::POST, format!("{held}/grab")),
+    ] {
+        let (status, _) = call(&app, method, &uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn a_held_release_of_a_title_that_is_gone_answers_gone() {
+    let db = dbtest::open_test_db().await;
+    let app = held_router(db.db());
+    insert_hold(db.db(), "m1", "i1", "https://x.example/get").await;
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/held-releases/h1/grab",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "held_release_gone");
+    let (_, body) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/download-queue",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(body["held"], json!([]), "the hold is gone too");
+}
+
+#[tokio::test]
+async fn an_indexer_keeps_the_languages_of_its_multi_releases() {
+    let (app, _db) = app().await;
+    let url = "/api/v1/admin/indexers";
+    let mut body = indexer("Feed", "https://a.example");
+    let (_, plain) = call(&app, Method::POST, url, Some(body.clone()), ADMIN).await;
+    assert_eq!(plain["multi_languages"], json!([]));
+    body["multi_languages"] = json!(["french", " Original ", "French"]);
+    let uri = format!("{url}/{}", plain["id"].as_str().unwrap());
+    let (status, put) = call(&app, Method::PUT, &uri, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["multi_languages"], json!(["French", "Original"]));
+    let (_, read) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(read["multi_languages"], json!(["French", "Original"]));
 }

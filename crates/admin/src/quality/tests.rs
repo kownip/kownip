@@ -559,3 +559,507 @@ async fn a_format_rename_rewrites_the_naming_patterns_that_name_it() {
     ));
     let _ = other;
 }
+
+// --- rule files ------------------------------------------------------------------
+
+const READ: &str = "/api/v1/admin/rule-file-readings";
+const IMPORT: &str = "/api/v1/admin/rule-file-imports";
+
+fn new_format(key: &str, name: &str) -> Value {
+    json!({"ref": key, "format": format(name)})
+}
+
+async fn names(app: &axum::Router, what: &str) -> Vec<String> {
+    let (_, list) = call(
+        app,
+        Method::GET,
+        &format!("/api/v1/admin/{what}"),
+        None,
+        ADMIN,
+    )
+    .await;
+    list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// The export of one server, read and stored on another, gives the same
+/// export there.
+#[tokio::test]
+async fn an_export_can_be_imported_on_another_server() {
+    let (db, other_db) = (dbtest::open_test_db().await, dbtest::open_test_db().await);
+    let app = router(Store::new(db.db().clone()));
+    let other = router(Store::new(other_db.db().clone()));
+    let hdr = make_format(&app, "HDR").await;
+    make_format(&app, "Unused").await;
+    let mut body = scored_profile("HD", json!([{"format": hdr, "score": 25}]));
+    body["sizes"] = json!([{"quality": "sdtv", "min": 1.0, "preferred": null, "max": 20.0}]);
+    let (_, made) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/quality-profiles",
+        Some(body),
+        ADMIN,
+    )
+    .await;
+    call(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/qualities/dvd",
+        Some(json!({"min": 1.0, "preferred": null, "max": 9.0})),
+        ADMIN,
+    )
+    .await;
+    call(
+        &app,
+        Method::PUT,
+        "/api/v1/admin/qualities/dvd/title",
+        Some(json!({"title": "Disc"})),
+        ADMIN,
+    )
+    .await;
+
+    let id = made["id"].as_str().unwrap();
+    for kind in [
+        format!("quality-profiles?ids={id}"),
+        "quality-definitions".to_string(),
+    ] {
+        let url = format!("/api/v1/admin/rule-files/{kind}");
+        let (status, file) = call(&app, Method::GET, &url, None, ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{file}");
+        let name = kind.split('?').next().unwrap();
+        assert_eq!(file["kownip"], name);
+        assert_eq!(file["version"], 1);
+        let (status, reading) = call(
+            &other,
+            Method::POST,
+            READ,
+            Some(json!({"kind": name, "text": file.to_string()})),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{reading}");
+        let pick = |list: &str, take: fn(&Value) -> Value| -> Vec<Value> {
+            reading[list].as_array().unwrap().iter().map(take).collect()
+        };
+        let body = json!({
+            "formats": pick("formats", |f| json!({"ref": f["ref"], "format": f["format"]})),
+            "profiles": pick("profiles", |p| p["profile"].clone()),
+            "qualities": pick("qualities", |q| json!({
+                "quality": q["quality"], "limits": q["limits"], "title": q["title"],
+            })),
+        });
+        let (status, stored) = call(&other, Method::POST, IMPORT, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::OK, "{stored}");
+        let url = format!("/api/v1/admin/rule-files/{name}");
+        let (_, again) = call(&other, Method::GET, &url, None, ADMIN).await;
+        assert_eq!(again, file);
+    }
+    // The profile brought the format it scores, and only that one.
+    assert_eq!(names(&other, "custom-formats").await, ["HDR"]);
+    // Values equal to the built-in ones are not a change.
+    let (_, list) = call(&other, Method::GET, "/api/v1/admin/qualities", None, ADMIN).await;
+    let changed: Vec<_> = list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|q| q["customized"] == true)
+        .map(|q| q["key"].clone())
+        .collect();
+    assert_eq!(changed, ["dvd"]);
+}
+
+#[tokio::test]
+async fn an_import_stores_all_of_it_or_nothing() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    make_format(&app, "Taken").await;
+    let profiles = "/api/v1/admin/quality-profiles";
+    call(&app, Method::POST, profiles, Some(profile("HD")), ADMIN).await;
+    let dvd = json!({"quality": "dvd", "title": "Disc"});
+    let scored =
+        |name: &str, format: &str| scored_profile(name, json!([{"format": format, "score": 5}]));
+    let rows = [
+        (
+            json!({"formats": [new_format("a", "New"), new_format("b", "taken")],
+                   "profiles": [scored("P", "a")], "qualities": [dvd]}),
+            StatusCode::CONFLICT,
+            "format_name_taken",
+            "taken",
+        ),
+        (
+            json!({"formats": [new_format("a", "New")],
+                   "profiles": [scored("P", "a"), scored("hd", "a")], "qualities": [dvd]}),
+            StatusCode::CONFLICT,
+            "profile_name_taken",
+            "hd",
+        ),
+        (
+            json!({"formats": [new_format("a", "New"), {"ref": "b", "format":
+                      {"name": "Bad", "conditions": [{"type": "title", "pattern": "("}]}}],
+                   "qualities": [dvd]}),
+            StatusCode::BAD_REQUEST,
+            "invalid_format",
+            "Bad",
+        ),
+        (
+            json!({"formats": [new_format("a", "New")],
+                   "profiles": [{"name": "Empty", "items": [], "cutoff": 0, "upgrade_allowed": true}]}),
+            StatusCode::BAD_REQUEST,
+            "invalid_profile",
+            "Empty",
+        ),
+    ];
+    for (body, want, code, name) in rows {
+        let (status, err) = call(&app, Method::POST, IMPORT, Some(body), ADMIN).await;
+        assert_eq!(status, want, "{err}");
+        assert_eq!(err["error"]["code"], code);
+        assert_eq!(err["error"]["details"]["name"], name);
+    }
+    let bad = [
+        (
+            json!({"formats": [new_format("a", "New")], "profiles": [scored("P", "gone")]}),
+            "unknown_format",
+        ),
+        (
+            json!({"formats": [new_format("a", "New")], "qualities": [
+                {"quality": "dvd", "limits": {"min": 5.0, "preferred": null, "max": 1.0}}]}),
+            "invalid_size_limits",
+        ),
+        (
+            json!({"formats": [new_format("a", "New")],
+                   "qualities": [{"quality": "dvd", "title": "x".repeat(101)}]}),
+            "invalid_title",
+        ),
+        (
+            json!({"formats": [new_format("a", "New"), new_format("a", "Newer")]}),
+            "invalid_rule_file",
+        ),
+        (json!({}), "invalid_rule_file"),
+    ];
+    for (body, code) in bad {
+        let (status, err) = call(&app, Method::POST, IMPORT, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+        assert_eq!(err["error"]["code"], code);
+    }
+    // Nothing of any of them is stored.
+    assert_eq!(names(&app, "custom-formats").await, ["Taken"]);
+    assert_eq!(names(&app, "quality-profiles").await, ["HD"]);
+    let (_, list) = call(&app, Method::GET, "/api/v1/admin/qualities", None, ADMIN).await;
+    assert!(list["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|q| q["title"] == q["name"]));
+}
+
+#[tokio::test]
+async fn a_reading_stores_nothing_and_a_refusal_says_why() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let read = |kind: &'static str, text: String| {
+        call(
+            &app,
+            Method::POST,
+            READ,
+            Some(json!({"kind": kind, "text": text})),
+            ADMIN,
+        )
+    };
+    let sonarr = json!({"name": "Season pack", "includeCustomFormatWhenRenaming": false,
+        "specifications": [{"name": "Pack", "implementation": "ReleaseTypeSpecification",
+            "negate": false, "required": false, "fields": {"value": 3}}]});
+    let (status, reading) = read("custom-formats", sonarr.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{reading}");
+    assert_eq!(reading["app"], "sonarr");
+    assert_eq!(reading["formats"][0]["state"], "new");
+    assert!(names(&app, "custom-formats").await.is_empty());
+
+    let (status, err) = read("quality-profiles", sonarr.to_string()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["code"], "invalid_rule_file");
+    assert_eq!(err["error"]["details"]["reason"], "wrong_kind");
+    assert_eq!(err["error"]["details"]["kind"], "custom-formats");
+    assert_eq!(
+        err["error"]["message"],
+        "This file holds custom formats. Import it on the Formats page."
+    );
+    let (_, err) = read("custom-formats", "{".into()).await;
+    assert_eq!(err["error"]["details"]["reason"], "not_json");
+
+    // The size limit of every request holds for the text.
+    let (status, err) = read("custom-formats", "a".repeat(api::MAX_BODY_BYTES)).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{err}");
+}
+
+#[tokio::test]
+async fn an_export_holds_what_was_asked_for() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let a = make_format(&app, "A").await;
+    make_format(&app, "B").await;
+    let c = make_format(&app, "C").await;
+    let get = |query: String| {
+        let app = &app;
+        async move {
+            let url = format!("/api/v1/admin/rule-files/{query}");
+            call(app, Method::GET, &url, None, ADMIN).await
+        }
+    };
+    let count = |file: &Value| file["formats"].as_array().unwrap().len();
+    assert_eq!(count(&get("custom-formats".into()).await.1), 3);
+    let (_, two) = get(format!("custom-formats?ids={a},{c}")).await;
+    assert_eq!(two["formats"][0]["name"], "A");
+    assert_eq!(two["formats"][1]["name"], "C");
+    assert!(two["formats"][0].get("id").is_none());
+    for missing in [
+        "custom-formats?ids=nope",
+        "quality-profiles?ids=nope",
+        "moons",
+    ] {
+        assert_eq!(get(missing.into()).await.0, StatusCode::NOT_FOUND);
+    }
+    // Administrators only.
+    for (method, url, body) in [
+        (Method::GET, "/api/v1/admin/rule-files/custom-formats", None),
+        (
+            Method::POST,
+            READ,
+            Some(json!({"kind": "custom-formats", "text": ""})),
+        ),
+        (Method::POST, IMPORT, Some(json!({}))),
+    ] {
+        let (status, _) = call(&app, method.clone(), url, body.clone(), Some(false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{url}");
+        let (status, _) = call(&app, method, url, body, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{url}");
+    }
+}
+
+#[tokio::test]
+async fn the_test_route_takes_the_original_language() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let draft =
+        json!({"name": "Original", "conditions": [{"type": "language", "value": "original"}]});
+    let test = |name: &'static str, language: Value| {
+        let body = json!({"name": name, "format": draft, "original_language": language});
+        let url = "/api/v1/admin/custom-format-tests";
+        call(&app, Method::POST, url, Some(body), ADMIN)
+    };
+    let (status, got) = test("Film.2021.1080p.WEB-DL-GRP", json!("Japanese")).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["parsed"]["languages"], json!(["Japanese"]));
+    assert_eq!(got["draft_matches"], true);
+    let (_, got) = test("Film.2021.FRENCH.1080p.WEB-DL-GRP", json!("Japanese")).await;
+    assert_eq!(got["parsed"]["languages"], json!(["French"]));
+    assert_eq!(got["draft_matches"], false);
+    // A name with no language is in the original one, also when nobody knows which that is
+    // (`Test::OriginalLanguage` in moss-release).
+    let (_, got) = test("Film.2021.1080p.WEB-DL-GRP", Value::Null).await;
+    assert_eq!(got["parsed"]["languages"], json!([]));
+    assert_eq!(got["draft_matches"], true);
+    let (_, got) = test("Film.2021.FRENCH.1080p.WEB-DL-GRP", Value::Null).await;
+    assert_eq!(got["draft_matches"], false);
+    let (status, err) = test("Film", json!("Klingon")).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(err["error"]["details"]["field"], "original_language");
+}
+
+#[tokio::test]
+async fn there_is_one_limit_for_all_formats_by_every_way_in() {
+    let db = dbtest::open_test_db().await;
+    let store = Store::new(db.db().clone());
+    let app = router(store.clone());
+    let wide = |name: String, count: usize| {
+        let one = json!({"type": "resolution", "value": 1080});
+        json!({"name": name, "conditions": vec![one; count]})
+    };
+    let full: Vec<Value> = (0..50)
+        .map(|n| json!({"ref": n.to_string(), "format": wide(format!("W{n}"), 200)}))
+        .collect();
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        IMPORT,
+        Some(json!({ "formats": full })),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let url = "/api/v1/admin/custom-formats";
+    let (status, err) = call(&app, Method::POST, url, Some(wide("More".into(), 1)), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["error"]["code"], "invalid_format");
+    assert_eq!(err["error"]["details"]["reason"], "no_room");
+    let file = json!({"formats": [{"ref": "a", "format": wide("More".into(), 1)}]});
+    let (status, err) = call(&app, Method::POST, IMPORT, Some(file), ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+    assert_eq!(err["error"]["code"], "invalid_rule_file");
+    assert_eq!(err["error"]["details"]["reason"], "no_room");
+}
+
+/// The request the Presets dialog sends for the whole preset.
+fn take_all(reading: &Value) -> Value {
+    let formats: Vec<Value> = reading["formats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|f| f["state"] == "new")
+        .map(|f| json!({"ref": f["ref"], "format": f["format"], "guide_id": f["guide_id"]}))
+        .collect();
+    let mut profile = reading["profiles"][0]["profile"].clone();
+    for score in profile["scores"].as_array_mut().unwrap() {
+        let all = reading["formats"].as_array().unwrap();
+        let format = all.iter().find(|f| f["ref"] == score["format"]).unwrap();
+        if let Some(id) = format["existing_id"].as_str() {
+            score["format"] = id.into();
+        }
+    }
+    profile["guide_id"] = reading["profiles"][0]["guide_id"].clone();
+    json!({"formats": formats, "profiles": [profile]})
+}
+
+#[tokio::test]
+async fn a_preset_is_listed_read_and_stored_with_its_origin() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let get = |url: String| {
+        let app = &app;
+        async move { call(app, Method::GET, &url, None, ADMIN).await }
+    };
+    const PRESETS: &str = "/api/v1/admin/rule-presets";
+    let (status, list) = get(PRESETS.into()).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    assert_eq!(list["source"]["guide"], "trash");
+    let items = list["items"].as_array().unwrap();
+    let preset = items
+        .iter()
+        .find(|p| p["name"] == "HD Bluray + WEB" && p["kind"] == "movies")
+        .unwrap();
+    let uri = format!("{PRESETS}/{}", preset["id"].as_str().unwrap());
+    let (status, read) = get(uri.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    assert!(
+        names(&app, "custom-formats").await.is_empty(),
+        "stores nothing"
+    );
+
+    let body = take_all(&read["reading"]);
+    let (status, done) = call(&app, Method::POST, IMPORT, Some(body), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{done}");
+    assert_eq!(done["formats"], 71);
+    let origin = json!({"guide": "trash", "commit": list["source"]["commit"],
+        "date": list["source"]["date"], "changed": false, "newer": false});
+    let (_, formats) = get("/api/v1/admin/custom-formats".into()).await;
+    let formats = formats["items"].as_array().unwrap();
+    assert!(formats.iter().all(|f| f["origin"] == origin));
+    let (_, profiles) = get("/api/v1/admin/quality-profiles".into()).await;
+    let mut profile = profiles["items"][0].clone();
+    assert_eq!(profile["origin"], origin);
+
+    // A second time: all of it is here, and the profile gets a free name.
+    let (_, again) = get(uri.clone()).await;
+    let all = again["reading"]["formats"].as_array().unwrap();
+    assert!(all
+        .iter()
+        .all(|f| f["state"] == "same" && !f["existing_id"].is_null()));
+    let draft = &again["reading"]["profiles"][0]["profile"];
+    assert_eq!(draft["name"], "HD Bluray + WEB (2)");
+
+    // A change keeps the origin and says so.
+    let fields = ["id", "origin", "created_at", "updated_at"];
+    let profile_url = format!(
+        "/api/v1/admin/quality-profiles/{}",
+        profile["id"].as_str().unwrap()
+    );
+    let map = profile.as_object_mut().unwrap();
+    for key in fields {
+        map.remove(key);
+    }
+    profile["name"] = "Films".into();
+    let (status, put) = call(
+        &app,
+        Method::PUT,
+        &profile_url,
+        Some(profile.clone()),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["origin"], origin, "a new name is no change");
+    profile["upgrade_allowed"] = (!profile["upgrade_allowed"].as_bool().unwrap()).into();
+    let (_, put) = call(&app, Method::PUT, &profile_url, Some(profile), ADMIN).await;
+    assert_eq!(put["origin"]["changed"], true);
+
+    let mut format = formats[0].clone();
+    let id = format["id"].as_str().unwrap().to_string();
+    let format_url = format!("/api/v1/admin/custom-formats/{id}");
+    let map = format.as_object_mut().unwrap();
+    for key in fields {
+        map.remove(key);
+    }
+    format["conditions"].as_array_mut().unwrap()[0]["negate"] = true.into();
+    format["conditions"].as_array_mut().unwrap()[0]["required"] = true.into();
+    let (status, put) = call(&app, Method::PUT, &format_url, Some(format), ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{put}");
+    assert_eq!(put["origin"]["changed"], true);
+    let (_, again) = get(uri).await;
+    let all = again["reading"]["formats"].as_array().unwrap();
+    let changed: Vec<&Value> = all.iter().filter(|f| f["state"] != "same").collect();
+    assert_eq!(changed.len(), 1);
+    assert_eq!(changed[0]["state"], "changed");
+    assert_eq!(changed[0]["existing_id"], id.as_str());
+
+    // A file does not say where its formats came from.
+    let (_, file) = get("/api/v1/admin/rule-files/custom-formats".into()).await;
+    assert!(file["formats"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f.get("origin").is_none()));
+}
+
+#[tokio::test]
+async fn an_origin_comes_only_from_the_guide_of_this_server() {
+    let db = dbtest::open_test_db().await;
+    let app = router(Store::new(db.db().clone()));
+    let (_, made) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/custom-formats",
+        Some(format("Mine")),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(made["origin"], Value::Null);
+    let mut unknown = new_format("a", "New");
+    unknown["guide_id"] = "nothing".into();
+    let mut profile = profile("P");
+    profile["guide_id"] = "nothing".into();
+    for body in [
+        json!({"formats": [unknown]}),
+        json!({"profiles": [profile]}),
+    ] {
+        let (status, err) = call(&app, Method::POST, IMPORT, Some(body), ADMIN).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{err}");
+        assert_eq!(err["error"]["code"], "invalid_rule_file");
+        assert_eq!(err["error"]["details"]["reason"], "unknown_guide_id");
+    }
+    for uri in ["/api/v1/admin/rule-presets", "/api/v1/admin/rule-presets/x"] {
+        let (status, _) = call(&app, Method::GET, uri, None, Some(false)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let (status, _) = call(
+        &app,
+        Method::GET,
+        "/api/v1/admin/rule-presets/x",
+        None,
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

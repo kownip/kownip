@@ -36,12 +36,12 @@ fn hit(f: &CustomFormat, name: &str) -> bool {
 fn hit_with(f: &CustomFormat, name: &str, size_bytes: Option<u64>, flags: &[&str]) -> bool {
     let parsed = parse(name);
     let flags: Vec<String> = flags.iter().map(|s| s.to_string()).collect();
-    Compiled::new(f).unwrap().matches(&Candidate {
-        name,
-        parsed: &parsed,
+    let release = Candidate {
         size_bytes,
         flags: &flags,
-    })
+        ..Candidate::named(name, &parsed)
+    };
+    Compiled::new(f).unwrap().matches(&release, None)
 }
 
 const MOVIE: &str = "The.Movie.2020.1080p.BluRay.REMUX.AVC.DTS-HD.MA.5.1-GRP";
@@ -112,7 +112,7 @@ fn every_format_error_is_reachable() {
         FormatError::BadPattern(0, _)
     ));
     assert!(matches!(
-        bad(format(vec![cond(title(r"(a)\1"))])),
+        bad(format(vec![cond(title(r"(a)\2"))])),
         FormatError::BadPattern(0, _)
     ));
     assert_eq!(

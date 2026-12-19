@@ -470,10 +470,18 @@ impl Research for super::titles::TitleSearch {
     async fn search(&self, owner: &Owner) {
         let result = match owner {
             Owner::Movie(id) => self
-                .search_title(super::titles::TitleKind::Movie, id, &|_| {})
+                .search_title(
+                    super::titles::TitleKind::Movie,
+                    id,
+                    super::holds::How::Automatic,
+                    &|_| {},
+                )
                 .await
                 .map(|_| ()),
-            Owner::Episode(id) => self.search_episode(id).await.map(|_| ()),
+            Owner::Episode(id) => self
+                .search_episode(id, super::holds::How::Automatic)
+                .await
+                .map(|_| ()),
         };
         if let Err(e) = result {
             tracing::warn!(error = %e, "usenet health: the search after a failed check failed");

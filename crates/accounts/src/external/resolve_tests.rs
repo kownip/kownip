@@ -133,10 +133,13 @@ async fn deleting_the_provider_removes_its_waiting_accounts() {
     sign_in(&k, "sub-1", json!({})).await.unwrap_err();
     let waiting = k.service.pending().await.unwrap()[0].user_id.clone();
     assert!(matches!(
-        k.service.delete(&k.provider_id, false).await,
+        k.service.delete(&k.provider_id, false, "root").await,
         Err(Error::HasDependents(1))
     ));
-    k.service.delete(&k.provider_id, true).await.unwrap();
+    k.service
+        .delete(&k.provider_id, true, "root")
+        .await
+        .unwrap();
     assert!(matches!(
         k.users.by_id(&waiting).await,
         Err(users::Error::NotFound)

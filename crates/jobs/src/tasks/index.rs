@@ -232,7 +232,7 @@ impl Index {
                 continue;
             }
             match best.as_ref().and_then(|b| self.by_id.get(b)) {
-                Some(current) if !better_at(self, e, Some(current), now) => {}
+                Some(current) if self.order(e, current, now).is_ge() => {}
                 _ => best = Some(id.clone()),
             }
         }
@@ -324,20 +324,14 @@ impl Index {
     }
 }
 
-/// Orders entries: effective priority desc, boost desc, created asc, id.
-fn better_at(ix: &Index, a: &Entry, b: Option<&Entry>, now: Timestamp) -> bool {
-    let Some(b) = b else {
-        return true;
-    };
-    let (pa, pb) = (ix.effective_at(a, now), ix.effective_at(b, now));
-    if pa != pb {
-        return pa > pb;
+impl Index {
+    /// The order tasks start in, the next one first: effective priority desc,
+    /// boost desc, created asc, id.
+    pub fn order(&self, a: &Entry, b: &Entry, now: Timestamp) -> std::cmp::Ordering {
+        self.effective_at(b, now)
+            .cmp(&self.effective_at(a, now))
+            .then_with(|| b.pending.boost.cmp(&a.pending.boost))
+            .then_with(|| a.pending.created_at.0.cmp(&b.pending.created_at.0))
+            .then_with(|| a.pending.id.cmp(&b.pending.id))
     }
-    if a.pending.boost != b.pending.boost {
-        return a.pending.boost;
-    }
-    if a.pending.created_at != b.pending.created_at {
-        return a.pending.created_at.0 < b.pending.created_at.0;
-    }
-    a.pending.id < b.pending.id
 }

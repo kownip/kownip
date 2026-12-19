@@ -17,7 +17,7 @@ use crate::clients::model::ClientSettings;
 use crate::clients::store::{Store as ClientStore, Stored};
 use crate::grab::{client_order, state, GrabRecord};
 use crate::naming::{Error as NamingError, Store as NamingStore};
-use crate::quality::Store as QualityStore;
+use crate::quality::{Batch, New, Store as QualityStore};
 use moss_platform::db::{dbtest, Db};
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
@@ -48,6 +48,9 @@ enum Op {
     NameFormats(Vec<usize>, bool, Vec<bool>),
     /// Save a pattern that names no existing format.
     NameUnknown,
+    /// Import these formats and a profile that scores them, and, when the
+    /// flag is set, also a format that does not exist.
+    Import(Vec<usize>, usize, bool),
 }
 
 fn op() -> impl Strategy<Value = Op> {
@@ -65,6 +68,12 @@ fn op() -> impl Strategy<Value = Op> {
         3 => (prop::collection::vec(i(), 0..4), any::<bool>(), prop::collection::vec(any::<bool>(), 1..4))
             .prop_map(|(f, ex, up)| Op::NameFormats(f, ex, up)),
         1 => Just(Op::NameUnknown),
+        3 => (
+            prop::collection::vec(0..FORMAT_NAMES.len(), 0..3),
+            0..PROFILE_NAMES.len(),
+            prop::bool::weighted(0.2),
+        )
+            .prop_map(|(f, p, bad)| Op::Import(f, p, bad)),
     ]
 }
 
@@ -336,16 +345,76 @@ async fn apply(s: &Stores, m: &mut Model, op: &Op) -> Option<(String, String)> {
             };
             (got, "UnknownFormats".into())
         }
+        Op::Import(names, n, unknown) => {
+            let formats: Vec<(String, String)> = names
+                .iter()
+                .map(|i| (m.id("f"), FORMAT_NAMES[*i].to_string()))
+                .collect();
+            let id = m.id("p");
+            let name = PROFILE_NAMES[*n];
+            let mut scored = profile(name);
+            scored.scores = formats
+                .iter()
+                .map(|(id, _)| id.as_str())
+                .chain(unknown.then_some("gone"))
+                .map(|format| moss_release::FormatScore {
+                    format: format.into(),
+                    score: 10,
+                })
+                .collect();
+            let batch = Batch {
+                formats: formats
+                    .iter()
+                    .map(|(id, name)| New {
+                        id: id.clone(),
+                        item: format(name),
+                        origin: None,
+                    })
+                    .collect(),
+                profiles: vec![New {
+                    id: id.clone(),
+                    item: scored,
+                    origin: None,
+                }],
+                ..Batch::default()
+            };
+            let got = outcome(
+                s.quality
+                    .import_rules(&batch, now)
+                    .await
+                    .map_err(|e| e.error),
+            );
+            let mut keys: BTreeSet<String> = m.formats.iter().map(|(_, n)| key(n)).collect();
+            let want = if formats.iter().any(|(_, n)| !keys.insert(key(n))) {
+                "FormatNameTaken"
+            } else if *unknown {
+                "UnknownFormat"
+            } else if m.profiles.iter().any(|(_, x)| key(x) == key(name)) {
+                "NameTaken"
+            } else {
+                // All of it. After a refusal `check` sees that nothing of the
+                // import is stored.
+                m.formats.extend(formats);
+                m.profiles.push((id.clone(), name.into()));
+                m.default.get_or_insert(id);
+                "ok"
+            };
+            (got, want.into())
+        }
     })
 }
 
 /// Every reference in the database equals the model's, by id.
 async fn check(s: &Stores, m: &Model) -> Result<(), String> {
-    let mut got: Vec<(String, String)> = s
-        .quality
-        .list_profiles()
-        .await
-        .map_err(|e| e.to_string())?
+    let profiles = s.quality.list_profiles().await.map_err(|e| e.to_string())?;
+    if let Some(score) = profiles
+        .iter()
+        .flat_map(|p| &p.profile.scores)
+        .find(|score| m.formats.iter().all(|(id, _)| *id != score.format))
+    {
+        return Err(format!("a profile scores {score:?}, which no format is"));
+    }
+    let mut got: Vec<(String, String)> = profiles
         .into_iter()
         .map(|p| (p.id, p.profile.name))
         .collect();

@@ -33,6 +33,7 @@ fn indexer_settings(name: &str) -> IndexerSettings {
         download_client_id: None,
         tags: Vec::new(),
         rss: true,
+        multi_languages: Vec::new(),
     }
 }
 

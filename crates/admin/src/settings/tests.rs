@@ -256,7 +256,9 @@ async fn patch_rejects_unknown_and_read_only_keys() {
             Options::default(),
         );
         let error = want_api_error(
-            svc.patch(patch(&[(key, json!("x"))])).await.unwrap_err(),
+            svc.patch("root", patch(&[(key, json!("x"))]))
+                .await
+                .unwrap_err(),
             StatusCode::BAD_REQUEST,
             "invalid_setting",
         );
@@ -283,7 +285,7 @@ async fn patch_refuses_the_dotted_registry_name() {
         "admin.settings.server.http_addr",
     ] {
         let error = want_api_error(
-            svc.patch(patch(&[(dotted, json!("debug"))]))
+            svc.patch("root", patch(&[(dotted, json!("debug"))]))
                 .await
                 .unwrap_err(),
             StatusCode::BAD_REQUEST,
@@ -515,7 +517,7 @@ async fn work_dir_patch_rejects_bad_paths() {
         let (path, roots) = setup(&base);
         let (svc, store) = work_dir_service(&base.join("running"), roots);
         let error = want_api_error(
-            svc.patch(patch(&[(WORK_DIR_KEY, json!(path))]))
+            svc.patch("root", patch(&[(WORK_DIR_KEY, json!(path))]))
                 .await
                 .unwrap_err(),
             StatusCode::BAD_REQUEST,
@@ -561,7 +563,7 @@ async fn work_dir_patch_rejects_bad_paths() {
         };
         let (svc, _) = work_dir_service(&base.join("running"), Vec::new());
         let error = want_api_error(
-            svc.patch(patch(&[(WORK_DIR_KEY, json!(path))]))
+            svc.patch("root", patch(&[(WORK_DIR_KEY, json!(path))]))
                 .await
                 .unwrap_err(),
             StatusCode::BAD_REQUEST,
@@ -590,7 +592,7 @@ async fn work_dir_patch_rejects_bad_paths() {
 async fn get_config_lists_every_setting() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(get_config(&handler).await).await;
-    assert_eq!(items.len(), 104, "got {} settings", items.len());
+    assert_eq!(items.len(), 109, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
@@ -925,7 +927,10 @@ async fn the_metrics_token_is_a_write_only_secret() {
     );
 
     let resolved = svc
-        .patch(patch(&[("KOWNIP_METRICS_TOKEN", json!("scrape-token"))]))
+        .patch(
+            "root",
+            patch(&[("KOWNIP_METRICS_TOKEN", json!("scrape-token"))]),
+        )
         .await
         .unwrap();
     let row = resolved
@@ -934,7 +939,7 @@ async fn the_metrics_token_is_a_write_only_secret() {
         .expect("metrics token row");
     assert!(row.set);
     assert_eq!(row.value.text(), "");
-    svc.patch(patch(&[("KOWNIP_METRICS_TOKEN", Value::Null)]))
+    svc.patch("root", patch(&[("KOWNIP_METRICS_TOKEN", Value::Null)]))
         .await
         .unwrap();
     assert_eq!(

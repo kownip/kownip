@@ -126,7 +126,8 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
             .with_details(json!({ "grab_id": grab_id }))
             .into()
         }
-        e @ GrabError::Store(_) => Failure::internal(e),
+        // Only a request's own search meets it, and it answers for itself.
+        e @ (GrabError::RequestClosed | GrabError::Store(_)) => Failure::internal(e),
     }
 }
 

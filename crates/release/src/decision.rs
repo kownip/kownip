@@ -6,9 +6,11 @@
 //!
 //! 1. **Parse**: the name could be read.
 //! 2. **Content**: the quality is allowed, the format score reaches the
-//!    profile's minimum, the size is inside the limits of the quality, and the
-//!    release profile terms (required and ignored) hold.
-//! 3. **Source**: the release is not on the blocklist.
+//!    profile's minimum, the size is inside the limits of the quality and
+//!    under the largest size of any release, and the release profile terms
+//!    (required and ignored) hold.
+//! 3. **Source**: the release is not on the blocklist, its protocol is
+//!    allowed, and a Usenet post is neither too new nor past the retention.
 //! 4. **File**: the release is an upgrade over the file the title has (only
 //!    when there is a file).
 //!
@@ -24,6 +26,9 @@ use super::terms::TermSet;
 use super::upgrade::{is_upgrade, Held, Propers};
 use super::{parse, Junk, Parsed, Revision};
 
+const BYTES_PER_MB: u64 = 1_048_576;
+const MINUTES_PER_DAY: u64 = 24 * 60;
+
 /// How a release is fetched.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Protocol {
@@ -31,6 +36,35 @@ pub enum Protocol {
     Usenet,
     /// A torrent.
     Torrent,
+}
+
+/// Limits that hold for every release, whatever its quality. 0 means no limit.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ReleaseLimits {
+    /// How old a Usenet post must be, in minutes.
+    pub minimum_age_minutes: u32,
+    /// How old a Usenet post may be, in days.
+    pub retention_days: u32,
+    /// The largest release, in MB.
+    pub maximum_size_mb: u32,
+}
+
+/// The protocols a release may have.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Protocols {
+    /// Usenet releases are allowed.
+    pub usenet: bool,
+    /// Torrents are allowed.
+    pub torrent: bool,
+}
+
+impl Default for Protocols {
+    fn default() -> Protocols {
+        Protocols {
+            usenet: true,
+            torrent: true,
+        }
+    }
 }
 
 /// A release from an indexer, as the engine sees it.
@@ -44,6 +78,11 @@ pub struct Release {
     pub size_bytes: Option<u64>,
     /// Flags the indexer set (`freeleech`, `internal`).
     pub flags: Vec<String>,
+    /// The audio languages the indexer gives. They come before the name's.
+    pub languages: Vec<String>,
+    /// The languages that `MULTi` in the name stands for at this indexer
+    /// ([`super::ORIGINAL`] is the title's own).
+    pub multi_languages: Vec<String>,
     /// The torrent info hash, lower or upper case.
     pub info_hash: Option<String>,
     /// How the release is fetched.
@@ -69,6 +108,8 @@ impl Release {
             parsed: parse(name),
             size_bytes: None,
             flags: Vec::new(),
+            languages: Vec::new(),
+            multi_languages: Vec::new(),
             info_hash: None,
             protocol,
             indexer_priority: 25,
@@ -85,6 +126,8 @@ impl Release {
             parsed: &self.parsed,
             size_bytes: self.size_bytes,
             flags: &self.flags,
+            languages: &self.languages,
+            multi_languages: &self.multi_languages,
         }
     }
 }
@@ -117,13 +160,17 @@ impl Blocked {
 pub struct Context<'a> {
     /// The quality profile of the title.
     pub profile: &'a Profile,
-    /// The custom formats that score a release.
+    /// The custom formats that score a release for this title.
     pub formats: &'a FormatSet,
     /// The release profiles (required and ignored terms).
     pub terms: &'a TermSet,
     /// The global size limits per quality, in MB per minute. A quality with no entry has no limits.
     /// The profile's own `sizes` come first.
     pub limits: &'a [(Quality, SizeLimits)],
+    /// The limits of every release.
+    pub release_limits: ReleaseLimits,
+    /// The protocols that are allowed.
+    pub protocols: Protocols,
     /// The runtime of the film or of one episode. `None`: the default film runtime.
     pub runtime_minutes: Option<f64>,
     /// Earlier failures of this title.
@@ -172,27 +219,39 @@ pub enum RejectionCode {
     BelowMinimumSize,
     /// The size is above the maximum of its quality.
     AboveMaximumSize,
+    /// The size is above the largest size of any release.
+    AboveSizeLimit,
     /// A release profile has required terms and the name has none of them.
     MustContainMissing,
     /// A release profile has an ignored term and the name has it.
     ContainsIgnoredTerm,
     /// The release failed before.
     Blocklisted,
+    /// The delay profile does not allow the protocol.
+    ProtocolNotAllowed,
+    /// The Usenet post is newer than the minimum age.
+    BelowMinimumAge,
+    /// The Usenet post is older than the provider keeps it.
+    PastRetention,
     /// The file the title has should stay. The reason is from the upgrade rules.
     Upgrade(Reason),
 }
 
 impl RejectionCode {
     /// The codes that are not upgrade codes.
-    const OWN: [RejectionCode; 8] = [
+    const OWN: [RejectionCode; 12] = [
         RejectionCode::UnableToParse,
         RejectionCode::QualityNotAllowed,
         RejectionCode::BelowMinimumScore,
         RejectionCode::BelowMinimumSize,
         RejectionCode::AboveMaximumSize,
+        RejectionCode::AboveSizeLimit,
         RejectionCode::MustContainMissing,
         RejectionCode::ContainsIgnoredTerm,
         RejectionCode::Blocklisted,
+        RejectionCode::ProtocolNotAllowed,
+        RejectionCode::BelowMinimumAge,
+        RejectionCode::PastRetention,
     ];
 
     /// Every code a release can be refused with, in the order of the groups.
@@ -215,9 +274,13 @@ impl RejectionCode {
             RejectionCode::BelowMinimumScore => "below_minimum_score",
             RejectionCode::BelowMinimumSize => "below_minimum_size",
             RejectionCode::AboveMaximumSize => "above_maximum_size",
+            RejectionCode::AboveSizeLimit => "above_size_limit",
             RejectionCode::MustContainMissing => "must_contain_missing",
             RejectionCode::ContainsIgnoredTerm => "contains_ignored_term",
             RejectionCode::Blocklisted => "blocklisted",
+            RejectionCode::ProtocolNotAllowed => "protocol_not_allowed",
+            RejectionCode::BelowMinimumAge => "below_minimum_age",
+            RejectionCode::PastRetention => "past_retention",
             RejectionCode::Upgrade(reason) => reason.code(),
         }
     }
@@ -348,6 +411,17 @@ pub fn decide(ctx: &Context<'_>, release: &Release) -> Decision {
             )),
         }
     }
+    let largest = ctx.release_limits.maximum_size_mb;
+    if largest > 0
+        && release
+            .size_bytes
+            .is_some_and(|bytes| bytes > u64::from(largest) * BYTES_PER_MB)
+    {
+        content.push(reject(
+            RejectionCode::AboveSizeLimit,
+            format!("The size is above the maximum of {largest} MB."),
+        ));
+    }
     let verdict = ctx.terms.check(&release.name);
     for (profile, terms) in verdict.missing {
         content.push(reject(
@@ -377,6 +451,9 @@ pub fn decide(ctx: &Context<'_>, release: &Release) -> Decision {
             RejectionCode::Blocklisted,
             "This release failed before and is on the blocklist.",
         ));
+    }
+    check_source(ctx, release, &mut decision.rejections);
+    if !decision.rejections.is_empty() {
         return decision;
     }
 
@@ -403,4 +480,45 @@ pub fn decide(ctx: &Context<'_>, release: &Release) -> Decision {
         }
     }
     decision
+}
+
+/// Checks the protocol and, for a Usenet post, its age. A post without a date
+/// passes.
+fn check_source(ctx: &Context<'_>, release: &Release, rejections: &mut Vec<Rejection>) {
+    let allowed = match release.protocol {
+        Protocol::Usenet => ctx.protocols.usenet,
+        Protocol::Torrent => ctx.protocols.torrent,
+    };
+    if !allowed {
+        rejections.push(reject(
+            RejectionCode::ProtocolNotAllowed,
+            match release.protocol {
+                Protocol::Usenet => "The delay profile does not allow Usenet.",
+                Protocol::Torrent => "The delay profile does not allow torrents.",
+            },
+        ));
+    }
+    let (Protocol::Usenet, Some(age)) = (release.protocol, release.age_minutes) else {
+        return;
+    };
+    let limits = ctx.release_limits;
+    if age < u64::from(limits.minimum_age_minutes) {
+        rejections.push(reject(
+            RejectionCode::BelowMinimumAge,
+            format!(
+                "The post is {age} minutes old; the minimum is {}.",
+                limits.minimum_age_minutes
+            ),
+        ));
+    }
+    if limits.retention_days > 0 && age > u64::from(limits.retention_days) * MINUTES_PER_DAY {
+        rejections.push(reject(
+            RejectionCode::PastRetention,
+            format!(
+                "The post is {} days old; the retention is {} days.",
+                age / MINUTES_PER_DAY,
+                limits.retention_days
+            ),
+        ));
+    }
 }

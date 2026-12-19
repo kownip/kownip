@@ -102,6 +102,18 @@ impl Diagnostics {
             .map_err(|e| internal(format!("logs: read: {e}")))
     }
 
+    /// Reads a page of stored rows and how many the filter matches, off the
+    /// runtime.
+    pub async fn page(&self, filter: read::Filter) -> Result<read::Page, Failure> {
+        let Some(path) = self.db_path() else {
+            return Ok(read::Page::default());
+        };
+        tokio::task::spawn_blocking(move || read::page(&path, &filter))
+            .await
+            .map_err(|e| internal(format!("logs: read: {e}")))?
+            .map_err(|e| internal(format!("logs: read: {e}")))
+    }
+
     /// The user a stored request was made by. `None` when no row of it is
     /// stored; `Some(None)` when it had no user.
     pub async fn request_user(&self, request_id: &str) -> Result<Option<Option<String>>, Failure> {

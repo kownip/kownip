@@ -51,7 +51,7 @@ pub const KIND_SYNC: &str = "segments.introdb_sync";
 /// Asks one service about one file.
 pub const KIND_LOOKUP: &str = "segments.lookup";
 /// The lane of community requests: a 429 pauses it, not other work.
-pub const LANE: &str = "segments_community";
+pub const LANE: &str = tasks::LANE_SEGMENTS_COMMUNITY;
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 /// A file a service had data for is asked again after this.

@@ -71,6 +71,18 @@ const FROZEN: &[(&str, &str)] = &[
         "0013_usenet_password",
         "37f168b32a9fb934a1e0aba9e10956e7878b5582711037baa5275849c84b19c3",
     ),
+    (
+        "0014_release_delay",
+        "4c384dbbde3340850bb9cd1e0075b76cf0272242d3af5dc30ffbcbbe1f63b2e1",
+    ),
+    (
+        "0015_passkey_host",
+        "a0787a12e928fa3b7c1c6c262e7ca9e8286fc9f7033fbfd3471a505b2ce5f85d",
+    ),
+    (
+        "0016_rule_origin",
+        "eeaf39df81275c288c18ebcc44a4fbb2c55ed9332d9454af56225bee9e575132",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -1547,4 +1559,136 @@ async fn path_mappings_move_onto_the_clients_of_their_host() {
             .any(|t| t.contains("remote_path_mappings")),
         "remote_path_mappings is gone"
     );
+}
+
+/// `0014_release_delay` on a server that already downloads: the stored rows
+/// stay, the default delay profile waits for nothing, and nothing is held.
+#[tokio::test]
+async fn the_release_delay_changes_nothing_on_a_server_in_use() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0014_release_delay")
+        .expect("0014_release_delay is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    exec(
+        db,
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'Films', 'movies', '/m', 1)",
+    )
+    .await;
+    exec(
+        db,
+        "INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('mov', 'lib', 'Dune', 'dune', 1, 0)",
+    )
+    .await;
+    insert_client(db, "sab", r#"{"name":"SAB"}"#).await;
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let row = db
+        .query("SELECT title FROM movies WHERE id = 'mov'")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("title").unwrap(), "Dune");
+    assert_eq!(body_of(db, "sab").await, serde_json::json!({"name": "SAB"}));
+    let profiles = db
+        .fetch_all(
+            "SELECT id, enable_usenet, enable_torrent, preferred_protocol, usenet_delay, \
+             torrent_delay, bypass_if_highest_quality, bypass_if_above_score, tags \
+             FROM delay_profiles",
+        )
+        .await
+        .unwrap();
+    assert_eq!(profiles.len(), 1);
+    let only = &profiles[0];
+    assert_eq!(only.get::<String>("id").unwrap(), "default");
+    assert!(only.get::<bool>("enable_usenet").unwrap());
+    assert!(only.get::<bool>("enable_torrent").unwrap());
+    assert_eq!(
+        only.get::<Option<String>>("preferred_protocol").unwrap(),
+        None
+    );
+    assert_eq!(only.get::<i64>("usenet_delay").unwrap(), 0);
+    assert_eq!(only.get::<i64>("torrent_delay").unwrap(), 0);
+    assert!(!only.get::<bool>("bypass_if_highest_quality").unwrap());
+    assert!(!only.get::<bool>("bypass_if_above_score").unwrap());
+    assert_eq!(only.get::<String>("tags").unwrap(), "[]");
+    assert!(db
+        .fetch_all("SELECT id FROM held_releases")
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+/// `0015_passkey_host` on a server with a passkey: the row stays as it was and
+/// its host is unknown, so nothing is claimed about a passkey that may belong to
+/// an older public URL.
+#[tokio::test]
+async fn a_passkey_from_before_its_host_was_stored_keeps_its_row_and_has_no_host() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0015_passkey_host")
+        .expect("0015_passkey_host is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    exec(
+        db,
+        "INSERT INTO passkeys (id, user_id, name, credential_id, passkey, created_at, last_used_at) \
+         VALUES ('p1', 'u1', 'Laptop', 'cred', '{}', 1, 2)",
+    )
+    .await;
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let row = db
+        .query("SELECT name, credential_id, last_used_at, rp_id FROM passkeys WHERE id = 'p1'")
+        .fetch_one(db)
+        .await
+        .unwrap();
+    assert_eq!(row.get::<String>("name").unwrap(), "Laptop");
+    assert_eq!(row.get::<String>("credential_id").unwrap(), "cred");
+    assert_eq!(row.get::<Option<i64>>("last_used_at").unwrap(), Some(2));
+    assert_eq!(row.get::<Option<String>>("rp_id").unwrap(), None);
+}
+
+/// `0016_rule_origin` on a server with its own rules: each format and profile
+/// stays as it was, and none is said to come from a guide.
+#[tokio::test]
+async fn rules_from_before_their_origin_was_stored_keep_their_rows_and_have_none() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0016_rule_origin")
+        .expect("0016_rule_origin is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    for table in ["custom_formats", "quality_profiles"] {
+        exec(
+            db,
+            &format!(
+                "INSERT INTO {table} (id, name_key, body, created_at, updated_at) \
+                 VALUES ('r1', 'web', '{{\"name\":\"WEB\"}}', 1, 2)"
+            ),
+        )
+        .await;
+    }
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    for table in ["custom_formats", "quality_profiles"] {
+        let rows = db
+            .fetch_all(&format!(
+                "SELECT id, name_key, body, origin, updated_at FROM {table}"
+            ))
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1, "{table}");
+        assert_eq!(rows[0].get::<String>("name_key").unwrap(), "web");
+        assert_eq!(rows[0].get::<String>("body").unwrap(), "{\"name\":\"WEB\"}");
+        assert_eq!(rows[0].get::<i64>("updated_at").unwrap(), 2);
+        assert_eq!(rows[0].get::<Option<String>>("origin").unwrap(), None);
+    }
 }

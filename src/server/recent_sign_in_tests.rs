@@ -419,20 +419,28 @@ async fn the_sign_in_settings_are_guarded_under_their_dotted_names() {
     }
 }
 
-/// Passkey-only sign-in needs a passkey of the caller's own under either
-/// name of the setting.
+/// No name of the setting turns passwords off for an admin who has only a
+/// password: the dotted one is refused outright, the real one as a lockout.
 #[tokio::test]
-async fn passkey_only_under_the_dotted_name_needs_a_passkey() {
+async fn passkey_only_needs_a_passkey_that_works() {
     let env = new_env().await;
-    let (status, body, _) = env
-        .call(
+    let set = |name: &'static str| {
+        env.call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"admin.settings.accounts.signin_methods": "passkey"})),
+            Some(json!({ name: "passkey" })),
         )
-        .await;
+    };
+    let (status, body, _) = set("admin.settings.accounts.signin_methods").await;
     assert_eq!(status, 400, "{body}");
-    assert_eq!(body["error"]["code"], "invalid_value", "{body}");
+    assert_eq!(body["error"]["code"], "dotted_setting_name", "{body}");
+    let (status, body, _) = set("KOWNIP_ACCOUNTS_SIGNIN_METHODS").await;
+    assert_eq!(status, 409, "{body}");
+    assert_eq!(body["error"]["code"], "sign_in_lockout", "{body}");
+    assert_eq!(
+        body["error"]["details"],
+        json!({"key": "KOWNIP_ACCOUNTS_SIGNIN_METHODS", "fix": "set_public_url"})
+    );
     assert_eq!(
         config_value(&env, "KOWNIP_ACCOUNTS_SIGNIN_METHODS").await,
         "both"

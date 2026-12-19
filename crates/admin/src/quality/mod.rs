@@ -10,8 +10,10 @@
 //! - `GET`, `POST /api/v1/admin/quality-profiles`; `GET`, `PUT`, `DELETE
 //!   /api/v1/admin/quality-profiles/{id}`.
 //! - Custom formats and the release test route: see [`formats`].
+//! - Export and import as files, and the presets: see [`transfer`].
 
 mod formats;
+mod transfer;
 
 use std::sync::Arc;
 
@@ -21,9 +23,14 @@ use http::StatusCode;
 use serde::Serialize;
 
 use moss_acquisition::quality::{Error, Store, StoredProfile};
+use moss_acquisition::rulefile::presets::{self, OriginView};
+use moss_acquisition::rulefile::MAX_TITLE;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Profile, Quality, SizeLimits};
+
+/// The `reason` of a format that no room is left for beside the stored ones.
+const NO_ROOM: &str = "no_room";
 
 /// One quality as the list route shows it.
 #[derive(Debug, Serialize)]
@@ -36,9 +43,6 @@ struct QualityBody {
     defaults: SizeLimits,
     customized: bool,
 }
-
-/// The longest quality title, in characters.
-const MAX_TITLE: usize = 100;
 
 /// The body of `PUT /qualities/{key}/title`.
 #[derive(Debug, serde::Deserialize)]
@@ -53,20 +57,30 @@ struct ProfileBody<'a> {
     id: &'a str,
     #[serde(flatten)]
     profile: &'a Profile,
+    origin: Option<OriginView>,
     created_at: Timestamp,
     updated_at: Timestamp,
 }
 
-fn profile_response(status: StatusCode, stored: &StoredProfile) -> Response {
-    api::write_json(
-        status,
-        &ProfileBody {
+impl<'a> ProfileBody<'a> {
+    async fn of(stored: &'a StoredProfile) -> ProfileBody<'a> {
+        // The guide is read only when something came from it.
+        let origin = match stored.origin {
+            Some(_) => presets::guide().await.origin_of_profile(stored),
+            None => None,
+        };
+        ProfileBody {
             id: &stored.id,
             profile: &stored.profile,
+            origin,
             created_at: stored.created_at,
             updated_at: stored.updated_at,
-        },
-    )
+        }
+    }
+}
+
+async fn profile_response(status: StatusCode, stored: &StoredProfile) -> Response {
+    api::write_json(status, &ProfileBody::of(stored).await)
 }
 
 /// Turns a store error into its API error. A `NotFound` here is a store
@@ -93,6 +107,10 @@ fn map_error(error: Error) -> Failure {
         .with_details(serde_json::json!(usage))
         .into(),
         Error::UnknownFormat(id) => formats::unknown_format(&id),
+        Error::Invalid(e) => formats::invalid_format(&e, None),
+        Error::TooMuch(limit) => api::bad_request(crate::codes::INVALID_FORMAT, limit.text())
+            .with_details(serde_json::json!({ "reason": NO_ROOM, "condition": null }))
+            .into(),
         Error::FormatNotNameable => api::conflict(
             crate::codes::FORMAT_IN_NAMING,
             "a naming pattern names this custom format, and a pattern cannot hold the new name: use only letters, digits, spaces, + and -",
@@ -230,6 +248,31 @@ impl Handler {
                 "POST /api/v1/admin/custom-format-tests",
                 Level::Admin,
                 formats::test_release,
+            )
+            .add(
+                "GET /api/v1/admin/rule-files/{kind}",
+                Level::Admin,
+                transfer::export,
+            )
+            .add(
+                "POST /api/v1/admin/rule-file-readings",
+                Level::Admin,
+                transfer::read,
+            )
+            .add(
+                "POST /api/v1/admin/rule-file-imports",
+                Level::Admin,
+                transfer::import,
+            )
+            .add(
+                "GET /api/v1/admin/rule-presets",
+                Level::Admin,
+                transfer::presets,
+            )
+            .add(
+                "GET /api/v1/admin/rule-presets/{id}",
+                Level::Admin,
+                transfer::preset,
             );
     }
 
@@ -283,21 +326,11 @@ async fn put_limits(
 ) -> Result<Response, Failure> {
     let quality = quality_of(&key)?;
     let limits: SizeLimits = api::decode_json(request).await?;
-    limits.validate().map_err(|e| {
-        Failure::from(
-            api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
-                .error(crate::codes::INVALID_SIZE_LIMITS, e.text()),
-        )
-    })?;
-    // Limits equal to the built-in ones are stored as no change.
-    if limits == quality.default_limits() {
-        h.store.reset_limits(quality).await.map_err(map_error)?;
-    } else {
-        h.store
-            .set_limits(quality, &limits)
-            .await
-            .map_err(map_error)?;
-    }
+    check_limits(&limits, None)?;
+    h.store
+        .set_limits(quality, &limits)
+        .await
+        .map_err(map_error)?;
     Ok(api::write_json(
         StatusCode::OK,
         &h.quality_body(quality).await?,
@@ -321,22 +354,8 @@ async fn put_title(
     let quality = quality_of(&key)?;
     let body: TitleBody = api::decode_json(request).await?;
     let title = body.title.trim();
-    if title.chars().count() > MAX_TITLE {
-        return Err(Failure::from(
-            api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
-                .max(MAX_TITLE)
-                .error(
-                    crate::codes::INVALID_TITLE,
-                    "a quality title has at most 100 characters",
-                ),
-        ));
-    }
-    // An empty title, or the quality's own name, is stored as no change.
-    if title.is_empty() || title == quality.name() {
-        h.store.reset_title(quality).await.map_err(map_error)?;
-    } else {
-        h.store.set_title(quality, title).await.map_err(map_error)?;
-    }
+    check_title(title)?;
+    h.store.set_title(quality, title).await.map_err(map_error)?;
     Ok(api::write_json(
         StatusCode::OK,
         &h.quality_body(quality).await?,
@@ -345,15 +364,10 @@ async fn put_title(
 
 async fn list_profiles(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
     let stored = h.store.list_profiles().await.map_err(map_error)?;
-    let items: Vec<ProfileBody> = stored
-        .iter()
-        .map(|s| ProfileBody {
-            id: &s.id,
-            profile: &s.profile,
-            created_at: s.created_at,
-            updated_at: s.updated_at,
-        })
-        .collect();
+    let mut items: Vec<ProfileBody> = Vec::with_capacity(stored.len());
+    for profile in &stored {
+        items.push(ProfileBody::of(profile).await);
+    }
     Ok(api::write_json(
         StatusCode::OK,
         &serde_json::json!({ "items": items }),
@@ -371,7 +385,7 @@ async fn create_profile(
         .create_profile(&id, &profile, Timestamp::now())
         .await
         .map_err(map_error)?;
-    Ok(profile_response(StatusCode::CREATED, &stored))
+    Ok(profile_response(StatusCode::CREATED, &stored).await)
 }
 
 async fn get_profile(
@@ -383,7 +397,7 @@ async fn get_profile(
         .get_profile(&id)
         .await
         .map_err(lookup_error("profile", &id))?;
-    Ok(profile_response(StatusCode::OK, &stored))
+    Ok(profile_response(StatusCode::OK, &stored).await)
 }
 
 async fn put_profile(
@@ -397,7 +411,7 @@ async fn put_profile(
         .update_profile(&id, &profile, Timestamp::now())
         .await
         .map_err(lookup_error("profile", &id))?;
-    Ok(profile_response(StatusCode::OK, &stored))
+    Ok(profile_response(StatusCode::OK, &stored).await)
 }
 
 async fn delete_profile(
@@ -443,19 +457,53 @@ fn quality_of(key: &str) -> Result<Quality, Failure> {
 /// a 400 `invalid_profile` whose `details.reason` is the stable reason code.
 async fn read_profile(request: Request) -> Result<Profile, Failure> {
     let profile: Profile = api::decode_json(request).await?;
-    profile.validate().map_err(|e| {
-        Failure::from(
-            api::bad_request(moss_playback::codes::INVALID_PROFILE, e.to_string()).with_details(
-                match e.quality() {
-                    Some(quality) => {
-                        serde_json::json!({ "reason": e.code(), "quality": quality.key() })
-                    }
-                    None => serde_json::json!({ "reason": e.code() }),
-                },
-            ),
-        )
-    })?;
+    check_profile(&profile, None)?;
     Ok(profile)
+}
+
+/// [`read_profile`]'s check. `name` is the profile at fault, for a request
+/// that holds several.
+fn check_profile(profile: &Profile, name: Option<&str>) -> Result<(), Failure> {
+    profile.validate().map_err(|e| {
+        let mut details = serde_json::json!({ "reason": e.code() });
+        if let Some(quality) = e.quality() {
+            details["quality"] = quality.key().into();
+        }
+        if let Some(name) = name {
+            details["name"] = name.into();
+        }
+        api::bad_request(moss_playback::codes::INVALID_PROFILE, e.to_string())
+            .with_details(details)
+            .into()
+    })
+}
+
+/// `quality` is the one at fault, for a request that holds several.
+fn check_limits(limits: &SizeLimits, quality: Option<Quality>) -> Result<(), Failure> {
+    limits.validate().map_err(|e| {
+        let text = match quality {
+            Some(quality) => format!("{quality}: {}", e.text()),
+            None => e.text().to_string(),
+        };
+        api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
+            .error(crate::codes::INVALID_SIZE_LIMITS, text)
+            .into()
+    })
+}
+
+fn check_title(title: &str) -> Result<(), Failure> {
+    if title.chars().count() > MAX_TITLE {
+        return Err(
+            api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
+                .max(MAX_TITLE)
+                .error(
+                    crate::codes::INVALID_TITLE,
+                    "a quality title has at most 100 characters",
+                )
+                .into(),
+        );
+    }
+    Ok(())
 }
 
 #[cfg(test)]

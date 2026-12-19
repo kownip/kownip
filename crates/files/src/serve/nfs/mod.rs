@@ -12,8 +12,8 @@
 //! The settings apply at once: turning the export on binds the port and
 //! starts the listener, turning it off stops it (and every connection),
 //! changing the port moves it, changing the key changes what is shown.
-//! The listener's state is the `export.nfs` entry of the server timers
-//! (`listener`: listening, port, error).
+//! The listener's state is the `nfs` entry of the services
+//! ([`moss_jobs::services::Services`]: listening, port, error).
 //!
 //! When a mount folder is set ([`PATH_KEY`]), the library mount
 //! ([`crate::jobs::mount`]) mounts the tree there, as its backend
@@ -32,7 +32,7 @@ use tokio_util::sync::CancellationToken;
 use crate::jobs::mount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::keys::Keys;
 use moss_catalog::Store;
-use moss_jobs::schedules::{ListenerStatus, Registry};
+use moss_jobs::services::{ListenerStatus, Services};
 use moss_jobs::timer::{First, Timer, When};
 use moss_platform::changes::Hook;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
@@ -47,8 +47,6 @@ pub use crate::tree::fs::{ids, Shared};
 pub use fs::Fs;
 /// The address the export listens on: this machine only.
 pub const ADDRESS: &str = "127.0.0.1";
-/// The server timers' id of the export.
-pub const SCHEDULE_ID: &str = "export.nfs";
 /// How often opened files are checked for idleness.
 const IDLE_SWEEP: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -121,7 +119,7 @@ pub struct Nfs {
     /// applied after it starts nothing.
     closed: std::sync::atomic::AtomicBool,
     status: Arc<Mutex<ListenerStatus>>,
-    schedules: OnceLock<Arc<Registry>>,
+    services: OnceLock<Arc<Services>>,
     /// The library mount.
     mount: Supervisor,
     /// The library folders and the data folder, which a mount folder must
@@ -159,7 +157,7 @@ impl Nfs {
             running: tokio::sync::Mutex::new(None),
             closed: std::sync::atomic::AtomicBool::new(false),
             shared,
-            schedules: OnceLock::new(),
+            services: OnceLock::new(),
             mount,
             roots: None,
             data_dir: String::new(),
@@ -186,18 +184,12 @@ impl Nfs {
         &self.mount
     }
 
-    /// Reports the listener's state as the `export.nfs` server timer. A
+    /// Reports the listener's state, and the mount's, to `services`. A
     /// second call is ignored.
-    pub fn set_schedules(&self, schedules: Arc<Registry>) {
-        schedules.register(
-            SCHEDULE_ID,
-            "NFS export",
-            &moss_platform::schedule::Schedule::Manual,
-            false,
-        );
-        schedules.set_listener(SCHEDULE_ID, self.status());
-        self.mount.set_schedules(Arc::clone(&schedules));
-        let _ = self.schedules.set(schedules);
+    pub fn set_services(&self, services: Arc<Services>) {
+        services.set_nfs(self.status());
+        self.mount.set_services(Arc::clone(&services));
+        let _ = self.services.set(services);
     }
 
     /// The settings in effect.
@@ -295,7 +287,7 @@ impl Nfs {
             Ok(listener) => {
                 let (stop, stopped) = watch::channel(false);
                 let status = Arc::clone(&self.status);
-                let schedules = self.schedules.get().cloned();
+                let services = self.services.get().cloned();
                 let sweep = fs.clone();
                 let task = tokio::spawn(async move {
                     let idle = Timer::new("", When::Every(IDLE_SWEEP))
@@ -316,8 +308,8 @@ impl Nfs {
                             error: Some(format!("the listener stopped: {e}")),
                         };
                         *status.lock().expect("nfs status") = failed.clone();
-                        if let Some(schedules) = schedules {
-                            schedules.set_listener(SCHEDULE_ID, failed);
+                        if let Some(services) = services {
+                            services.set_nfs(failed);
                         }
                     }
                 });
@@ -365,8 +357,8 @@ impl Nfs {
 
     fn report(&self, status: ListenerStatus) {
         *self.status.lock().expect("nfs status") = status.clone();
-        if let Some(schedules) = self.schedules.get() {
-            schedules.set_listener(SCHEDULE_ID, status);
+        if let Some(services) = self.services.get() {
+            services.set_nfs(status);
         }
     }
 

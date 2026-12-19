@@ -101,6 +101,15 @@ pub(super) async fn run() -> Report {
         )
         .await;
     assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    // The only admin here has no passkey: passwords cannot go off.
+    let refused = g
+        .send(
+            patch("/api/v1/admin/config")
+                .json(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": "passkey"})),
+            409,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "sign_in_lockout");
     g.send(get("/api/v1/admin/dashboard").q("jobs=3&activity=3"), 200)
         .await;
     g.send(get("/api/v1/admin/dashboard").q("jobs=99"), 400)

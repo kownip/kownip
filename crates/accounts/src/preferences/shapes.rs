@@ -30,6 +30,10 @@ const MAX_LANGUAGE: usize = 32;
 const MAX_ID: usize = 128;
 /// Most library ids pinned to Browse.
 pub(super) const MAX_PINS: usize = 100;
+/// Most widgets on the portal's Dashboard, and the longest name of a widget and
+/// of a size. The portal knows the names; moss checks only how they are written.
+pub(super) const MAX_WIDGETS: usize = 60;
+const MAX_WIDGET_NAME: usize = 32;
 /// Most recent searches kept, and the longest one.
 pub(super) const MAX_RECENT: usize = 20;
 pub(super) const MAX_QUERY_CHARS: usize = 200;
@@ -574,8 +578,16 @@ fn recent_searches(map: &Map<String, Value>) -> Check {
 }
 
 fn admin_portal(map: &Map<String, Value>) -> Check {
-    top(map, &["refreshSeconds", "showAdvancedSettings"])?;
+    top(
+        map,
+        &["refreshSeconds", "showAdvancedSettings", "dashboard"],
+    )?;
     boolean(map, "", "showAdvancedSettings")?;
+    if let Some(widgets) = map.get("dashboard") {
+        for (i, widget) in list(widgets, "dashboard", MAX_WIDGETS)?.iter().enumerate() {
+            dashboard_widget(widget, &format!("dashboard[{i}]"))?;
+        }
+    }
     one_of_i64(
         map,
         "",
@@ -584,4 +596,41 @@ fn admin_portal(map: &Map<String, Value>) -> Check {
         &["0", "5", "15", "60"],
         "refreshSeconds must be 0, 5, 15 or 60",
     )
+}
+
+/// One widget of the Dashboard: what it is, its size, and its own choice (a
+/// range) when it has one.
+fn dashboard_widget(value: &Value, path: &str) -> Check {
+    let widget = object(value, path, &["id", "size", "option"])?;
+    for (name, max, required) in [
+        ("id", MAX_WIDGET_NAME, true),
+        ("size", MAX_WIDGET_NAME, true),
+        ("option", MAX_ID, false),
+    ] {
+        let Some(value) = widget.get(name) else {
+            if !required {
+                continue;
+            }
+            let field = join(path, name);
+            return Err(fail(
+                field.clone(),
+                Expected::String,
+                Got::Missing,
+                format!("{field} is required"),
+            ));
+        };
+        if !value
+            .as_str()
+            .is_some_and(|text| (1..=max).contains(&text.len()) && id_ok(text))
+        {
+            let field = join(path, name);
+            return Err(fail(
+                field.clone(),
+                Expected::String,
+                Got::Invalid,
+                format!("{field} must be letters, digits, - and _, at most {max}"),
+            ));
+        }
+    }
+    Ok(())
 }

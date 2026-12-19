@@ -34,6 +34,10 @@ pub const DEFAULT_METADATA_SWEEP_SCHEDULE: &str = "24h0m0s";
 /// When finished jobs are pruned (KOWNIP_JOBS_PRUNE_SCHEDULE): every hour.
 pub const DEFAULT_JOBS_PRUNE_SCHEDULE: &str = "1h0m0s";
 
+/// When the database snapshot is written (KOWNIP_JOBS_SNAPSHOT_SCHEDULE):
+/// every 24 hours.
+pub const DEFAULT_JOBS_SNAPSHOT_SCHEDULE: &str = "24h0m0s";
+
 /// When libraries are planned for intro and credits detection
 /// (KOWNIP_SEGMENTS_SCHEDULE): every 6 hours.
 pub const DEFAULT_SEGMENTS_SCHEDULE: &str = "6h0m0s";
@@ -60,6 +64,9 @@ pub const DEFAULT_PLAYBACK_LINK_TTL: Duration = Duration(6 * HOUR.nanos());
 /// The download categories other apps may use: the ones Sonarr, Radarr and
 /// Lidarr start with.
 pub const DEFAULT_SABNZBD_CATEGORIES: &str = "tv,movies,music";
+/// How often the newest releases of every indexer are read, in minutes
+/// (KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES).
+pub const DEFAULT_RSS_INTERVAL_MINUTES: i64 = 15;
 /// The gap after which a playback session is idle.
 pub const DEFAULT_SESSION_IDLE: Duration = Duration(30 * SECOND.nanos());
 /// The gap after which a playback session is no longer listed.
@@ -241,6 +248,9 @@ pub struct Config {
     pub metadata_episodes_without_files: String,
     /// KOWNIP_JOBS_PRUNE_SCHEDULE: an interval or cron text. Empty means the default.
     pub jobs_prune_schedule: String,
+    /// KOWNIP_JOBS_SNAPSHOT_SCHEDULE: an interval or cron text, never manual.
+    /// Empty means the default.
+    pub jobs_snapshot_schedule: String,
     /// KOWNIP_SERVER_TIMEZONE: an IANA zone name. Empty means the host's zone.
     pub timezone: String,
     /// KOWNIP_METADATA_TMDB_API_KEY or KOWNIP_METADATA_TMDB_API_KEY_FILE; optional.
@@ -266,6 +276,14 @@ pub struct Config {
     /// Users' requests are searched without an administrator's approval
     /// (KOWNIP_ACQUISITION_REQUIRE_APPROVAL=false).
     pub acquisition_approval_off: bool,
+    /// KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES. 0 means no minimum.
+    pub acquisition_minimum_age_minutes: i64,
+    /// KOWNIP_ACQUISITION_RETENTION_DAYS. 0 means no limit.
+    pub acquisition_retention_days: i64,
+    /// KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB. 0 means no limit.
+    pub acquisition_maximum_size_mb: i64,
+    /// KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES. 0 means no RSS sync.
+    pub acquisition_rss_interval_minutes: i64,
     /// KOWNIP_SEARCH_METADATA_MAX_AGE.
     pub title_metadata_max_age: Duration,
     /// KOWNIP_SEARCH_METADATA_MAX_SIZE in GB. 0 means no limit.
@@ -428,6 +446,7 @@ impl Default for Config {
             metadata_stills_max_age: Duration::ZERO,
             metadata_episodes_without_files: "keep".into(),
             jobs_prune_schedule: String::new(),
+            jobs_snapshot_schedule: String::new(),
             timezone: String::new(),
             tmdb_api_key: Secret::default(),
             tmdb_base_url: String::new(),
@@ -439,6 +458,10 @@ impl Default for Config {
             search_alias_countries: String::new(),
             acquisition_enabled: None,
             acquisition_approval_off: false,
+            acquisition_minimum_age_minutes: 0,
+            acquisition_retention_days: 0,
+            acquisition_maximum_size_mb: 0,
+            acquisition_rss_interval_minutes: 0,
             title_metadata_max_age: Duration::ZERO,
             title_metadata_max_size: 0,
             playback_link_ttl: Duration::ZERO,
@@ -553,12 +576,14 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             .trim()
             .to_string(),
         jobs_prune_schedule: env_str(env, "KOWNIP_JOBS_PRUNE_SCHEDULE", ""),
+        jobs_snapshot_schedule: env_str(env, "KOWNIP_JOBS_SNAPSHOT_SCHEDULE", ""),
         timezone: env_str(env, "KOWNIP_SERVER_TIMEZONE", ""),
         metadata_language: env_str(env, "KOWNIP_METADATA_LANGUAGE", "en-US"),
         metadata_country: env_str(env, "KOWNIP_METADATA_COUNTRY", "US"),
         metadata_provider: env_str(env, "KOWNIP_METADATA_PROVIDER", "tmdb"),
         export_strm_files: "on_demand".to_string(),
         export_sabnzbd_categories: DEFAULT_SABNZBD_CATEGORIES.to_string(),
+        acquisition_rss_interval_minutes: DEFAULT_RSS_INTERVAL_MINUTES,
         ..Config::default()
     };
 
@@ -588,6 +613,10 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_SERVER_TLS_KEY",
         "KOWNIP_SERVER_TLS_REDIRECT",
         "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
+        "KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES",
+        "KOWNIP_ACQUISITION_RETENTION_DAYS",
+        "KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB",
+        "KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -891,6 +920,7 @@ fn load_checked_settings(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
         "KOWNIP_METADATA_CHANGES_SCHEDULE",
         "KOWNIP_METADATA_SWEEP_SCHEDULE",
         "KOWNIP_JOBS_PRUNE_SCHEDULE",
+        "KOWNIP_JOBS_SNAPSHOT_SCHEDULE",
         "KOWNIP_SERVER_TIMEZONE",
     ] {
         let Some(raw) = non_empty(env, key) else {
@@ -1119,6 +1149,16 @@ impl Config {
                     .expect("the default schedule is valid")
             },
         )
+    }
+
+    /// When the database snapshot is written: the setting, or every 24 hours
+    /// when it is empty or unreadable.
+    pub fn snapshot_schedule(&self) -> moss_platform::schedule::Schedule {
+        moss_platform::schedule::Schedule::parse(&self.jobs_snapshot_schedule, false)
+            .unwrap_or_else(|_| {
+                moss_platform::schedule::Schedule::parse(DEFAULT_JOBS_SNAPSHOT_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            })
     }
 
     /// The server time zone: the setting, or the host's.

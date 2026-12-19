@@ -19,7 +19,7 @@
 //!   mounted again, with backoff ([`BACKOFF_MIN`] doubling to
 //!   [`BACKOFF_MAX`]). The backoff resets only when a check passes.
 //! - **State:** off, mounting, mounted, error, unsupported, reported as the
-//!   `export.mount` server timer ([`SCHEDULE_ID`]). A state change is logged
+//!   `mount` entry of the services ([`moss_jobs::services::Services`]). A state change is logged
 //!   once; a retry that fails the same way logs nothing.
 //!
 //! The platform part is a [`MountBackend`], chosen once in [`platform`]:
@@ -48,11 +48,9 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::tree::fs::Shared;
-use moss_jobs::schedules::{MountState, MountStatus, Registry};
+use moss_jobs::services::{MountState, MountStatus, Services};
 use moss_platform::timestamp::Timestamp;
 
-/// The server timers' id of the mount.
-pub const SCHEDULE_ID: &str = "export.mount";
 /// How often a mounted folder is checked.
 pub const CHECK_EVERY: Duration = Duration::from_secs(10);
 /// How long a check or a look at the mount table may take before the mount
@@ -261,16 +259,9 @@ impl Supervisor {
         &self.backend
     }
 
-    /// Reports the state as the `export.mount` server timer. A second call
-    /// is ignored.
-    pub fn set_schedules(&self, schedules: Arc<Registry>) {
-        schedules.register(
-            SCHEDULE_ID,
-            "Library mount",
-            &moss_platform::schedule::Schedule::Manual,
-            false,
-        );
-        self.reporter.set_schedules(schedules);
+    /// Reports the state to `services`. A second call is ignored.
+    pub fn set_services(&self, services: Arc<Services>) {
+        self.reporter.set_services(services);
     }
 
     /// The state now.
@@ -323,7 +314,7 @@ impl Supervisor {
 struct Reporter {
     now: Clock,
     status: watch::Sender<MountStatus>,
-    schedules: OnceLock<Arc<Registry>>,
+    services: OnceLock<Arc<Services>>,
 }
 
 impl Reporter {
@@ -340,13 +331,13 @@ impl Reporter {
         Reporter {
             now,
             status: watch::Sender::new(status),
-            schedules: OnceLock::new(),
+            services: OnceLock::new(),
         }
     }
 
-    fn set_schedules(&self, schedules: Arc<Registry>) {
-        schedules.set_mount(SCHEDULE_ID, self.status());
-        let _ = self.schedules.set(schedules);
+    fn set_services(&self, services: Arc<Services>) {
+        services.set_mount(self.status());
+        let _ = self.services.set(services);
     }
 
     fn status(&self) -> MountStatus {
@@ -407,8 +398,8 @@ impl Reporter {
             (MountState::Mounting, _) => tracing::info!(path, "mount: mounting"),
             _ => tracing::info!(path, "mount: off"),
         }
-        if let Some(schedules) = self.schedules.get() {
-            schedules.set_mount(SCHEDULE_ID, status);
+        if let Some(services) = self.services.get() {
+            services.set_mount(status);
         }
     }
 }

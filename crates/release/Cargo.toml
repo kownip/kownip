@@ -6,9 +6,14 @@ license.workspace = true
 
 [dependencies]
 regex.workspace = true
+regex-automata.workspace = true
+regex-syntax.workspace = true
 serde.workspace = true
 thiserror.workspace = true
+tracing.workspace = true
 unicode-normalization.workspace = true
 
 [dev-dependencies]
+# The other engine that the look-around tests compare with.
+fancy-regex.workspace = true
 proptest.workspace = true

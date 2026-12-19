@@ -25,13 +25,16 @@ mod tests;
 
 pub use clock::{Clock, RealClock, Stop};
 pub use lanes::{
-    Governor, LaneSizes, StaticGovernor, HEALTH_NOW_LANE_SIZE, LANE_CPU, LANE_DISK,
-    LANE_HEALTH_NOW, LANE_SEGMENTS, LANE_SEGMENTS_NOW, LANE_TMDB, LANE_TMDB_DETAILS, LANE_WORKERS,
-    SEGMENTS_LANE_SIZE,
+    Governor, Hold, HoldReason, LaneSizes, StaticGovernor, Work, HEALTH_NOW_LANE_SIZE, LANE_CPU,
+    LANE_DISK, LANE_HEALTH_NOW, LANE_SEGMENTS, LANE_SEGMENTS_COMMUNITY, LANE_SEGMENTS_NOW,
+    LANE_TMDB, LANE_TMDB_DETAILS, LANE_WORK, LANE_WORKERS, SEGMENTS_LANE_SIZE,
 };
 pub use logs::{Level, LogEvent, LogFilter, LogLine};
 pub use maintenance::{PrunePolicy, PruneResult, RecoveryResult};
-pub use observe::{LaneStat, QueueStat, RunningTask, TaskInfo};
+pub use observe::{
+    FinishedTasks, LaneStat, NextTask, QueueStat, RunningTask, TaskInfo, WorkStat, FINISHED_HOURS,
+    NEXT_TASKS,
+};
 pub use scheduler::{JobSpec, Options, Runtime, Scheduler, DEFAULT_LANE_PAUSE};
 pub use store::Store;
 pub use types::*;

@@ -11,6 +11,7 @@ use base64::Engine as _;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
+use crate::ways_in::Ways;
 use moss_platform::db::{self, Db};
 use moss_platform::identity::SessionEnd;
 use moss_platform::random;
@@ -89,8 +90,8 @@ pub enum Error {
     /// An email address another account already uses.
     #[error("users: email taken")]
     EmailTaken,
-    /// A change that would leave no enabled administrator.
-    #[error("users: last enabled administrator")]
+    /// A change that would leave no enabled administrator who can sign in.
+    #[error("users: last enabled administrator who can sign in")]
     LastAdmin,
     /// A change that needs a recent sign-in, from a caller whose sign-in is
     /// not recent ([`Update::stale_sign_in`]).
@@ -584,18 +585,6 @@ impl Store {
         rows.iter()
             .map(|row| Ok(row.get::<String>("user_id")?))
             .collect()
-    }
-
-    /// How many users are administrators and not disabled.
-    pub async fn count_enabled_admins(&self) -> Result<i64> {
-        let row = self
-            .db
-            .query("SELECT COUNT(*) AS n FROM users WHERE is_admin = ? AND disabled = ?")
-            .bind(true)
-            .bind(false)
-            .fetch_one(&self.db)
-            .await?;
-        Ok(row.get::<i64>("n")?)
     }
 
     /// Sets the display name of `id` and bumps `updated_at`.
@@ -1115,9 +1104,10 @@ pub struct Service {
     /// Verified against when there is no real hash to check, so an unknown user
     /// costs the same time as a wrong password.
     dummy_hash: String,
-    /// Serialises changes that can remove an administrator, so the last-admin
-    /// check and the write cannot interleave.
-    admin_mu: tokio::sync::Mutex<()>,
+    /// Held by every change that can take an administrator's way in, here and
+    /// in the passkeys, outside sign-in and settings services, so a check and
+    /// its write cannot interleave with another's.
+    ways: std::sync::Arc<Ways>,
     /// Serialises sign-ins from devices, so two at the same time cannot each
     /// end the other's session.
     device_mu: tokio::sync::Mutex<()>,
@@ -1250,12 +1240,17 @@ impl Service {
             store,
             now,
             dummy_hash: hash_password("dummy-password-for-timing").unwrap_or_default(),
-            admin_mu: tokio::sync::Mutex::new(()),
+            ways: std::sync::Arc::default(),
             device_mu: tokio::sync::Mutex::new(()),
             cache: SessionCache::default(),
             ended: tokio::sync::broadcast::channel(256).0,
             revoked: std::sync::RwLock::new(Vec::new()),
         }
+    }
+
+    /// The ways in that are open and the lock of every change that can take one.
+    pub fn ways(&self) -> std::sync::Arc<Ways> {
+        std::sync::Arc::clone(&self.ways)
     }
 
     /// Runs `hook` after every revocation of all of a user's sessions; its
@@ -1421,7 +1416,7 @@ impl Service {
             Some(None) => Some(None),
             None => None,
         };
-        let _guard = self.admin_mu.lock().await;
+        let held = self.ways.hold().await;
 
         let user = self.store.user_by_id(id).await?;
         let was_enabled_admin = user.is_admin && !user.disabled;
@@ -1431,7 +1426,7 @@ impl Service {
             let disabled = update.disabled.unwrap_or(user.disabled);
             will_be_enabled_admin = is_admin && !disabled;
         }
-        // Checked under `admin_mu` against the row read here, before any write.
+        // Checked under `held` against the row read here, before any write.
         if update.stale_sign_in {
             if let Some(change) = sensitive_change(
                 &user,
@@ -1444,8 +1439,10 @@ impl Service {
             }
         }
         if was_enabled_admin && !will_be_enabled_admin {
-            let n = self.store.count_enabled_admins().await?;
-            if n <= 1 {
+            let mut tx = self.store.db.begin().await?;
+            let another = held.an_admin_can_sign_in(&mut tx, Some(id)).await?;
+            tx.rollback().await?;
+            if !another {
                 return Err(Error::LastAdmin);
             }
         }

@@ -84,7 +84,8 @@ pub(super) async fn start() -> FakeHttp {
 pub(super) fn indexer(name: &str, market: &FakeHttp) -> Value {
     json!({"name": name, "kind": "newznab", "base_url": market.url(), "api_key": "k",
            "categories": [2000, 5000], "cache_minutes": 0, "search_pages": 1, "query_limit": 1000,
-           "grab_limit": 100, "limit_period": "hour", "tags": ["fast"]})
+           "grab_limit": 100, "limit_period": "hour", "tags": ["fast"],
+           "multi_languages": ["French", "Original"]})
 }
 
 pub(super) fn sabnzbd(name: &str, port: u16) -> Value {

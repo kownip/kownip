@@ -549,6 +549,21 @@ pub(super) async fn passkeys() -> Report {
         409,
     )
     .await;
+    // As an administrator she still cannot remove her own last way in.
+    g.env
+        .app
+        .users
+        .set_admin(&user.id, true)
+        .await
+        .expect("admin");
+    g.send(
+        delete("/api/v1/admin/users/{id}/passkeys/{passkey_id}")
+            .token(&token)
+            .p("id", &user.id)
+            .p("passkey_id", &id),
+        409,
+    )
+    .await;
     g.send(
         delete("/api/v1/admin/users/{id}/passkeys/{passkey_id}")
             .p("id", &user.id)

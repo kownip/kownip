@@ -26,6 +26,7 @@ use moss_accounts::external::resolve::{Done, Pending};
 use moss_accounts::external::store::Link;
 use moss_accounts::external::{Error, Service};
 use moss_accounts::users;
+use moss_accounts::ways_in::Remover;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::http::client_addr;
 use moss_platform::identity::{self, CurrentUser};
@@ -277,7 +278,7 @@ pub(super) fn failure(error: Error, id: &str) -> Failure {
         .with_details(json!({ "class": e.class() })),
         Error::LastSignInMethod => api::conflict(
             crate::codes::LAST_SIGN_IN_METHOD,
-            "the change would leave the account with no way to sign in",
+            "the change would leave the account, or every administrator, with no way to sign in",
         ),
         Error::ProviderOff => api::conflict(
             crate::codes::SIGNIN_PROVIDER_OFF,
@@ -335,6 +336,7 @@ async fn get_provider(State(ctx): State<Ctx>, Path(id): Path<String>) -> Result<
 
 async fn replace_provider(
     State(ctx): State<Ctx>,
+    CurrentUser(caller): CurrentUser,
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
@@ -342,7 +344,7 @@ async fn replace_provider(
     let body: ProviderRequest = api::decode_json(request).await?;
     let view = ctx
         .external
-        .replace(&id, body.into())
+        .replace(&id, body.into(), &caller.id)
         .await
         .map_err(|e| failure(e, &id))?;
     Ok(api::write_json(StatusCode::OK, &ProviderBody::from(view)))
@@ -350,6 +352,7 @@ async fn replace_provider(
 
 async fn delete_provider(
     State(ctx): State<Ctx>,
+    CurrentUser(caller): CurrentUser,
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
@@ -373,7 +376,7 @@ async fn delete_provider(
         }
     };
     ctx.external
-        .delete(&id, remove)
+        .delete(&id, remove, &caller.id)
         .await
         .map_err(|e| failure(e, &id))?;
     Ok(auth::no_content())
@@ -714,7 +717,7 @@ async fn unlink_mine(
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
     ctx.external
-        .unlink(&user.id, &id, true)
+        .unlink(&user.id, &id, Remover::Owner)
         .await
         .map_err(|e| link_failure(e, &id))?;
     Ok(auth::no_content())
@@ -740,17 +743,18 @@ struct UserLink {
     link_id: String,
 }
 
-/// An admin removes any link, with no last-way-in check: they can hand
-/// out a sign-in code, as for passkeys.
+/// An admin removes any link, also the user's last way in: they can hand out
+/// a sign-in code, as for passkeys. Only an admin who can sign in must be left.
 async fn unlink_for_user(
     State(ctx): State<Ctx>,
+    CurrentUser(caller): CurrentUser,
     Path(UserLink { id, link_id }): Path<UserLink>,
     request: Request,
 ) -> Result<Response, Failure> {
     identity::require_recent_sign_in(request.extensions(), "unlinking a user's outside account")?;
     require_user(&ctx, &id).await?;
     ctx.external
-        .unlink(&id, &link_id, false)
+        .unlink(&id, &link_id, Remover::Admin(&caller.id))
         .await
         .map_err(|e| link_failure(e, &link_id))?;
     Ok(auth::no_content())

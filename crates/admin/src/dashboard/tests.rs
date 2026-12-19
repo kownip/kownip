@@ -219,6 +219,7 @@ impl super::watching::Source for Watches {
                     id: "e1".into(),
                     kind: "episode".into(),
                     title: "Pilot".into(),
+                    series_id: "s1".into(),
                     series_title: "Lost".into(),
                     season: Some(1),
                     episode: Some(1),
@@ -267,6 +268,7 @@ async fn dashboard_watching_lists_who_watched_what() {
         .expect("watching.items");
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["user"]["name"], "Ada");
+    assert_eq!(items[0]["item"]["series_id"], "s1");
     assert_eq!(items[0]["item"]["series_title"], "Lost");
     assert_eq!(items[0]["item"]["season"], 1);
     assert_eq!(items[0]["position_ms"], 600_000);

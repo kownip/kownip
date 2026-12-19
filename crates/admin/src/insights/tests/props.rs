@@ -925,7 +925,7 @@ proptest! {
         prop_assert_eq!(all, items);
     }
 
-    /// Walking the history list by cursor visits each admitted session exactly once, newest first, never more than `limit` per page, and `more` is true exactly when a session follows.
+    /// Walking the history list by cursor, and by skipping whole pages, visits each admitted session exactly once, newest first, never more than `limit` per page; `total` counts them all on each page, and `more` is true exactly when a session follows.
     #[test]
     fn prop_history_pages_cover_the_list_once(
         rows in history(),
@@ -942,7 +942,12 @@ proptest! {
         let mut seen: Vec<&Row> = Vec::new();
         let mut after = None;
         loop {
-            let (page, more) = compute::history_page(&sessions, &hf, after.as_ref(), limit);
+            let compute::HistoryPage { rows: page, more, total } =
+                compute::history_page(&sessions, &hf, after.as_ref(), 0, limit);
+            let skipped = compute::history_page(&sessions, &hf, None, seen.len(), limit);
+            prop_assert_eq!(&skipped.rows, &page);
+            prop_assert_eq!((skipped.more, skipped.total), (more, total));
+            prop_assert_eq!(total, expected.len());
             prop_assert!(page.len() <= limit);
             prop_assert_eq!(more, seen.len() + page.len() < expected.len());
             if let Some(last) = page.last() {

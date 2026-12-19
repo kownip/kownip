@@ -6,6 +6,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 use thiserror::Error;
 
 use super::{Caps, Category, IndexerRelease, SearchMode};
+use moss_platform::languagecode;
 use moss_platform::timestamp::Timestamp;
 
 /// An answer that could not be read.
@@ -219,6 +220,9 @@ fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
             push_category(&mut release.categories, id);
         }
     }
+    for language in children(node, "language").filter_map(text_of) {
+        push_languages(&mut release.languages, &language);
+    }
     let mut leechers = None;
     let mut freeleech_tag = false;
     for attr in children(node, "attr") {
@@ -239,6 +243,7 @@ fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
                     push_category(&mut release.categories, id);
                 }
             }
+            "language" => push_languages(&mut release.languages, value),
             "imdb" | "imdbid" => release.imdb_id = imdb(value),
             "tmdbid" | "tmdb" => release.tmdb_id = value.parse().ok().filter(|&v| v > 0),
             "tvdbid" | "tvdb" => release.tvdb_id = value.parse().ok().filter(|&v| v > 0),
@@ -293,6 +298,15 @@ fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
 fn push_category(list: &mut Vec<u32>, id: u32) {
     if !list.contains(&id) {
         list.push(id);
+    }
+}
+
+/// Adds the languages of a comma-separated list of names or codes.
+fn push_languages(list: &mut Vec<String>, value: &str) {
+    for name in value.split(',').filter_map(languagecode::name_of) {
+        if !list.iter().any(|l| l == name) {
+            list.push(name.to_string());
+        }
     }
 }
 

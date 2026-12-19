@@ -29,6 +29,12 @@ pub(crate) enum Tag {
     Channels(&'static str),
     Service(&'static str),
     Language(&'static str),
+    /// `Original`: the original language of the title.
+    Original,
+    /// `DL`, which says something only in a German release.
+    GermanDual,
+    /// `ML`, the same.
+    GermanMulti,
     /// Several audio languages (`MULTi`).
     Multi,
     /// Two audio languages (`Dual-Audio`).
@@ -418,6 +424,9 @@ fn single(l: &str, orig: &str) -> Option<Word> {
             "ukrainian" | "ukr" => (Language("Ukrainian"), Weak),
             "romanian" | "rom" | "ron" => (Language("Romanian"), Weak),
             "icelandic" | "ice" => (Language("Icelandic"), Weak),
+            "original" | "orig" => (Original, Weak),
+            "dl" => (GermanDual, Weak),
+            "ml" => (GermanMulti, Weak),
             "nordic" => (Other, Weak),
             "multi" | "multi-audio" | "multiaudio" => (Multi, Strong),
             "dual" | "dual-audio" | "dualaudio" => (Dual, Weak),
@@ -440,7 +449,7 @@ fn single(l: &str, orig: &str) -> Option<Word> {
             | "syncfix" | "subfix" | "60fps" | "50fps" | "48fps" | "120fps" | "upscaled"
             | "upscale" | "ws" | "widescreen" | "fullscreen" | "subbed" | "msubs" | "esub"
             | "esubs" | "multisub" | "multisubs" | "multi-sub" | "softsub" | "softsubs"
-            | "batch" | "dl" | "hq" | "ddc" | "festival" | "dc" => (Other, Weak),
+            | "batch" | "hq" | "ddc" | "festival" | "dc" => (Other, Weak),
             _ => return version(l, orig).or_else(|| source_resolution(l)),
         };
     word(tag, strength, 1)

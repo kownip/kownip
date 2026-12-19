@@ -18,10 +18,11 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
-use super::store::{FileRow, Kind};
+use super::store::{FileRow, Kind, TitleProfile};
 use super::{not_found, present, store_error, Handler};
 use moss_acquisition::blocklist::Blocklist;
 use moss_acquisition::grab::{state as grab_state, GrabStore};
+use moss_acquisition::quality::{original_language, scoring, BuiltFormats};
 use moss_acquisition::usenet_health::{self, CheckError, Health};
 use moss_catalog::history::{self, event, Record};
 use moss_catalog::libraries::{FileToDelete, Removed};
@@ -69,10 +70,11 @@ struct FileBody<'a> {
     health: Option<Health>,
 }
 
-/// Scores file names under one quality profile.
+/// Scores file names under one quality profile, for one title.
 struct Scorer {
     profile: Option<moss_release::Profile>,
-    formats: Vec<moss_acquisition::quality::StoredFormat>,
+    formats: Arc<BuiltFormats>,
+    set: FormatSet,
 }
 
 impl Scorer {
@@ -82,24 +84,21 @@ impl Scorer {
         let Some(profile) = &self.profile else {
             return (None, Vec::new());
         };
-        let set = FormatSet::new(self.formats.iter().map(|f| (f.id.as_str(), &f.format)));
         let name = rel_path.rsplit('/').next().unwrap_or(rel_path);
-        let (score, ids) = score_of(profile, &set, &Release::new(name, Protocol::Usenet));
-        let names: HashMap<&str, &str> = self
-            .formats
-            .iter()
-            .map(|f| (f.id.as_str(), f.format.name.as_str()))
-            .collect();
+        let (score, ids) = score_of(profile, &self.set, &Release::new(name, Protocol::Usenet));
         let matched = ids
             .iter()
-            .map(|id| names.get(id.as_str()).map_or(id.clone(), |n| n.to_string()))
+            .map(|id| self.formats.name_of(id).unwrap_or(id).to_string())
             .collect();
         (Some(score), matched)
     }
 }
 
-fn file_body<'a>(f: &'a FileRow, scorer: &Scorer, health: Option<Health>) -> FileBody<'a> {
-    let (score, formats) = scorer.score(&f.rel_path);
+fn file_body(
+    f: &FileRow,
+    (score, formats): (Option<i32>, Vec<String>),
+    health: Option<Health>,
+) -> FileBody<'_> {
     FileBody {
         id: &f.id,
         library_id: &f.library_id,
@@ -220,16 +219,16 @@ impl Handler {
 
     /// The profile and formats a title's files are scored with: the title's
     /// profile, else the library default, else the server default.
-    async fn scorer(&self, library_id: &str, profile_id: Option<&str>) -> Result<Scorer, Failure> {
+    async fn scorer(&self, title: &TitleProfile) -> Result<Scorer, Failure> {
         let mut profile = None;
-        if let Some(id) = profile_id {
+        if let Some(id) = &title.profile_id {
             profile = self.quality.get_profile(id).await.ok();
         }
         if profile.is_none() {
             let id = moss_acquisition::requests::default_profile_id(
                 &self.quality,
                 Some(&self.defaults),
-                library_id,
+                &title.library_id,
             )
             .await
             .map_err(|e| Failure::internal(std::io::Error::other(e)))?;
@@ -237,20 +236,20 @@ impl Handler {
                 profile = self.quality.get_profile(&id).await.ok();
             }
         }
-        let formats = self
-            .quality
-            .list_formats()
-            .await
-            .map_err(Failure::internal)?;
+        let formats = self.quality.formats().await.map_err(Failure::internal)?;
+        let language = title.original_language.as_deref();
         Ok(Scorer {
             profile: profile.map(|p| p.profile),
+            set: formats
+                .compiled
+                .for_title(language.and_then(original_language).as_deref()),
             formats,
         })
     }
 
     /// The live files of a title as the routes show them.
     async fn files_json(&self, kind: Kind, id: &str) -> Result<Json, Failure> {
-        let (library_id, profile_id) = self
+        let title = self
             .store
             .title_profile(kind, id)
             .await
@@ -260,14 +259,19 @@ impl Handler {
             .files(kind, id)
             .await
             .map_err(Failure::internal)?;
-        let scorer = self.scorer(&library_id, profile_id.as_deref()).await?;
+        let scorer = self.scorer(&title).await?;
+        let paths: Vec<String> = files.iter().map(|f| f.rel_path.clone()).collect();
+        let scores =
+            scoring(move || -> Vec<_> { paths.iter().map(|path| scorer.score(path)).collect() })
+                .await;
         let ids: Vec<String> = files.iter().map(|f| f.id.clone()).collect();
         let mut health = usenet_health::health_of(self.store.db(), &ids)
             .await
             .map_err(Failure::internal)?;
         let items: Vec<FileBody> = files
             .iter()
-            .map(|f| file_body(f, &scorer, health.remove(&f.id)))
+            .zip(scores)
+            .map(|(f, score)| file_body(f, score, health.remove(&f.id)))
             .collect();
         Ok(json!({ "items": items }))
     }

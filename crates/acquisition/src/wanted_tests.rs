@@ -33,9 +33,68 @@ const NZB: &str = r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD
 /// What the fake indexer lists for every request: `(title, pubDate)`.
 type Feed = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-fn responder(feed: Feed) -> impl Fn(&Seen) -> moss_mock::http::Reply {
+/// Stops the fake indexer at a step until the test goes on, to change
+/// something while a search runs. The test needs a multi-thread runtime.
+#[derive(Default)]
+struct Pause {
+    at: Mutex<Option<&'static str>>,
+    reached: std::sync::atomic::AtomicBool,
+}
+
+impl Pause {
+    /// A search for releases.
+    const LIST: &'static str = "list";
+    /// The file of the release to download.
+    const FILE: &'static str = "file";
+
+    fn at(&self, step: &'static str) {
+        self.reached
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        *self.at.lock().unwrap() = Some(step);
+    }
+
+    fn pass(&self, step: &str) {
+        if *self.at.lock().unwrap() != Some(step) {
+            return;
+        }
+        // The test's other work goes on: its runtime gets another thread.
+        tokio::task::block_in_place(|| {
+            while *self.at.lock().unwrap() == Some(step) {
+                self.reached
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        });
+    }
+
+    /// Runs `change` when `work` is at the step, then lets `work` end.
+    async fn during<T>(
+        &self,
+        work: impl std::future::Future<Output = T>,
+        change: impl std::future::Future,
+    ) -> T {
+        let change = async {
+            for _ in 0..5000 {
+                if self.reached.load(std::sync::atomic::Ordering::SeqCst) {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+            let reached = self.reached.load(std::sync::atomic::Ordering::SeqCst);
+            if reached {
+                change.await;
+            }
+            *self.at.lock().unwrap() = None;
+            assert!(reached, "the step was never reached");
+        };
+        tokio::join!(work, change).0
+    }
+}
+
+fn responder(feed: Feed, pause: Arc<Pause>) -> impl Fn(&Seen) -> moss_mock::http::Reply {
     move |seen: &Seen| {
         if seen.path.starts_with("/get/") {
+            pause.pass(Pause::FILE);
             return ok(NZB);
         }
         if seen.path == "/api" && !seen.q("mode").is_empty() {
@@ -47,6 +106,7 @@ fn responder(feed: Feed) -> impl Fn(&Seen) -> moss_mock::http::Reply {
         if seen.q("t") == "caps" {
             return ok(CAPS);
         }
+        pause.pass(Pause::LIST);
         let host = seen
             .headers
             .get("host")
@@ -110,6 +170,7 @@ fn indexer(name: &str, url: &str, rss: bool) -> IndexerSettings {
         download_client_id: None,
         tags: Vec::new(),
         rss,
+        multi_languages: Vec::new(),
     }
 }
 
@@ -120,6 +181,7 @@ struct Env {
     acq: AcqStore,
     feed: Feed,
     fake: FakeHttp,
+    pause: Arc<Pause>,
     scheduler: Arc<Scheduler>,
     tasks: Arc<TaskStore>,
     db: dbtest::TestDb,
@@ -129,7 +191,8 @@ struct Env {
 async fn env() -> Env {
     let db = dbtest::open_test_db().await;
     let feed: Feed = Arc::default();
-    let fake = FakeHttp::start(responder(Arc::clone(&feed))).await;
+    let pause = Arc::<Pause>::default();
+    let fake = FakeHttp::start(responder(Arc::clone(&feed), Arc::clone(&pause))).await;
     let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let quality = QualityStore::new(db.db().clone());
     // "A 720p" is made first, so it is the server default profile.
@@ -215,6 +278,7 @@ async fn env() -> Env {
         acq,
         feed,
         fake,
+        pause,
         scheduler,
         tasks,
         db,
@@ -964,7 +1028,12 @@ async fn a_held_file_at_the_cutoff_is_not_wanted_and_grabs_nothing() {
 
         let result = env
             .search
-            .search_title(super::titles::TitleKind::Movie, &movie.id, &quiet)
+            .search_title(
+                super::titles::TitleKind::Movie,
+                &movie.id,
+                super::holds::How::ByHand,
+                &quiet,
+            )
             .await
             .unwrap();
         assert_eq!(result.wanted, 1, "a film is searched by hand: {rel}");
@@ -1001,7 +1070,12 @@ async fn the_release_a_held_file_came_from_is_never_an_upgrade() {
     assert_eq!(result.nothing_found, 1);
     let result = env
         .search
-        .search_title(super::titles::TitleKind::Movie, &movie.id, &quiet)
+        .search_title(
+            super::titles::TitleKind::Movie,
+            &movie.id,
+            super::holds::How::ByHand,
+            &quiet,
+        )
         .await
         .unwrap();
     assert_eq!(result.grabbed, 0);
@@ -1577,6 +1651,37 @@ async fn a_timed_rss_sync_that_grabbed_nothing_leaves_no_job_and_one_that_grabbe
     run.await.unwrap();
 }
 
+/// The RSS sync follows its setting without a restart, and 0 turns it off.
+#[tokio::test]
+async fn the_rss_interval_changes_at_once_and_zero_is_off() {
+    let env = env().await;
+    let background = moss_platform::background::Background::new();
+    let schedules = Arc::new(moss_jobs::schedules::Registry::new());
+    let timer = wanted::start_timers(
+        Arc::clone(&env.scheduler),
+        Arc::clone(&schedules),
+        0,
+        &background,
+    );
+    let row = || {
+        schedules
+            .snapshot()
+            .into_iter()
+            .find(|s| s.id == wanted::RSS_SCHEDULE)
+            .expect("the RSS sync is listed")
+    };
+    assert_eq!(row().schedule, "manual");
+    assert!(row().next_run.is_none());
+    assert_eq!(row().setting.as_deref(), Some(wanted::RSS_SETTING));
+
+    timer.set_minutes(20);
+    assert_eq!(row().cadence_s, Some(20 * 60));
+    assert!(row().next_run.is_some());
+    timer.set_minutes(0);
+    assert!(row().next_run.is_none());
+    background.close(std::time::Duration::from_secs(1)).await;
+}
+
 // --- a request's quality profile -------------------------------------------
 
 /// A library of `kind` with no default profile of its own.
@@ -1785,4 +1890,136 @@ async fn a_request_is_searched_in_its_profile_when_its_title_has_none() {
     let r = requests.run_search(r).await;
     assert_eq!(r.state, "grabbed", "{:?}", r.reason);
     assert_eq!(env.grabs_sent(), 3);
+}
+
+/// Cancels `r` while `work` is at `step`; nothing is downloaded and the
+/// request stays cancelled.
+async fn cancelled_during<T>(
+    env: &Env,
+    requests: &Requests,
+    r: &RequestRecord,
+    step: &'static str,
+    work: impl std::future::Future<Output = T>,
+) -> T {
+    env.pause.at(step);
+    let cancel = async { requests.cancel(&ADMIN, &r.id).await.unwrap() };
+    let done = env.pause.during(work, cancel).await;
+    assert_eq!(env.grabs_sent(), 0, "cancelled at {step}");
+    let store = RequestStore::new(env.db.db().clone());
+    let stored = store.get(&r.id).await.unwrap().unwrap();
+    assert_eq!(stored.state, "cancelled", "cancelled at {step}");
+    done
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_cancelled_while_its_search_runs_downloads_nothing() {
+    for step in [Pause::LIST, Pause::FILE] {
+        let mut env = env().await;
+        let (shows, _, requests) = request_env(&mut env).await;
+        env.list(&SINGLES);
+        let r = season_request(&env, &shows).await;
+        let searched = requests.run_search(r.clone());
+        let after = cancelled_during(&env, &requests, &r, step, searched).await;
+        assert_eq!(after.state, "cancelled");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_request_for_a_title_in_no_library_cancelled_in_its_search_downloads_nothing() {
+    for step in [Pause::LIST, Pause::FILE] {
+        let mut env = env().await;
+        let films = env.library(KIND_MOVIES, "hd").await;
+        film_guide_row(&env).await;
+        let requests = request_service(&env);
+        let new = super::requests::NewRequest {
+            options: super::requests::TitleOptions {
+                search: false,
+                ..Default::default()
+            },
+            ..film_request(&films, "hd")
+        };
+        let r = requests.create(&ADMIN, new).await.unwrap();
+        env.exec("DELETE FROM movies", &[]).await;
+        env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
+        let searched = requests.run_search(r.clone());
+        let after = cancelled_during(&env, &requests, &r, step, searched).await;
+        assert_eq!(after.state, "cancelled");
+    }
+}
+
+/// A metadata provider that is so slow that the request is cancelled before it
+/// answers.
+struct CancelledMeanwhile(moss_platform::db::Db);
+
+#[async_trait::async_trait]
+impl super::requests::TitleDetails for CancelledMeanwhile {
+    async fn fetch_details(&self, _: &str) -> Result<(), String> {
+        self.0
+            .query("UPDATE requests SET state = 'cancelled'")
+            .execute(&self.0)
+            .await
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[tokio::test]
+async fn a_request_for_a_whole_show_cancelled_before_its_split_is_not_split() {
+    let mut env = env().await;
+    let (shows, _, requests) = request_env(&mut env).await;
+    let requests = requests.with_title_details(Arc::new(CancelledMeanwhile(env.db.db().clone())));
+    env.list(&SINGLES);
+    let r = RequestRecord {
+        season: None,
+        ..season_request(&env, &shows).await
+    };
+    env.exec("UPDATE requests SET season = NULL", &[]).await;
+    let after = requests
+        .follow_up(std::slice::from_ref(&r.id), false, false)
+        .await;
+    assert_eq!(after.len(), 1, "{after:?}");
+    assert_eq!(
+        (after[0].state.as_str(), after[0].season),
+        ("cancelled", None)
+    );
+    assert_eq!(env.grabs_sent(), 0);
+}
+
+/// Held releases, on the same fake indexer and client.
+#[path = "holds_tests.rs"]
+mod holds_tests;
+
+/// The title's own language goes first, then the one of the guide it matches.
+#[tokio::test]
+async fn the_search_for_a_film_knows_its_original_language() {
+    let mut env = env().await;
+    let library = env.library("movies", "hd").await;
+    let movie = env.movie(&library).await;
+    let language = || async { env.search.movie_input(&movie.id).await.unwrap() };
+    assert_eq!(language().await.original_language, None);
+
+    film_guide_row(&env).await;
+    env.exec(
+        "UPDATE titles_metadata SET original_language = 'ko' WHERE id = 'tm-film'",
+        &[],
+    )
+    .await;
+    env.exec(
+        "UPDATE movies SET metadata_id = 'tm-film' WHERE id = ?",
+        &[&movie.id],
+    )
+    .await;
+    assert_eq!(
+        language().await.original_language.as_deref(),
+        Some("Korean")
+    );
+    env.exec(
+        "UPDATE movies SET original_language = 'ja' WHERE id = ?",
+        &[&movie.id],
+    )
+    .await;
+    assert_eq!(
+        language().await.original_language.as_deref(),
+        Some("Japanese")
+    );
 }

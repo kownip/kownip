@@ -29,6 +29,138 @@ pub const LANE_SEGMENTS_NOW: &str = "segments_now";
 pub const LANE_HEALTH_NOW: &str = "health_now";
 /// The size of [`LANE_HEALTH_NOW`].
 pub const HEALTH_NOW_LANE_SIZE: i64 = 2;
+/// Requests to the community segment services: a refusal pauses it, not other
+/// work. It has no size, so only [`LANE_WORKERS`] limits it.
+pub const LANE_SEGMENTS_COMMUNITY: &str = "segments_community";
+
+/// One kind of work, as a person sees it: what the Activity page has one row,
+/// one colour and one name for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Work {
+    /// Walking the libraries and reading their files.
+    Files,
+    /// Posters and the details of titles.
+    Details,
+    /// The first check of a new download.
+    DownloadChecks,
+    /// Reading files to find intros and credits.
+    Intros,
+    /// CPU-heavy work.
+    Heavy,
+    /// Work without a lane of its own: searches, the RSS sync, upkeep.
+    Other,
+}
+
+/// The kind of work of every lane, so a lane and its `_now` or `_details` lane
+/// are one kind. A task that holds two of them belongs to the first here: a
+/// detection read also holds the disk lane. A new lane needs a row; the tests
+/// `every_sized_lane_has_a_kind_of_work` and (in the app)
+/// `every_registered_lane_has_a_kind_of_work` fail without one.
+pub const LANE_WORK: [(&str, Work); 8] = [
+    (LANE_SEGMENTS, Work::Intros),
+    (LANE_SEGMENTS_NOW, Work::Intros),
+    (LANE_HEALTH_NOW, Work::DownloadChecks),
+    (LANE_TMDB, Work::Details),
+    (LANE_TMDB_DETAILS, Work::Details),
+    (LANE_CPU, Work::Heavy),
+    (LANE_DISK, Work::Files),
+    (LANE_SEGMENTS_COMMUNITY, Work::Other),
+];
+
+impl Work {
+    /// Every kind of work, in the order a client shows them.
+    pub const ALL: [Work; 6] = [
+        Work::Files,
+        Work::Details,
+        Work::DownloadChecks,
+        Work::Intros,
+        Work::Heavy,
+        Work::Other,
+    ];
+
+    /// The API id.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Work::Files => "files",
+            Work::Details => "details",
+            Work::DownloadChecks => "download_checks",
+            Work::Intros => "intros",
+            Work::Heavy => "heavy",
+            Work::Other => "other",
+        }
+    }
+
+    /// The name a person reads.
+    pub fn name(self) -> &'static str {
+        match self {
+            Work::Files => "Library files",
+            Work::Details => "Posters and details",
+            Work::DownloadChecks => "New download checks",
+            Work::Intros => "Intros and credits",
+            Work::Heavy => "Heavy processing",
+            Work::Other => "Searches and upkeep",
+        }
+    }
+
+    /// The kind of work of `lane`; `None` for [`LANE_WORKERS`], a kind's
+    /// private lane, and a lane that [`LANE_WORK`] does not name.
+    pub fn of_lane(lane: &str) -> Option<Work> {
+        LANE_WORK
+            .iter()
+            .find(|(name, _)| *name == lane)
+            .map(|(_, work)| *work)
+    }
+
+    /// The kind of work of a task that holds `lanes`.
+    pub fn of_lanes(lanes: &[String]) -> Work {
+        LANE_WORK
+            .iter()
+            .find(|(name, _)| lanes.iter().any(|lane| lane == name))
+            .map_or(Work::Other, |(_, work)| *work)
+    }
+
+    /// The kind of work of a finished job, whose tasks are gone: the kind most
+    /// of its tasks had.
+    pub fn of_job(kind: &str) -> Work {
+        match kind {
+            "scan" => Work::Files,
+            "metadata" => Work::Details,
+            "segments" | "segments.now" => Work::Intros,
+            _ => Work::Other,
+        }
+    }
+}
+
+/// Why a lane starts nothing now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HoldReason {
+    /// The lane works only in the quiet hours.
+    QuietHours,
+    /// A stream transcodes now; playback comes first.
+    Transcoding,
+    /// A dependency did not answer; moss waits before it asks again.
+    Unavailable,
+}
+
+impl HoldReason {
+    /// The API name.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HoldReason::QuietHours => "quiet_hours",
+            HoldReason::Transcoding => "transcoding",
+            HoldReason::Unavailable => "unavailable",
+        }
+    }
+}
+
+/// A closed lane: why, and when it opens again (`None`: no time is known).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hold {
+    /// Why it is closed.
+    pub reason: HoldReason,
+    /// When it opens.
+    pub until: Option<moss_platform::timestamp::Timestamp>,
+}
 
 /// The configured lane sizes; 0 means auto.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -72,6 +204,13 @@ impl LaneSizes {
 pub trait Governor: Send + Sync {
     /// The slots `lane` may use now.
     fn capacity(&self, lane: &str, configured: i64) -> i64;
+
+    /// Why `lane` is closed now; `None` while it is open. A governor that
+    /// answers a capacity of 0 says why here.
+    fn hold(&self, lane: &str) -> Option<Hold> {
+        let _ = lane;
+        None
+    }
 
     /// The next time after `now` an answer may change without an event (a
     /// window that opens on the clock); the dispatcher runs a round then. A

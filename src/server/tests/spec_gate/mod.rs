@@ -157,6 +157,10 @@ const EMPTY: &[(&str, &str)] = &[
         "a request adds no tags by default",
     ),
     (
+        "/components/schemas/DelayProfile/properties/tags",
+        "the one delay profile is for every title, so it has no tags",
+    ),
+    (
         "/components/schemas/ServerInfo/properties/attributions",
         "only IntroDB has one, and an app with IntroDB on asks its public server",
     ),

@@ -27,6 +27,7 @@ struct HistoryJson {
     range: RangeJson,
     items: Vec<SessionJson>,
     next_cursor: Option<String>,
+    total: usize,
 }
 
 #[derive(Serialize)]
@@ -191,8 +192,19 @@ pub(super) async fn list(
         Some(raw) => Some(decode_cursor(raw)?),
         None => None,
     };
+    let skip = moss_catalog::browse::parse_offset(&query, after.is_some())?;
     let sessions = compute::sessions(&loaded.rows, &loaded.filter);
-    let (page, more) = compute::history_page(&sessions, &filter, after.as_ref(), limit);
+    let compute::HistoryPage {
+        rows: page,
+        more,
+        total,
+    } = compute::history_page(
+        &sessions,
+        &filter,
+        after.as_ref(),
+        usize::try_from(skip).unwrap_or(usize::MAX),
+        limit,
+    );
 
     let keys: Vec<TitleKey> = page
         .iter()
@@ -247,5 +259,6 @@ pub(super) async fn list(
         range: loaded.json,
         items,
         next_cursor,
+        total,
     })
 }

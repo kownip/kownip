@@ -877,3 +877,38 @@ async fn an_upgrade_import_keeps_the_file_on_a_read_only_library() {
         .unwrap();
     assert_eq!(removed, None, "the old file stays live");
 }
+
+/// A file whose name says no language is in the original language of its title.
+#[tokio::test]
+async fn a_file_is_scored_with_the_original_language_of_its_title() {
+    let mut env = env().await;
+    let library = env.library(KIND_MOVIES).await;
+    let movie = env.movie(&library, "Film").await;
+    let path = "Film (2021)/Film.2021.1080p.WEB-DL-GRP.mkv";
+    env.file(&library, OWNER_MOVIE, &movie.id, path, false)
+        .await;
+    let format = serde_json::from_value(json!({
+        "name": "Japanese",
+        "conditions": [{"type": "language", "value": "Japanese"}],
+    }))
+    .unwrap();
+    moss_acquisition::quality::Store::new(env.db.db().clone())
+        .create_format("ja", &format, Timestamp::now())
+        .await
+        .unwrap();
+    env.profile("p", "P", json!([{"format": "ja", "score": 7}]))
+        .await;
+    let uri = format!("/api/v1/admin/movies/{}/files", movie.id);
+    let (_, body) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(body["items"][0]["custom_format_score"], 0);
+    env.db
+        .db()
+        .query("UPDATE movies SET original_language = 'ja' WHERE id = ?")
+        .bind(movie.id.as_str())
+        .execute(env.db.db())
+        .await
+        .unwrap();
+    let (_, body) = call(&env.app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(body["items"][0]["custom_format_score"], 7);
+    assert_eq!(body["items"][0]["custom_formats"], json!(["Japanese"]));
+}

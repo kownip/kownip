@@ -9,6 +9,7 @@ pub mod collaborators;
 pub mod files;
 pub mod logs;
 pub mod queue;
+pub mod subjects;
 
 #[cfg(test)]
 mod tests;
@@ -31,7 +32,8 @@ pub use files::{FailedProbe, FileJson, Probes};
 /// A boxed, sendable future a collaborator answers with.
 pub type JobFuture<'a, T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'a>>;
 pub use logs::{LogJson, LogPage};
-pub use queue::{LaneJson, RunningJson, TaskJson};
+pub use queue::{QueueTaskJson, TaskJson};
+pub use subjects::{CatalogSubjects, SubjectRef, Subjects};
 
 /// Starts a scan job for a library at the requested level, or promotes the
 /// active one.
@@ -157,6 +159,7 @@ pub struct Handler {
     libraries: Option<Arc<dyn Libraries>>,
     probes: Option<Arc<dyn Probes>>,
     results: Option<Arc<dyn JobResults>>,
+    subjects: Option<Arc<dyn Subjects>>,
     /// Job kinds that no list shows.
     hidden_kinds: &'static [&'static str],
     /// How often a quiet stream writes a comment line.
@@ -184,6 +187,7 @@ impl Handler {
             libraries: None,
             probes: None,
             results: None,
+            subjects: None,
             hidden_kinds: &[],
             heartbeat: logs::DEFAULT_HEARTBEAT,
             poll: logs::DEFAULT_POLL,
@@ -241,6 +245,12 @@ impl Handler {
     /// Renders the kind-specific job results.
     pub fn with_results(mut self, r: Arc<dyn JobResults>) -> Handler {
         self.results = Some(r);
+        self
+    }
+
+    /// Names what the queue's tasks work on.
+    pub fn with_subjects(mut self, s: Arc<dyn Subjects>) -> Handler {
+        self.subjects = Some(s);
         self
     }
 

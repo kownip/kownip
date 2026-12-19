@@ -10,13 +10,14 @@ struct Fixture {
 
 async fn fixture(public_url: Option<&str>) -> Fixture {
     let db = open_test_db().await;
-    let signin = Arc::new(SignIn::fixed(
-        public_url.map(|u| PublicUrl::parse(u).unwrap()),
-        None,
-    ));
     let users = Arc::new(crate::users::Service::new(crate::users::Store::new(
         db.db().clone(),
     )));
+    let signin = Arc::new(SignIn::fixed(
+        &users,
+        public_url.map(|u| PublicUrl::parse(u).unwrap()),
+        None,
+    ));
     Fixture {
         service: Service::new(
             db.db().clone(),
@@ -204,6 +205,7 @@ async fn a_left_out_secret_is_kept_on_replace() {
                 label: "Home".into(),
                 ..input("https://id.example.com")
             },
+            "root",
         )
         .await
         .unwrap();

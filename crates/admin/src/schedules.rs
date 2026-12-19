@@ -41,8 +41,7 @@ pub fn scan_schedule(lib: &Library, now: Timestamp, tz: chrono_tz::Tz) -> Schedu
         next_run_reason: String::new(),
         runs_as_task: true,
         status: None,
-        listener: None,
-        mount: None,
+        setting: None,
     };
     s.next_run =
         moss_platform::schedule::library_next_run(&schedule, &lib.id, lib.last_scan_at, now, tz);

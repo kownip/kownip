@@ -311,7 +311,9 @@ fn test_server_logging_to(
         db.db().clone(),
         None,
     )));
-    let signin = Arc::new(moss_accounts::signin::SignIn::fixed(public_url, oidc));
+    let signin = Arc::new(moss_accounts::signin::SignIn::fixed(
+        &users, public_url, oidc,
+    ));
     let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
