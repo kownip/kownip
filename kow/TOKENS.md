@@ -326,7 +326,8 @@ Rules:
 - Mono: one monospace face, for data only (paths, ids, codecs, log lines,
   durations). Never for labels or buttons. Face not chosen; use the system
   monospace stack until it is.
-- Numbers in tables use tabular figures.
+- Numbers in tables use tabular figures. `body` turns on Inter's `tnum`; our Inter file leaves the hyphen out of that
+  feature, because upstream gives it a digit's width and every hyphenated word gets gaps ("lady - in - waiting").
 
 | Role | Size / line | Weight |
 |---|---|---|
