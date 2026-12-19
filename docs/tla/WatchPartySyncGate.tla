@@ -8,7 +8,8 @@
 (* verify-watch-party coverage record) together with client optimistic  *)
 (* command handling and State delivery in                                  *)
 (* kow/apps/app/src/watch-party/driver.ts (Driver.handle, userPlay,     *)
-(* userPause, userSeek).                                                   *)
+(* userPause, userSeek, and settleAct: the commands of Safari's own        *)
+(* full-screen player, whose attribution is WatchPartyNativeControls).     *)
 (***************************************************************************)
 EXTENDS Naturals, FiniteSets
 
@@ -152,6 +153,22 @@ ClientSendPlay(m) ==
                    seekDebounce, toggleDebounce, lastTogglePlay, lastToggleMember, lastToggleRev,
                    watching, gate, readyRev, cantPlay, longStalls,
                    waitedFor, pendingPrompt, clientRev, clientPos, inFlightReady,
+                   sameUserFreshDrop, holdClobbered, staleReadyAccepted, nonHostControlLeak>>
+
+\* Driver.settleAct: a play in Safari's own full-screen player (iPhone) while another member watches. The element is
+\* already playing, so the driver does not hold it: it goes back to the room's position and waits for the common start.
+\* Its pause and seek there are ClientSendPause and ClientSendSeek (with a hold).
+ClientSendNativePlay(m) ==
+    /\ rev < MaxRev
+    /\ inFlightCmd[m] = "none"
+    /\ (control = "everyone" \/ m = host)
+    /\ \E o \in Members : o # m /\ watching[o] /\ ~cantPlay[o]
+    /\ inFlightCmd' = [inFlightCmd EXCEPT ![m] = "play"]
+    /\ inFlightCmdRev' = [inFlightCmdRev EXCEPT ![m] = clientRev[m]]
+    /\ UNCHANGED <<host, phase, pos, rev, waitResume, changedBy, control, stallPolicy,
+                   seekDebounce, toggleDebounce, lastTogglePlay, lastToggleMember, lastToggleRev,
+                   watching, gate, readyRev, cantPlay, longStalls,
+                   waitedFor, pendingPrompt, clientRev, clientPos, clientHold, inFlightReady,
                    sameUserFreshDrop, holdClobbered, staleReadyAccepted, nonHostControlLeak>>
 
 ClientSendPause(m) ==
@@ -606,6 +623,8 @@ StepSeekU2_10 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = F
 StepSeekU2_20 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendSeek("u2", 20) /\ TrackSameRev
 StepPlayU1 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendPlay("u1") /\ TrackSameRev
 StepPlayU2 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendPlay("u2") /\ TrackSameRev
+StepNativePlayU1 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendNativePlay("u1") /\ TrackSameRev
+StepNativePlayU2 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendNativePlay("u2") /\ TrackSameRev
 StepPauseU1 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendPause("u1") /\ TrackSameRev
 StepPauseU2 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ClientSendPause("u2") /\ TrackSameRev
 StepHandleCmdU1 == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' = FALSE /\ ServerHandleCmd("u1") /\ TrackSameRev
@@ -641,6 +660,7 @@ StepQueueChange == steps < MaxSteps /\ steps' = steps + 1 /\ justSwitchedItem' =
 Next ==
     \/ StepSeekU1_10 \/ StepSeekU1_20 \/ StepSeekU2_10 \/ StepSeekU2_20
     \/ StepPlayU1 \/ StepPlayU2 \/ StepPauseU1 \/ StepPauseU2
+    \/ StepNativePlayU1 \/ StepNativePlayU2
     \/ StepHandleCmdU1 \/ StepHandleCmdU2
     \/ StepDeliverU1 \/ StepDeliverU2
     \/ StepSendReadyU1 \/ StepSendReadyU2

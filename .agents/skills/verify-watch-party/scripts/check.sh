@@ -51,6 +51,7 @@ check_spec WatchPartySyncGate
 check_spec WatchPartyRateNudge
 check_spec WatchPartyPlayerSession
 check_spec WatchPartyPauseResume
+check_spec WatchPartyNativeControls
 check_spec WatchPartyQueue
 
 echo

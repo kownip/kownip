@@ -106,6 +106,10 @@ breaks() {
         'WHERE acquisition_defaults.profile_id IS NULL' 'WHERE 1 = 0' moss-acquisition "$store"
     must_fail profile-delete-ignores-use "$q" \
         'None if !usage.is_unused() =>' 'None if false =>' moss-acquisition "$store"
+    must_fail import-ignores-a-refusal "$q" \
+        '.map_err(at(&profile.name))?;' '.ok();' moss-acquisition "$store"
+    must_fail import-skips-score-check "$q" \
+        'self.check_scores_tx(tx, profile).await?;' '' moss-acquisition "$store"
     must_fail rename-matches-case "$f" \
         'if !names.iter().any(|n| n.eq_ignore_ascii_case(old))' 'if !names.iter().any(|n| *n == old)' \
         moss-release naming::format_refs_props::prop_a_format_rename_keeps_what_the_patterns_pick

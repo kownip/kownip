@@ -27,14 +27,14 @@ WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/verify-sign-in.XXXXXX")"
 trap 'rm -rf "$WORK_DIR"' EXIT
 failures=0
 
-# Runs TLC on docs/tla/SignInSessions.tla with one config. $2 is "pass", or
-# the invariant that this config must be seen to break.
+# Runs TLC on docs/tla/$3.tla with one config. $2 is "pass", or the invariant
+# that this config must be seen to break.
 check_tlc() {
-  local cfg="$1" want="$2"
+  local cfg="$1" want="$2" model="$3"
   local out="$WORK_DIR/$cfg.log"
   "$JAVA_BIN" -XX:+UseParallelGC -cp "$TLA_JAR" tlc2.TLC \
     -workers 4 -nowarning -noGenerateSpecTE -metadir "$WORK_DIR/meta_$cfg" \
-    "$ROOT/docs/tla/SignInSessions.tla" -config "$ROOT/docs/tla/$cfg.cfg" > "$out" 2>&1
+    "$ROOT/docs/tla/$model.tla" -config "$ROOT/docs/tla/$cfg.cfg" > "$out" 2>&1
   local broke
   broke="$(sed -n 's/^Error: Invariant \([A-Za-z]*\) is violated.*/\1/p' "$out" | head -n 1)"
   if [ "$want" = "pass" ]; then
@@ -55,9 +55,13 @@ check_tlc() {
 }
 
 echo "== TLA+ model (docs/tla/SignInSessions.tla) =="
-check_tlc SignInSessions pass
-check_tlc SignInSessionsOldCache NoAuthAfterEnd
-check_tlc SignInSessionsOldIssue NoSessionFromOldProof
+check_tlc SignInSessions pass SignInSessions
+check_tlc SignInSessionsOldCache NoAuthAfterEnd SignInSessions
+check_tlc SignInSessionsOldIssue NoSessionFromOldProof SignInSessions
+echo "== TLA+ model (docs/tla/SignInWays.tla) =="
+check_tlc SignInWays pass SignInWays
+check_tlc SignInWaysOldLock SomeAdminCanSignIn SignInWays
+check_tlc SignInWaysOldCount SomeAdminCanSignIn SignInWays
 
 run() {
   echo "-- $*"
@@ -70,7 +74,12 @@ if [ "$MODE" != "--tla-only" ]; then
   echo "== Sessions, sign-in, limiter, passkeys, login codes (moss-accounts) =="
   run cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p moss-accounts --lib -- \
     users::tests auth::tests passkeys::tests logincodes::tests \
-    external::links::tests oidc::logout::tests
+    external::links::tests oidc::logout::tests \
+    ways_in::tests signin::tests external::store::tests
+  echo "== An administrator keeps a way in: the settings and the passkey hosts (moss-admin, moss-platform) =="
+  run cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p moss-admin --lib -- settings::sign_in_tests
+  run cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p moss-platform --lib -- \
+    migrate_tests::a_passkey_from_before_its_host_was_stored_keeps_its_row_and_has_no_host
   echo "== Sign-in posters, /metrics from this machine (moss-catalog, moss-platform) =="
   run cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p moss-catalog --lib -- signin_art::tests
   run cargo test --locked --manifest-path "$ROOT/Cargo.toml" -p moss-platform --lib -- metrics::scrape::tests

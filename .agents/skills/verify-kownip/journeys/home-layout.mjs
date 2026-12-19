@@ -2,12 +2,12 @@
 // header bar, and cards, clear art and hero text that grow with the window, also after many resizes.
 // Run: node <skill>/bin/verify-kownip.mjs drive home-layout
 /** Window, expected card scale (--card-px: 1 up to 1600x900, then min(w/1600, h/900), at most 2), expected side margin
-    of the page, expected --hero-scale (60% of the card scale's growth, at most 1.2: cardSize.ts heroScale). The header
+    of the page (the body is at most 2200px wide, --page-w, and centred), expected --hero-scale (60% of the card scale's growth, at most 1.2: cardSize.ts heroScale). The header
     bar keeps 24px (--pad) at every size, so on ultrawide it is wider than the page. */
 const SIZES = [
   ['desktop', 1440, 900, 1, 24, 1],
   ['fullhd', 1920, 1080, 1.2, 24, 1.12],
-  ['ultrawide', 3440, 1440, 1.6, 96, 1.2], // 21:9: --page-x-wide is 3% of the width, at most 96px
+  ['ultrawide', 3440, 1440, 1.6, 620, 1.2], // (3440 - 2200) / 2
 ]
 const POSTER = 168 // a medium Home poster at scale 1 (cardSize.ts)
 

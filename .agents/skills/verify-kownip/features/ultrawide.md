@@ -16,7 +16,8 @@ title is a button that opens the details dialog.
   `url("data:…")`), stretched over the layer with no hard column.
 - `uw-open` a poster on Home opens its title page (`#/title/<id>`), with button `Play`.
 - `uw-layout` the title's hero is as wide as the window with no rounded corners. Its soft layer is the
-  pre-blurred picture, with `filter: none`.
+  pre-blurred picture, with `filter: none`. The body is at most 2200px wide and centred (`--page-w`): the hero's text,
+  Details and the first poster of `More from` share its left edge.
 - `uw-seams` the soft backdrop has no hard column. A blur that Safari draws tile by tile has a step every 512px.
 - `uw-glass` after the pointer goes over the hero's glass buttons (`Back`, `More actions`, `Mark watched`) and
   leaves, no dark square stays behind a button.

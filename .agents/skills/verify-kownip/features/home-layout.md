@@ -8,8 +8,9 @@ the header, the text and the rows also keep further from the window's edges.
 ## Sub-features
 
 - `home-margin` the side margin is 24px. At 21:9 and wider (above 820px) it is 3% of the width, 24px to 96px
-  (`--page-x-wide`). The header bar keeps 24px from the edges, so there it is wider than the page. The art and the
-  rows that run to the edges still do.
+  (`--page-x-wide`). On a window wider than the page's body it grows: the body is at most 2200px wide (`--page-w`) and
+  centred, so the margin is 620px at 3440. The header bar keeps 24px from the edges, so there it is wider than the page.
+  The art still runs to the edges. A row ends 96px past the body and fades out; the hero's text starts where the rows do.
 - `home-under-bar` the hero art starts at the window's top edge, behind the header bar. The text, the buttons and the
   first shelf keep their place below the bar.
 - `home-scale` a card is `168 * --card-px` wide (medium size). `--card-px` is 1px up to a 1600x900 window, then the
