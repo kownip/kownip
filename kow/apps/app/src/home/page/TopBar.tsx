@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { AccountMenu, BrowseIcon, HomeIcon, Keycap, KownipMark, KownipWordmark, SearchIcon, placeOn, useAuth, useMagnifier, type SearchHit } from '@kow/shared'
+import { AccountMenu, BrowseIcon, CalendarIcon, HomeIcon, Keycap, KownipMark, KownipWordmark, SearchIcon, placeOn, useAuth, useMagnifier, type SearchHit } from '@kow/shared'
 import { useChrome } from '../chrome'
 import { Popover } from '../Popover'
 import { FINDER_SCALE, LARGE_LIST, useLarge, useSpot } from '../finderSpot'
 import { WatchPartyWidget } from '../../watch-party/WatchPartyWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../../phone/PhoneChrome'
 import { RequestCard } from '../../search/RequestCard'
+import { useCalendarEnabled } from '../../calendar/settings'
 import { Finder, isTyping } from './Finder'
 
 /** The main navigation: items sit straight on the bar with no box of their own. One glass capsule rests under
@@ -74,12 +75,16 @@ function NavBtn({ label, icon, goKey, ...rest }: { label: string; icon?: ReactNo
   )
 }
 
-/** The nav strip: Home, Browse and Search. `current` is the page it is on: the capsule rests under that
+/** The page that a nav item stands for. */
+export type NavPage = 'home' | 'browse' | 'search' | 'calendar'
+
+/** The nav strip: Home, Browse, Search, and Calendar while it is on. `current` is the page it is on: the capsule rests under that
     item (Home on the front page, the others when the browse frame is showing their page). */
-export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'search' | null }) {
+export function TopNav({ current = 'home' }: { current?: NavPage | null }) {
   const navigate = useNavigate()
   const spot = useSpot()
   const large = useLarge()
+  const [calendar] = useCalendarEnabled()
   const [searching, setSearching] = useState(false)
   // The request card of a title picked in the search. It belongs to the page it opened on, so going elsewhere closes it.
   const { pathname } = useLocation()
@@ -108,6 +113,7 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
         <Popover anchor="screen" open={searching} onOpenChange={setSearching} panelStyle={{ '--dx': `${spot.x}px`, '--dy': `${spot.y}px`, '--finder-w': large ? '880px' : '620px', '--finder-h': large ? `${LARGE_LIST}px` : '52vh', '--finder-s': large ? FINDER_SCALE : 1 } as CSSProperties} trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} aria-current={current === 'search' ? 'page' : undefined} onClick={toggle} />}>
           {(close) => <Finder close={close} onRequest={openCard} />}
         </Popover>
+        {calendar && <NavBtn label="Calendar" icon={<CalendarIcon />} goKey="C" aria-current={current === 'calendar' ? 'page' : undefined} onClick={current === 'calendar' ? undefined : () => navigate('/calendar')} />}
       </NavStrip>
       {card?.on === pathname && <RequestCard hit={card.hit} onClose={() => setCard(null)} />}
     </>
@@ -116,8 +122,8 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
 
 /** The page's top bar. At phone width it is the phone chrome instead (a flush top bar and the bottom tab strip); the
     page's own padding leaves room for it (HomePage.css). `onBack` puts a Back button in the phone bar's left slot
-    instead of the mark. */
-export function TopBar({ onBack }: { onBack?: () => void } = {}) {
+    instead of the mark. `current` is the nav item of the page (TopNav). */
+export function TopBar({ onBack, current }: { onBack?: () => void; current?: NavPage } = {}) {
   const { Bar } = useChrome()
   const { state } = useAuth()
   const navigate = useNavigate()
@@ -126,7 +132,7 @@ export function TopBar({ onBack }: { onBack?: () => void } = {}) {
   return (
     <Bar>
       <a className="hm-brand" href="#/" aria-label="kownip home"><KownipWordmark className="brand-name" aria-hidden="true" /><KownipMark className="brand-mark" aria-hidden="true" /></a>
-      <TopNav />
+      <TopNav current={current} />
       <div className="hm-tools">
         <WatchPartyWidget />
         <AccountMenu keyboardNavigation

@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
-import { AuthProvider } from '@kow/shared'
+import { AuthProvider, writeStored } from '@kow/shared'
+import { CALENDAR_ENABLED } from './storageKeys'
 import { AppRoutes } from './App'
 import { watchPartyEnabled, setWatchPartyEnabled } from './watch-party/enabled'
 import { seriesFixtureAnswer } from './title/seriesFixture'
@@ -55,6 +56,20 @@ test('G navigation respects typing, cancellation and admin access', async () => 
   fireEvent.keyDown(document.body, { key: 'h' })
   expect(screen.getByTestId('location')).toHaveTextContent('/search')
   expect(document.documentElement).not.toHaveAttribute('data-go-hints')
+})
+
+test('G then C opens the calendar, unless it is off', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  writeStored(CALENDAR_ENABLED, false)
+  renderAt('/search')
+  await screen.findByRole('searchbox', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: 'g' })
+  fireEvent.keyDown(document.body, { key: 'c' })
+  expect(screen.getByTestId('location')).toHaveTextContent('/search')
+  act(() => writeStored(CALENDAR_ENABLED, true))
+  fireEvent.keyDown(document.body, { key: 'g' })
+  fireEvent.keyDown(document.body, { key: 'c' })
+  await waitFor(() => expect(screen.getByTestId('location')).toHaveTextContent('/calendar'))
 })
 
 test('G then 3 navigates to the third rail item while the account menu is open', async () => {

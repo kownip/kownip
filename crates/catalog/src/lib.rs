@@ -5,6 +5,7 @@
 
 pub mod art_files;
 pub mod browse;
+pub mod calendar;
 pub mod codes;
 pub mod collections;
 pub mod deletion;
@@ -783,6 +784,11 @@ pub fn routes_with(
     std::sync::Arc::new(
         collections::Handler::new(std::sync::Arc::clone(&store)).with_access(access.clone()),
     )
+    .routes(mux);
+    std::sync::Arc::new(calendar::Handler::new(
+        std::sync::Arc::clone(&store),
+        access.clone(),
+    ))
     .routes(mux);
     let mut libraries_handler = libraries::Handler::new(std::sync::Arc::clone(&store))
         .with_access(access)

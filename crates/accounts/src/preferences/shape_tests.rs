@@ -254,6 +254,24 @@ fn cases() -> Vec<Case> {
             ],
         },
         Case {
+            key: "calendar",
+            good: vec![
+                json!({"version": 1}),
+                json!({"version": 1, "enabled": false, "view": "month", "weekStart": "auto", "specials": true}),
+                json!({"version": 1, "view": "week", "weekStart": "sunday"}),
+                json!({"version": 1, "view": "list", "weekStart": "monday"}),
+            ],
+            bad: vec![
+                json!({"version": 1, "enabled": "yes"}),
+                json!({"version": 1, "view": "day"}),
+                json!({"version": 1, "weekStart": "saturday"}),
+                json!({"version": 1, "weekStart": 0}),
+                json!({"version": 1, "specials": 1}),
+                json!({"version": 1, "week_start": "monday"}),
+                json!({"version": 2, "view": "month"}),
+            ],
+        },
+        Case {
             key: "admin-portal",
             good: vec![
                 json!({"version": 1}),

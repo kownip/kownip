@@ -1656,7 +1656,7 @@ pub fn episode_still_url(id: &str) -> String {
 
 /// A 404 `not_found` for `resource` `id`, with the message "<resource> not
 /// found".
-fn not_found(resource: &'static str, id: &str) -> Failure {
+pub(crate) fn not_found(resource: &'static str, id: &str) -> Failure {
     api::not_found(resource, id, format!("{resource} not found")).into()
 }
 

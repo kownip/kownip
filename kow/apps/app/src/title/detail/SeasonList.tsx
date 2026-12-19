@@ -97,7 +97,9 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   const current = seasonCurrent(items, progress)
   /** The episode that is open. An `id` of undefined is a pick that closed the open one. */
   const [picked, setPicked] = useState<{ season?: number; id?: string }>()
-  const selectedId = picked && picked.season === season?.number ? picked.id : (numberOf(focus?.season_id) === season?.number ? focus?.id : undefined) ?? current?.id
+  // The episode that the address names. Its row goes by its key: an episode that the server does not hold has no id of its own there.
+  const focused = numberOf(focus?.season_id) === season?.number ? items.find((e) => e.number === focus?.number) : undefined
+  const selectedId = picked && picked.season === season?.number ? picked.id : focused ? episodeKey(focused) : current?.id
   /** The key of the episode whose details are open: its id, or "season-number" for one the server does not hold. */
   const [details, setDetails] = useState<string>()
   /** The number of the season whose details are open (from the info button on its chip). */

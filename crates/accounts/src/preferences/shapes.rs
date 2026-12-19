@@ -20,6 +20,7 @@ pub(super) enum Shape {
     Browse,
     SwipeActions,
     RecentSearches,
+    Calendar,
     AdminPortal,
 }
 
@@ -43,6 +44,8 @@ const CARD_SIZES: &[&str] = &["compact", "medium", "large", "x-large"];
 const SEARCH_VIEWS: &[&str] = &["list", "cards"];
 const SUBTITLE_MODES: &[&str] = &["off", "foreign_only", "always"];
 const SWIPE_ACTIONS: &[&str] = &["none", "play", "restart", "watched", "search"];
+const CALENDAR_VIEWS: &[&str] = &["month", "week", "list"];
+const WEEK_STARTS: &[&str] = &["auto", "sunday", "monday"];
 const FONTS: &[&str] = &["sans", "serif", "rounded", "mono", "dyslexia"];
 const EDGES: &[&str] = &["none", "outline", "outline-shadow", "shadow", "raised"];
 const REFRESH_SECONDS: &[i64] = &[0, 5, 15, 60];
@@ -63,6 +66,7 @@ impl Shape {
             Shape::Browse => browse(object),
             Shape::SwipeActions => swipe_actions(object),
             Shape::RecentSearches => recent_searches(object),
+            Shape::Calendar => calendar(object),
             Shape::AdminPortal => admin_portal(object),
         }
     }
@@ -540,6 +544,14 @@ fn swipe_actions(map: &Map<String, Value>) -> Check {
     one_of(map, "", "leftLong", SWIPE_ACTIONS)?;
     one_of(map, "", "rightShort", SWIPE_ACTIONS)?;
     one_of(map, "", "rightLong", SWIPE_ACTIONS)
+}
+
+fn calendar(map: &Map<String, Value>) -> Check {
+    top(map, &["enabled", "view", "weekStart", "specials"])?;
+    boolean(map, "", "enabled")?;
+    one_of(map, "", "view", CALENDAR_VIEWS)?;
+    one_of(map, "", "weekStart", WEEK_STARTS)?;
+    boolean(map, "", "specials")
 }
 
 fn recent_searches(map: &Map<String, Value>) -> Check {

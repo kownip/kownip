@@ -1,8 +1,9 @@
 // The client's phone chrome, at 760px and below: the shared top bar (PhoneTopBar in shared: the mark, a search field, the
-// buttons at the right) and the bottom tab bar (Home, Library, and Watch Party while it is on and placed in the bottom bar). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
+// buttons at the right) and the bottom tab bar (Home, Library, Calendar while it is on, and Watch Party while it is on and placed in the bottom bar). More opens from the avatar in the top bar. Home, a title, More and the Shell pages (Library, Search, Preferences) all use it.
 import { useLayoutEffect, useRef, type ReactNode } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
-import { BrowseIcon, HomeIcon, WatchPartyIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier, scrollBehavior } from '@kow/shared'
+import { BrowseIcon, CalendarIcon, HomeIcon, WatchPartyIcon, PHONE_QUERY, PhoneTopBar, placeOn, usePhoneLayout, slideTo, useHideOnScroll, useMagnifier, scrollBehavior } from '@kow/shared'
+import { useCalendarEnabled } from '../calendar/settings'
 import { useWatchPartyEnabled, useWatchPartyPlace } from '../watch-party/enabled'
 import { useWatchParty } from '../watch-party/useWatchParty'
 import { PhoneAccount } from './PhoneAccount'
@@ -11,7 +12,7 @@ import './PhoneChrome.css'
 
 export { PHONE_QUERY, PhoneTopBar, usePhoneLayout }
 
-export type PhoneTab = 'home' | 'library' | 'watchParty'
+export type PhoneTab = 'home' | 'library' | 'calendar' | 'watchParty'
 
 /** The buttons at the right of the phone top bar, on every page and in the admin portal: the Watch Party button (only while Watch Party is on and placed in the top bar), then the account button. */
 function PhoneBarButtons() {
@@ -21,21 +22,25 @@ function PhoneBarButtons() {
 /** The phone top bar's right slot (App gives it through PhoneBarActions). */
 export const PHONE_BAR_ACTIONS = <PhoneBarButtons />
 
-/** The tab to mark for a route: Library for `library/*`, Watch Party for `watch-party/*`, Home for `/`. Other pages (More and the pages under it, a title,
+/** The tab to mark for a route: Library for `library/*`, Calendar for `calendar`, Watch Party for `watch-party/*`, Home for `/`. Other pages (More and the pages under it, a title,
     Search) mark none. */
 export function currentTab(pathname: string): PhoneTab | null {
   if (pathname === '/' || pathname === '') return 'home'
   if (pathname === '/library' || pathname.startsWith('/library/')) return 'library'
+  if (pathname === '/calendar') return 'calendar'
   if (pathname === '/watch-party' || pathname.startsWith('/watch-party/')) return 'watchParty'
   return null
 }
 
-const TABS: { key: PhoneTab; to: string; label: string; icon: ReactNode }[] = [
+interface Tab { key: PhoneTab; to: string; label: string; icon: ReactNode }
+
+const TABS: Tab[] = [
   { key: 'home', to: '/', label: 'Home', icon: <HomeIcon /> },
   { key: 'library', to: '/library', label: 'Library', icon: <BrowseIcon /> },
 ]
 
-const WATCH_PARTY_TAB = { key: 'watchParty', to: '/watch-party', label: 'Watch Party', icon: <WatchPartyIcon /> } as const
+const CALENDAR_TAB: Tab = { key: 'calendar', to: '/calendar', label: 'Calendar', icon: <CalendarIcon /> }
+const WATCH_PARTY_TAB: Tab = { key: 'watchParty', to: '/watch-party', label: 'Watch Party', icon: <WatchPartyIcon /> }
 
 /** Scrolls the page back to the top: the Shell's canvas when there is one, else the window. */
 function scrollToTop() {
@@ -47,18 +52,19 @@ function scrollToTop() {
 const HOLD_MS = 200
 const SLOP = 8
 
-/** The bottom tab bar: Home, Library, and Watch Party while it is on. It is the settings pages' phone tab bar (the Shell's side rail CSS): a floating
+/** The bottom tab bar: Home, Library, and Calendar and Watch Party while they are on. It is the settings pages' phone tab bar (the Shell's side rail CSS): a floating
     rounded bar with the current tab in one sliding capsule; press and hold, or drag along it, to scrub with the magnifier. */
 export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const bar = useRef<HTMLElement>(null)
   const current = currentTab(pathname)
+  const [calendarOn] = useCalendarEnabled()
   const enabled = useWatchPartyEnabled()
   const placement = useWatchPartyPlace()
   const watchPartyOn = enabled && placement === 'bottom'
   const inRoom = !!useWatchParty()?.room
-  const tabs: { key: PhoneTab; to: string; label: string; icon: ReactNode }[] = watchPartyOn ? [...TABS, WATCH_PARTY_TAB] : TABS
+  const tabs = [...TABS, ...(calendarOn ? [CALENDAR_TAB] : []), ...(watchPartyOn ? [WATCH_PARTY_TAB] : [])]
 
   // The mini player and the toasts read this mark to sit above the strip.
   useLayoutEffect(() => {
@@ -106,7 +112,7 @@ export function PhoneTabs({ hidden = false }: { hidden?: boolean } = {}) {
     observer?.observe(el)
     void document.fonts?.ready.then(rest)
     return () => { cancelAnimationFrame(frame); observer?.disconnect() }
-  }, [pathname, watchPartyOn])
+  }, [pathname, calendarOn, watchPartyOn])
 
   // The same bar as the settings pages: the Shell's phone side rail (Shell.css), in a `.ph-rail` box.
   return (

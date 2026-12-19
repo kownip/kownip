@@ -42,6 +42,8 @@ pub mod keys {
     pub const SWIPE_ACTIONS: &str = "swipe-actions";
     /// The person's recent searches, newest first.
     pub const RECENT_SEARCHES: &str = "recent-searches";
+    /// How the calendar page looks, and whether the person has it.
+    pub const CALENDAR: &str = "calendar";
     /// How the admin portal behaves for this person.
     pub const ADMIN_PORTAL: &str = "admin-portal";
 }
@@ -160,6 +162,7 @@ fn spec(key: &str) -> Option<(usize, Shape)> {
         keys::BROWSE => (16 << 10, Shape::Browse),
         keys::SWIPE_ACTIONS => (256, Shape::SwipeActions),
         keys::RECENT_SEARCHES => (16 << 10, Shape::RecentSearches),
+        keys::CALENDAR => (256, Shape::Calendar),
         keys::ADMIN_PORTAL => (16 << 10, Shape::AdminPortal),
         _ => {
             if key

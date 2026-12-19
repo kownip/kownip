@@ -8500,6 +8500,10 @@ paths:
         - `preference` (the signed-in user only, not administrators): the user
           saved or cleared a preference, from any device. The id is the key
           (`getPreference`); refetch it.
+        - `calendar` (the signed-in user only, not administrators): the user
+          added a series to the calendar or removed one, from any device. The
+          id is the series. Refetch `listCalendar`, `listCalendarSeries` and
+          `listCalendarSuggestions`.
         - `library` (every user who may see that library, and
           administrators): titles were added to or removed from the library,
           or their metadata or artwork changed. The id is the library. Refetch
@@ -9461,6 +9465,7 @@ paths:
           | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
           | `browse` | yes | `pinnedLibraries`, `searchView` |
           | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+          | `calendar` | yes | `enabled`, `view`, `weekStart`, `specials` |
           | `recent-searches` | yes | `items` |
           | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
 
@@ -9500,6 +9505,7 @@ paths:
                 - browse
                 - swipe-actions
                 - recent-searches
+                - calendar
                 - admin-portal
                 - user.settings.subtitles.style
                 - user.settings.playback.audio_language
@@ -9595,6 +9601,132 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/me/calendar:
+    get:
+      operationId: listCalendar
+      summary: Episodes of the signed-in user's calendar series that air in a date range
+      description: |
+        Every episode, with or without a file, whose `air_date` is from `from`
+        to `to`, both included, of the series the user added to the calendar
+        (`addCalendarSeries`). Ordered by air date, series title, season and
+        episode. A series in a library the user may not see is left out; it
+        shows again when the user gets access back. Air dates have no time or
+        time zone: they are the dates the metadata provider gives. Specials
+        (season 0) are included; a client hides them when the user's
+        `calendar` preference says so.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: The first date.
+          schema: { type: string, format: date }
+        - name: to
+          in: query
+          required: true
+          description: The last date. Before `from`, or more than 100 days after it, is a 400.
+          schema: { type: string, format: date }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The episodes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/CalendarEpisode" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/me/calendar/series:
+    get:
+      operationId: listCalendarSeries
+      summary: The series in the signed-in user's calendar
+      description: |
+        Each series with its next episode: the first one that airs on or after
+        `from`, specials left out. The series with the nearest next episode is
+        first; those with none come last, by title. A series in a library the
+        user may not see is left out.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CalendarFrom"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The series.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarSeriesList" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/me/calendar/series/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    put:
+      operationId: addCalendarSeries
+      summary: Add a series to the signed-in user's calendar
+      description: |
+        Idempotent. An addition sends the event `calendar` (id: the series) to
+        the user's own event stream (`connectEvents`).
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "204":
+          description: The series is in the calendar.
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: removeCalendarSeries
+      summary: Remove a series from the signed-in user's calendar
+      description: Idempotent. A removal sends the event `calendar`, as an addition does.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "204":
+          description: The series is not in the calendar.
+  /api/v1/me/calendar/suggestions:
+    get:
+      operationId: listCalendarSuggestions
+      summary: Series with an episode to come that are not in the calendar
+      description: |
+        At most 20 series the user may see, not in the calendar, with an
+        episode that airs on or after `from` (specials left out), nearest next
+        episode first.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/CalendarFrom"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The series. `next_episode` is never null here.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CalendarSeriesList" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/continue-watching:
     get:
       operationId: listContinueWatching
@@ -12893,6 +13025,12 @@ components:
         range longer than 3660 days, or one whose `from` is not before `to`,
         is a 400.
       schema: { type: string, format: date-time }
+    CalendarFrom:
+      name: from
+      in: query
+      required: true
+      description: The viewer's own date today. The next episode airs on or after it.
+      schema: { type: string, format: date }
     InsightsTo:
       name: to
       in: query
@@ -13669,8 +13807,8 @@ components:
             t: { type: string, enum: [change] }
             kind:
               type: string
-              enum: [job, grab, request, preference, library]
-              description: "`job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to; `library` (the ids are libraries whose titles changed) reaches every user who may see that library."
+              enum: [job, grab, request, preference, calendar, library]
+              description: "`job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` and `calendar` reach only the user they belong to; `library` (the ids are libraries whose titles changed) reaches every user who may see that library."
             ids:
               type: array
               minItems: 1
@@ -14089,7 +14227,7 @@ components:
             cut to 64 characters.
         expected:
           type: string
-          enum: [string, integer, year, duration, time, cursor, absolute_path, directory, one_of, list, object, path_id]
+          enum: [string, integer, year, date, duration, time, cursor, absolute_path, directory, one_of, list, object, path_id]
           description: |
             The kind of value the field takes. `one_of` lists the values in
             `allowed`. `path_id` is the id in the request path.
@@ -14127,6 +14265,7 @@ components:
         - `invalid_client_version` (400): The client version is too long.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_date` (400): A date is missing or is not a calendar date (YYYY-MM-DD), or the last date is before the first or too far after it.
         - `invalid_delay_profile` (400): The delay profile is invalid. `details.field` names the field.
         - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
         - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
@@ -14313,6 +14452,7 @@ components:
         - invalid_client_version
         - invalid_collection_id
         - invalid_cursor
+        - invalid_date
         - invalid_delay_profile
         - invalid_dependents
         - invalid_device
@@ -17585,6 +17725,7 @@ components:
             - $ref: "#/components/schemas/BrowsePreference"
             - $ref: "#/components/schemas/SwipeActionsPreference"
             - $ref: "#/components/schemas/RecentSearchesPreference"
+            - $ref: "#/components/schemas/CalendarPreference"
             - $ref: "#/components/schemas/AdminPortalPreference"
         updated_at: { type: string, format: date-time }
     PreferenceUpdate:
@@ -17604,6 +17745,7 @@ components:
             - $ref: "#/components/schemas/BrowsePreference"
             - $ref: "#/components/schemas/SwipeActionsPreference"
             - $ref: "#/components/schemas/RecentSearchesPreference"
+            - $ref: "#/components/schemas/CalendarPreference"
             - $ref: "#/components/schemas/AdminPortalPreference"
     PreferenceLanguage:
       type: string
@@ -17754,6 +17896,17 @@ components:
           maxItems: 20
           items: { type: string, minLength: 1, maxLength: 200 }
           description: The searches, newest first. A blank one is refused.
+    CalendarPreference:
+      type: object
+      description: Key `calendar`. How the calendar page looks, and whether the user has it.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        enabled: { type: boolean, description: "False hides the calendar in the client. Absent: shown." }
+        view: { type: string, enum: [month, week, list], description: "The layout on a wide screen. Absent: `month`." }
+        weekStart: { type: string, enum: [auto, sunday, monday], description: "Absent: `auto`, the custom of the viewer's language." }
+        specials: { type: boolean, description: "True shows specials (season 0). Absent: hidden." }
     AdminPortalPreference:
       type: object
       description: Key `admin-portal`.
@@ -18137,6 +18290,46 @@ components:
               type: integer
               format: int64
               description: Goes up with each save of this player.
+    CalendarEpisode:
+      type: object
+      description: One episode in the calendar. The image and series fields let a client draw it without another call.
+      required: [id, series_id, series_title, season_number, number, title, air_date, available, watched]
+      properties:
+        id: { type: string }
+        series_id: { type: string }
+        series_title: { type: string }
+        season_number: { type: integer, minimum: 0 }
+        number: { type: integer, minimum: 0 }
+        title: { type: string }
+        overview: { type: string, description: Omitted when there is none. }
+        air_date: { type: string, format: date }
+        runtime_s: { type: integer, description: Omitted when unknown. }
+        available: { type: boolean, description: The episode has a live video file. }
+        watched: { type: boolean, description: The user watched it. }
+        poster_url: { type: string, description: The series poster. Omitted when there is none. }
+        backdrop_url: { type: string, description: The series backdrop. Omitted when there is none. }
+        still_url: { type: string, description: "The episode's still, else its thumbnail (as `getEpisode` gives it). Omitted when there is neither." }
+    CalendarSeries:
+      type: object
+      required: [id, title, library_id, next_episode]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        library_id: { type: string }
+        year: { type: integer, description: Omitted when unknown. }
+        status: { type: string, description: "The provider's status, such as `Returning Series` or `Ended`. Omitted when unknown." }
+        poster_url: { type: string, description: Omitted when there is none. }
+        next_episode:
+          anyOf:
+            - $ref: "#/components/schemas/CalendarEpisode"
+            - type: "null"
+    CalendarSeriesList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/CalendarSeries" }
     ContinueItem:
       type: object
       description: |

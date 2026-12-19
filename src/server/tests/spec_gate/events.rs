@@ -30,7 +30,7 @@ pub(super) async fn run() -> Report {
     g.env
         .app
         .db
-        .announce(vec![Change::job("j1"), Change::request("r1", viewer_id)]);
+        .announce(vec![Change::job("j1"), Change::request("r1", &viewer_id)]);
     let job = frame(&mut admin, "change").await;
     g.check_schema("a change frame", "EventFrame", &job);
     let request = frame(&mut viewer, "change").await;
@@ -39,13 +39,20 @@ pub(super) async fn run() -> Report {
         request["kind"], "request",
         "the viewer hears only their request"
     );
+    g.env
+        .app
+        .db
+        .announce(vec![Change::calendar(&viewer_id, "s1")]);
+    let calendar = frame(&mut viewer, "change").await;
+    g.check_schema("a change frame", "EventFrame", &calendar);
+    assert_eq!(calendar["kind"], "calendar");
     g.env.app.db.announce(vec![Change::library("films")]);
     let library = frame(&mut admin, "change").await;
     g.check_schema("a change frame", "EventFrame", &library);
     g.env
         .app
         .users
-        .revoke_user_sessions(&g.env.user_id("viewer").await)
+        .revoke_user_sessions(&viewer_id)
         .await
         .expect("revoke");
     let error = frame(&mut viewer, "error").await;

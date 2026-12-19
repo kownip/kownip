@@ -1,9 +1,10 @@
-// The search in the top bar: what picking a result does.
+// The main navigation: the Calendar button, and what picking a result of the search does.
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
-import { AuthProvider, ToastProvider } from '@kow/shared'
+import { AuthProvider, ToastProvider, writeStored } from '@kow/shared'
+import { CALENDAR_ENABLED } from '../../storageKeys'
 import { ChromeProvider } from '../chrome'
 import { tokensChrome } from '../TokensChrome'
 import { TopNav } from './TopBar'
@@ -17,7 +18,7 @@ const HITS = [
 
 const Where = () => <output data-testid="where">{useLocation().pathname}</output>
 
-async function search() {
+function mount(current?: 'calendar') {
   vi.stubGlobal('scrollTo', vi.fn())
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
     const path = String(url)
@@ -29,10 +30,14 @@ async function search() {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <AuthProvider>
-        <MemoryRouter><ToastProvider><ChromeProvider value={tokensChrome}><TopNav /><Where /></ChromeProvider></ToastProvider></MemoryRouter>
+        <MemoryRouter><ToastProvider><ChromeProvider value={tokensChrome}><TopNav current={current} /><Where /></ChromeProvider></ToastProvider></MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
   )
+}
+
+async function search() {
+  mount()
   fireEvent.click(screen.getByRole('button', { name: 'Search' }))
   fireEvent.change(await screen.findByRole('searchbox', { name: 'Search' }), { target: { value: 'dune' } })
 }
@@ -53,4 +58,26 @@ test('a title in a library opens its page', async () => {
   fireEvent.click(await screen.findByRole('button', { name: /^Dune2021/ }))
   expect(screen.getByTestId('where')).toHaveTextContent('/title/m1')
   expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+const names = () => within(screen.getByRole('toolbar', { name: 'Main' })).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
+
+test('Calendar is right of Search and opens the calendar; it is gone while the calendar is off', () => {
+  mount()
+  expect(names()).toEqual(['Home', 'Browse libraries', 'Search', 'Calendar'])
+  const calendar = screen.getByRole('button', { name: 'Calendar' })
+  // The arrow keys go over it as over the others.
+  act(() => screen.getByRole('button', { name: 'Search' }).focus())
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  expect(calendar).toHaveFocus()
+  fireEvent.click(calendar)
+  expect(screen.getByTestId('where')).toHaveTextContent('/calendar')
+  act(() => writeStored(CALENDAR_ENABLED, false))
+  expect(names()).toEqual(['Home', 'Browse libraries', 'Search'])
+})
+
+test('on the calendar its button is the current page', () => {
+  mount('calendar')
+  expect(screen.getByRole('button', { name: 'Calendar' })).toHaveAttribute('aria-current', 'page')
+  expect(screen.getByRole('button', { name: 'Home' })).not.toHaveAttribute('aria-current')
 })

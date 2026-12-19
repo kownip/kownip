@@ -7,6 +7,8 @@
   .hm.td.td--sheet { min-height: 0; padding-top: 0; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
   .hm.td.td--sheet::before { display: none; }
   .td--sheet .td-ph { margin-top: 0; }
+  /* A link to an episode scrolls to the season chips: they stop below the sheet's close button. */
+  .td--sheet .td-lhead { scroll-margin-top: 72px; }
   .td--sheet .td-ph-top { border-radius: var(--radius-panel) var(--radius-panel) 0 0; }
 }
 /* The colour wash (as Plex): a layer fixed to the sheet (the sheet's transform makes it the containing block) behind the

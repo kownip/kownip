@@ -1,12 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName, useStored, ViewSwitch } from '@kow/shared'
+import { CalendarIcon, CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName, useStored, ViewSwitch } from '@kow/shared'
 import { TopBar } from '../home/page/TopBar'
 import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { SetItemAnswers } from '../watch-party/roomPlay'
+import { useSeriesCalendar } from '../calendar/useCalendarToggle'
 import { closeTitle, toggleTitleHero } from './transition'
 import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow } from './LabelledActions'
@@ -99,6 +100,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   // the Version menu, else the one Play starts with.
   const { more, dialogs, openInfo } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, canOpenInfo: false, onDeleted: () => closeTitle(navigate) })
 
+  const calendar = useSeriesCalendar(title.kind === 'series' ? title.series : undefined)
+  const calendarLabel = calendar?.on ? 'Remove from calendar' : 'Add to calendar'
+
   const playFrom = (at: number) => {
     if (!itemId) return
     if (hero) play(itemId, at, hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep))
@@ -113,9 +117,10 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
       </HeroButton>
     )}
     {canToggleWatched && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={toggleHeroWatched}><CheckIcon /></HeroIconButton>}
+    {calendar && <HeroIconButton label={calendarLabel} tip aria-pressed={calendar.on} onClick={calendar.toggle}><CalendarIcon /></HeroIconButton>}
   </>
   const moreAction = more.length > 0 ? <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu> : null
-  // The phone's header: the Play row, then the labelled icon row (From start when part watched, Watched, a movie's Subtitles and Audio, More).
+  // The phone's header: the Play row, then the labelled icon row (From start when part watched, Watched, a series' Calendar, a movie's Subtitles and Audio, More).
   const phoneActions = <>
     {filmAcq && !playable && <SheetAcquisition a={filmAcq} title={info.title} admin={admin} actions={acqActions} />}
     {playable && itemId && (
@@ -128,6 +133,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     <ActionRow label="Title actions">
       {playable && itemId && isPartial(progress) && <LabelledAction label="From start" name="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
       {canToggleWatched && <LabelledAction label={setWatchedLabel(watched)} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={toggleHeroWatched} />}
+      {calendar && <LabelledAction label="Calendar" name={calendarLabel} icon={<CalendarIcon />} pressed={calendar.on} onClick={calendar.toggle} />}
       {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
       {title.kind === 'series' && more.length > 0 && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
     </ActionRow>

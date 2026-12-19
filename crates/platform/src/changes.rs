@@ -51,6 +51,9 @@ pub enum Kind {
     /// preference key. Only that user hears of it (not administrators), so
     /// their other devices refetch.
     Preference,
+    /// A series was added to or removed from the signed-in user's calendar;
+    /// the id is the series. Only that user hears of it.
+    Calendar,
     /// The titles of a library changed: added, removed, or their metadata or
     /// artwork changed. The id is the library. Announced with every move of
     /// the library's stamp (`libraries.updated_at`).
@@ -69,6 +72,7 @@ impl Kind {
             Kind::KeyRevoked => "key_revoked",
             Kind::Scanned => "scanned",
             Kind::Preference => "preference",
+            Kind::Calendar => "calendar",
             Kind::Library => "library",
         }
     }
@@ -149,6 +153,15 @@ impl Change {
         Change {
             kind: Kind::Preference,
             id: key.into(),
+            audience: Audience::User(user_id.into()),
+        }
+    }
+
+    /// Series `series_id` in the calendar of `user_id`; that user only.
+    pub fn calendar(user_id: impl Into<String>, series_id: impl Into<String>) -> Change {
+        Change {
+            kind: Kind::Calendar,
+            id: series_id.into(),
             audience: Audience::User(user_id.into()),
         }
     }

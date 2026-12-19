@@ -162,6 +162,13 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
             "/../../migrations/0016_rule_origin.sql"
         )),
     ),
+    (
+        "0017_calendar_series",
+        include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../migrations/0017_calendar_series.sql"
+        )),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL,\n\tchecksum   TEXT NOT NULL\n)";

@@ -41,6 +41,12 @@ const SHAPES: Record<string, Record<string, (v: unknown) => boolean>> = {
     showAdvancedSettings: (v) => typeof v === 'boolean',
     dashboard: (v) => Array.isArray(v) && v.length <= 60 && v.every(isWidget),
   },
+  calendar: {
+    enabled: (v) => typeof v === 'boolean',
+    view: (v) => v === 'month' || v === 'week' || v === 'list',
+    weekStart: (v) => v === 'auto' || v === 'sunday' || v === 'monday',
+    specials: (v) => typeof v === 'boolean',
+  },
 }
 
 export interface Request { method: string; key: string; body?: Record<string, unknown> }
