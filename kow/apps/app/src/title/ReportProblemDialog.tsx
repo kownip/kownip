@@ -3,7 +3,7 @@
 import { useId, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import {
-  ApiError, ChoiceList, ConfirmDialog, NOTE_MAX, describeError, issueKeys, issueSummaryKeys, issuesKeys, recentFailures,
+  ApiError, ChoiceList, ConfirmDialog, NOTE_MAX, WhatIsSent, describeError, issueKeys, issueSummaryKeys, issuesKeys, recentFailures,
   sendIssue, useAuth, useToast, waitText, type Choice,
 } from '@kow/shared'
 
@@ -83,34 +83,33 @@ export function ReportProblemDialog({ kind, id, name, onClose }: { kind: ReportK
       onConfirm={send}
       onCancel={onClose}
     >
-      <p>
-        {admin
-          ? <>This saves a problem with <b>{name}</b> as an issue.</>
-          : <>This tells the server admin about a problem with <b>{name}</b>.</>}
-      </p>
-      <ChoiceList label="What is wrong?" choices={choices} value={problem} onChange={setProblem} />
-      <label className="error-note-field" htmlFor={noteId}>
-        <span>{problem === 'other' ? 'Note' : 'Note (optional)'}</span>
-        <textarea
-          className="kow-input error-textarea"
-          id={noteId}
-          value={note}
-          maxLength={NOTE_MAX}
-          rows={3}
-          placeholder={problem === 'other' ? 'What is wrong?' : 'What did you see? When did it happen?'}
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <span className="error-count">{note.length} / {NOTE_MAX}</span>
-      </label>
-      <details className="error-sent">
-        <summary>What is sent</summary>
-        <ul>
+      <div className="error-form">
+        <p>
+          {admin
+            ? <>This saves a problem with <b>{name}</b> as an issue.</>
+            : <>This tells the server admin about a problem with <b>{name}</b>.</>}
+        </p>
+        <ChoiceList label="What is wrong?" choices={choices} value={problem} onChange={setProblem} />
+        <label className="error-note-field" htmlFor={noteId}>
+          <span>{problem === 'other' ? 'Note' : 'Note (optional)'}</span>
+          <textarea
+            className="kow-input"
+            id={noteId}
+            value={note}
+            maxLength={NOTE_MAX}
+            rows={3}
+            placeholder={problem === 'other' ? 'What is wrong?' : 'What did you see? When did it happen?'}
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <span className="error-count">{note.length} / {NOTE_MAX}</span>
+        </label>
+        <WhatIsSent>
           <li>The problem you picked and your note</li>
           <li>The title and its files</li>
           <li>The end of the server's log, with passwords and keys removed</li>
           <li>The page you are on and your browser</li>
-        </ul>
-      </details>
+        </WhatIsSent>
+      </div>
       {failure && <p className="confirm-error" role="alert">{failure}</p>}
     </ConfirmDialog>
   )

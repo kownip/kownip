@@ -46,7 +46,9 @@
     .tone-positive { --tone: var(--pill-positive-ink); }
     .tone-warning { --tone: var(--pill-warning-ink); }
     .tone-negative { --tone: var(--pill-negative-ink); }
-    .tone-muted { --tone: var(--muted); }
+    :is(.tone-muted, .tone-neutral) { --tone: var(--muted); }
+    /* The result at the start of a History row's second line on a phone. */
+    .dl-phone-result { color: var(--tone); font-weight: 500; }
     /* Each part has a rule in the gap before it. The rule of a part that starts a line falls outside the box and is
        clipped, so a wrapped line does not start with a rule. */
     .dl-summary {

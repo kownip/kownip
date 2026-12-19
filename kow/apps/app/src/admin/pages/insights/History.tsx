@@ -1,6 +1,6 @@
-import { useMemo, useState } from 'react'
-import { PageHeader, RefreshIcon, ResetIcon, Select, useNow, usePhoneLayout } from '@kow/shared'
-import { useInsightsDevices, useInsightsHistory, useRefreshInsights, type InsightsHistoryFilters } from '../../api/queries/insights'
+import { useMemo } from 'react'
+import { PageHeader, Select, useNow, usePhoneLayout } from '@kow/shared'
+import { useInsightsDevices, useInsightsHistory, type InsightsHistoryFilters } from '../../api/queries/insights'
 import { DataTable } from '../../components/DataTable'
 import { pageLead } from '../../components/PageLead'
 import { PLAYBACK_PATH, PLAYBACK_SETTINGS } from '../../components/navItems'
@@ -8,8 +8,7 @@ import { SectionGear } from '../../components/SectionNav'
 import { SettingsToggle } from '../../components/SettingsToggle'
 import { Pagination } from '../../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
-import { Link } from '../../router'
-import { choice, RangeDetails, RangeMenu, ScopeFilters } from './InsightsFilterBar'
+import { choice, RangeDetails, ScopeFilters, ViewActions } from './InsightsFilterBar'
 import { DetailHost, parseTitleParam } from './InsightsDetail'
 import { Card, CardEmpty, TabBody } from './InsightsParts'
 import { historyColumns } from './SessionCells'
@@ -55,8 +54,6 @@ export function History() {
 
   const { query: history, page, pages, go } = useInsightsHistory(query, HISTORY_PAGE_SIZE)
   const clients = useInsightsDevices(filters).data?.clients ?? []
-  const { refresh, fetching } = useRefreshInsights()
-  const [refreshing, setRefreshing] = useState(false)
   const prefs = useTablePrefs(TABLE_STORE, [])
 
   const filtered = view.filtered || !!method || !!result || !!client || !!narrowed
@@ -103,31 +100,20 @@ export function History() {
         <PageHeader
           title="Playback"
           {...pageLead('history')}
-          phoneActions={<SectionGear page={PLAYBACK_PATH} />}
           actions={
-            <div className="kow-page-actions ins-actions">
-              {filtered && (
-                <button type="button" className="btn ghost" onClick={view.reset}>
-                  <ResetIcon />Reset
-                </button>
-              )}
-              <Link className="btn" to="/insights">Insights</Link>
-              <RangeMenu view={view} />
-              {phone && <ScopeFilters view={view} sheet active={own}>{ownFilters}</ScopeFilters>}
-              <button
-                type="button"
-                className="btn ins-refresh"
-                disabled={refreshing || fetching}
-                aria-busy={refreshing || undefined}
-                onClick={() => {
-                  setRefreshing(true)
-                  void refresh().finally(() => setRefreshing(false))
-                }}
-              >
-                <RefreshIcon />{refreshing ? 'Refreshing…' : 'Refresh'}
-              </button>
-              <SettingsToggle open={false} page={PLAYBACK_PATH} settings={PLAYBACK_SETTINGS} title="Playback settings" />
-            </div>
+            <ViewActions
+              view={view}
+              filtered={filtered}
+              filters={ownFilters}
+              active={own}
+              // Settings: the labelled button on a wide page, the icon on a phone. Each shows only at its own width.
+              end={
+                <>
+                  <SettingsToggle open={false} page={PLAYBACK_PATH} settings={PLAYBACK_SETTINGS} title="Playback settings" />
+                  <SectionGear page={PLAYBACK_PATH} />
+                </>
+              }
+            />
           }
         />
         <div className="ins-view">

@@ -144,3 +144,30 @@ test('Back on More always goes Home, even with in-app history', async () => {
   fireEvent.click(within(bar).getByRole('button', { name: 'Back' }))
   await waitFor(() => expect(where()).toBe('/'))
 })
+
+test('from a page under More the avatar slides back to More, and from More it then goes Home, not into that page again', async () => {
+  const modes: (string | undefined)[] = []
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: (update: () => void) => {
+    modes.push(document.documentElement.dataset.reveal)
+    update()
+    return { finished: Promise.resolve(), skipTransition: () => {} }
+  } })
+  try {
+    for (const at of ['/more/preferences', '/preferences/player', '/admin/jobs']) {
+      mount(at, <PhoneChrome hidden={false} />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Account' }))
+      await waitFor(() => expect(where()).toBe('/more'))
+      fireEvent.click(screen.getByRole('button', { name: 'Account' }))
+      await waitFor(() => expect(where()).toBe('/'))
+      cleanup()
+    }
+    expect(modes).toEqual(Array(6).fill('close'))
+    modes.length = 0
+    mount('/library', <PhoneChrome hidden={false} />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Account' }))
+    await waitFor(() => expect(where()).toBe('/more'))
+    expect(modes).toEqual(['open'])
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
+})

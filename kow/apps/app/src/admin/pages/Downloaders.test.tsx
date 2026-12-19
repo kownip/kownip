@@ -456,7 +456,7 @@ describe('the settings of a downloader', () => {
     use(fake)
     renderPage('/download/clients/d1?settings=downloads')
     const dialog = within(await screen.findByRole('dialog', { name: 'Usenet download settings' }))
-    const jobs = dialog.getByLabelText('Active jobs')
+    const jobs = dialog.getByRole('combobox', { name: 'Active jobs' })
     expect(jobs).toHaveValue('3')
     expect([...(jobs as HTMLSelectElement).options].map((o) => o.value)).toEqual(['1', '2', '3', '4', 'all'])
     fireEvent.change(jobs, { target: { value: 'all' } })

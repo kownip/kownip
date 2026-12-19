@@ -556,6 +556,45 @@ test('a release with an indexer page links to it in History, its details and the
   expect(within(blocklist).getAllByRole('link')).toHaveLength(1)
 })
 
+describe('on a phone', () => {
+  beforeEach(() => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: () => {}, removeEventListener: () => {} })))
+
+  test('History is a table of short rows that sorts, and a tap on a row opens its details in a bottom sheet', async () => {
+    renderPage('/download/history')
+    const table = await screen.findByRole('table', { name: 'History' })
+    const row = (await within(table).findByText('Done.Release')).closest('tr')!
+    expect(within(table).getAllByRole('columnheader').map((h) => h.textContent)).toEqual(['Title', 'Date'])
+    expect(row).toHaveTextContent('Imported · WEBDL-1080p')
+    expect(within(row).queryByRole('link')).toBeNull()
+    expect(within(row).queryByRole('button')).toBeNull()
+    fireEvent.click(row)
+    const details = await screen.findByRole('dialog', { name: 'Download Details' })
+    expect(details.querySelector('.drawer-bottom')).toBeTruthy()
+    expect(within(details).getByRole('link', { name: 'Open Done.Release on Feed' })).toBeTruthy()
+    fireEvent.click(within(details).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  test('a tap on a Blocklist row opens the entry, which can be removed there; in select mode a tap selects', async () => {
+    renderPage('/download/blocklist')
+    const table = await screen.findByRole('table', { name: 'Blocklist' })
+    const row = (await within(table).findByText('Bad.Release')).closest('tr')!
+    expect(row).toHaveTextContent('CRC failed')
+    fireEvent.click(screen.getByRole('button', { name: 'Select mode' }))
+    fireEvent.click(row)
+    expect(row).toHaveAttribute('data-selected')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    fireEvent.keyDown(document.body, { key: 'Escape' })
+    await waitFor(() => expect(row).not.toHaveAttribute('data-selected'))
+    fireEvent.click(row)
+    const details = await screen.findByRole('dialog', { name: 'Blocked Release' })
+    fireEvent.click(within(details).getByRole('button', { name: 'Remove from blocklist' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(sent('DELETE', '/api/v1/admin/blocklist/b1')).toHaveLength(1)
+    await waitFor(() => expect(within(table).queryByText('Bad.Release')).toBeNull())
+  })
+})
+
 test('the Blocklist removes the selected entries in one call, after a confirm', async () => {
   renderPage('/download/blocklist')
   const table = await screen.findByRole('table', { name: 'Blocklist' })

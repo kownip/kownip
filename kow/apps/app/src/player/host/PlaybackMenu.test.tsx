@@ -44,6 +44,20 @@ function makeCategories(subCount = 3, onPick = vi.fn()): PlaybackCategory[] {
 }
 
 describe('PlaybackMenu', () => {
+  it('spans the window on a phone held upright, and keeps its own width and place otherwise', () => {
+    const real = window.matchMedia
+    for (const phone of [true, false]) {
+      window.matchMedia = ((query: string) => ({ matches: phone, media: query })) as unknown as typeof window.matchMedia
+      render(<PlaybackMenu categories={makeCategories(3)} />)
+      fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+      const panel = screen.getByRole('dialog', { name: 'Playback settings' })
+      expect(panel.hasAttribute('data-span')).toBe(phone)
+      expect(panel.style.left === '').toBe(phone)
+      cleanup()
+    }
+    window.matchMedia = real
+  })
+
   it('switches categories on the left rail, picks an option, and closes', () => {
     const onPick = vi.fn()
     const onOpenChange = vi.fn()

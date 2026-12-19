@@ -12,7 +12,7 @@
 /* A folder or an address: wide enough to read it. */
 .settings-page .kow-set-control .set-long { width: 280px; text-align: left; }
 /* A list setting: one entry on each line, in the address font. */
-.settings-page .set-list { display: block; width: 280px; height: auto; padding: 8px 14px; border-radius: var(--radius-nested); text-align: left; font-family: var(--mono); font-size: var(--fs-sm); line-height: 21px; resize: vertical; }
+.settings-page .set-list { width: 280px; text-align: left; font-family: var(--mono); font-size: var(--fs-sm); }
 /* The Metadata Server row: what each server is good at is folded into the row. Folded, the first line half shows and
    fades out to say there is more; the chevron below opens it. The open height is measured in MetadataServerRow and
    arrives as --more-h (MOTION.md rule 4: the text's height is not known in advance). */

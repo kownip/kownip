@@ -8,7 +8,7 @@ import { tokensChrome } from '../../home/TokensChrome'
 import { TopBar } from '../../home/page/TopBar'
 import { useHideHelpButton } from '../../help/helpButton'
 import { useWatchParty } from '../useWatchParty'
-import { RoomExit } from '../views/Exit'
+import { LeaveRoom } from '../views/Exit'
 import { BackHome } from './BackHome'
 import { Lobby } from './Lobby'
 import { People } from './People'
@@ -49,7 +49,7 @@ function Room() {
                 <RoomPanel />
               </>
             ) : <People />}
-            <div className="dk-rail-foot"><RoomExit done={none} form="buttons" /></div>
+            <div className="dk-rail-foot"><LeaveRoom form="button" done={none} /></div>
           </aside>
           <QueueBar now />
         </div>

@@ -73,9 +73,9 @@ export async function slideTo(navigate: NavigateFunction, to: string | number, d
 }
 
 /** The phone account button opens More as a drawer that comes in from the right, and closes it back out. The whole screen is one snapshot (`data-reveal` names no parts), so this works on phone pages, which have no shell
-    `.page`. `to` is a route, or a history step such as -1. Without view transitions, or with reduced motion, it just navigates. */
-export function revealFrom(navigate: NavigateFunction, to: string | number, mode: 'open' | 'close') {
-  const go = () => (typeof to === 'number' ? navigate(to) : flushSync(() => navigate(to)))
+    `.page`. `to` is a route (with the router `state` for it), or a history step such as -1. Without view transitions, or with reduced motion, it just navigates. */
+export function revealFrom(navigate: NavigateFunction, to: string | number, mode: 'open' | 'close', state?: unknown) {
+  const go = () => (typeof to === 'number' ? navigate(to) : flushSync(() => navigate(to, { state })))
   if (!('startViewTransition' in document) || reducedMotion()) { go(); return }
   const root = document.documentElement
   root.dataset.reveal = mode

@@ -125,6 +125,9 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
     const leader = trigger.current
     const menu = panel.current
     if (!leader || !menu) return
+    // On a phone held upright the panel spans the window (PlaybackMenu.css places it); the player's phone layout starts at 700px.
+    const spans = (window.matchMedia?.('(max-width: 700px) and (orientation: portrait)').matches ?? false)
+    menu.toggleAttribute('data-span', spans)
     const rect = leader.getBoundingClientRect()
     // The player zooms the menu with its controls (PlayerHost.css): its size on the screen is the zoomed one, and the
     // browser zooms the left and top that are set on it as well, so they are given in its own unzoomed pixels.
@@ -142,7 +145,7 @@ export function PlaybackMenu({ ref, categories, container, onOpenChange }: Playb
       drop = 'up'
     }
     top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - height - margin))
-    menu.style.left = `${Math.round(left / zoom)}px`
+    menu.style.left = spans ? '' : `${Math.round(left / zoom)}px`
     menu.style.top = `${Math.round(top / zoom)}px`
     menu.dataset.drop = drop
   }, [])

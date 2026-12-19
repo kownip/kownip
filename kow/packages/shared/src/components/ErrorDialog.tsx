@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useState } from 'react'
+import { useContext, useEffect, useId, useState, type ReactNode } from 'react'
 import { QueryClientContext } from '@tanstack/react-query'
 import { useAuth } from '../api/auth'
 import { copyText, describeError, downloadText, waitText, type ErrorDescription } from '../api/errors'
@@ -6,10 +6,22 @@ import { ApiError } from '../api/request'
 import { issueKeys, issueSummaryKeys, issuesKeys } from '../api/queries/issues'
 import { clientReport, getDiagnosticsReport, reportFileName, sendIssue } from '../api/report'
 import { ConfirmDialog } from './ConfirmDialog'
+import { Collapse, FoldToggle } from './Fold'
 import './ErrorDialog.css'
 
 /** The longest note the server takes. */
 export const NOTE_MAX = 1000
+
+/** "What is sent": folded until the user opens it. `children` are the list items. */
+export function WhatIsSent({ children }: { children: ReactNode }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="error-sent">
+      <FoldToggle open={open} label="What is sent" onToggle={() => setOpen(!open)}>What is sent</FoldToggle>
+      <Collapse open={open}><ul>{children}</ul></Collapse>
+    </div>
+  )
+}
 
 type View = 'details' | 'report' | 'send'
 
@@ -231,27 +243,26 @@ function SendView({
       onConfirm={send}
       onCancel={onBack}
     >
-      <p>
-        {admin
-          ? 'This saves the error details and your note as an issue.'
-          : 'This sends the error details and your note to the server admin.'}
-      </p>
-      <label className="error-note-field" htmlFor={noteId}>
-        <span>Note (optional)</span>
-        <textarea
-          className="kow-input error-textarea"
-          id={noteId}
-          value={note}
-          maxLength={NOTE_MAX}
-          rows={4}
-          placeholder="What did you do before the error?"
-          onChange={(e) => setNote(e.target.value)}
-        />
-        <span className="error-count">{note.length} / {NOTE_MAX}</span>
-      </label>
-      <details className="error-sent">
-        <summary>What is sent</summary>
-        <ul>
+      <div className="error-form">
+        <p>
+          {admin
+            ? 'This saves the error details and your note as an issue.'
+            : 'This sends the error details and your note to the server admin.'}
+        </p>
+        <label className="error-note-field" htmlFor={noteId}>
+          <span>Note (optional)</span>
+          <textarea
+            className="kow-input"
+            id={noteId}
+            value={note}
+            maxLength={NOTE_MAX}
+            rows={4}
+            placeholder="What did you do before the error?"
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <span className="error-count">{note.length} / {NOTE_MAX}</span>
+        </label>
+        <WhatIsSent>
           {error.requestId ? (
             <>
               <li>The error: {error.code ?? 'no code'}, request id {error.requestId}</li>
@@ -266,8 +277,8 @@ function SendView({
           {error.itemId && <li>The title and its files</li>}
           <li>The page you were on and your browser</li>
           <li>Your note</li>
-        </ul>
-      </details>
+        </WhatIsSent>
+      </div>
       {failure && <p className="confirm-error" role="alert">{failure}</p>}
     </ConfirmDialog>
   )

@@ -1,7 +1,7 @@
 /* The Scheduled page (`/jobs/scheduled`), a page of Jobs: the timers kownip runs by itself. Where moss names the setting
    that holds a schedule (or the schedule is a library's own), the interval is a button that changes it. */
 import { useState } from 'react'
-import { ErrorPanel, PageHeader, Surface, describeError, useNow } from '@kow/shared'
+import { ErrorPanel, PageHeader, PencilIcon, PlayIcon, describeError, useNow } from '@kow/shared'
 import { Link } from '../router'
 import { useRunSchedule, useSchedules, type Schedule, type ScheduleRun } from '../api/queries/jobs'
 import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
@@ -35,7 +35,7 @@ function ScheduleRow({ schedule, now }: { schedule: Schedule; now: Date }) {
       <div className="sj-what">
         <span className="sj-name">{schedule.label}</span>
         {isChangeable(schedule) ? (
-          <button type="button" className="sj-often sj-change" aria-label={`${often}. Change the schedule of ${schedule.label}`} onClick={() => setEditing(true)}>{often}</button>
+          <button type="button" className="sj-often sj-change" aria-label={`${often}. Change the schedule of ${schedule.label}`} onClick={() => setEditing(true)}>{often}<PencilIcon /></button>
         ) : (
           <span className="sj-often">{often}</span>
         )}
@@ -45,8 +45,8 @@ function ScheduleRow({ schedule, now }: { schedule: Schedule; now: Date }) {
         <div><dt>Next run</dt><dd>{nextRunText(schedule, now)}</dd></div>
       </dl>
       {schedule.runs_as_task && (
-        <button type="button" className="btn sj-run" aria-label={`Run now: ${schedule.label}`} disabled={run.isPending} onClick={start}>
-          {run.isPending ? 'Starting…' : 'Run now'}
+        <button type="button" className="icon-btn sj-run" data-material="control" aria-label={`Run now: ${schedule.label}`} title="Run now" aria-busy={run.isPending || undefined} disabled={run.isPending} onClick={start}>
+          <PlayIcon />
         </button>
       )}
       {outcome && (
@@ -104,11 +104,13 @@ function ScheduleList({ now }: { now: Date }) {
       ) : items.length === 0 ? (
         <p className="sj-none">Nothing is scheduled.</p>
       ) : (
-        <Surface variant="panel" className="sj-panel">
+        <>
+          {/* The columns' names on a wide page. Each row names its own times too, for a screen reader and for a phone. */}
+          <div className="sj-head" aria-hidden="true"><span>Name</span><span>How often</span><span>Last run</span><span>Next run</span></div>
           <ul>
             {items.map((schedule) => <ScheduleRow key={schedule.id} schedule={schedule} now={now} />)}
           </ul>
-        </Surface>
+        </>
       )}
     </section>
   )

@@ -260,8 +260,7 @@ open the matching page (`/requests/profiles|formats|quality`) with their query; 
   (`pages/acquisition/HeldReleases.tsx`, `held` of the queue's answer) is under the queue, in the same columns under its
   own summary line. Status says until when, then why ("Waiting until 14:05", "For a better release"), or
   "Trying again at 14:05" with moss's reason after a download that did not start (`heldModel.ts`). Its actions are Download now
-  and Remove (asks first, can add the release to the blocklist). The phone's Downloads drawer (`DownloadsButton.tsx`) lists
-  them too, under **Waiting**, with the same actions in a menu (`useHeld.tsx`). **History** (`/download/history`: imported, failed, lost and removed
+  and Remove (asks first, can add the release to the blocklist). **History** (`/download/history`: imported, failed, lost and removed
   downloads, newest first, in the same Title, Episode, Quality and Formats columns, then Result (a pill, then the reason) and
   Grabbed (a short date; the client is its hover text), under a summary line of the loaded rows; "Show older downloads" loads the
   next page), **Blocklist** (`/download/blocklist`: the same one-line rows, newest first: Release (the title as the indexer
@@ -284,7 +283,8 @@ open the matching page (`/requests/profiles|formats|quality`) with their query; 
   name and the button takes the full width.
   When moss knows a release's page on its indexer (`info_url`), the release name in History, the Blocklist and the
   download details is a link to that page, in a new tab. Only the text is the link, not the cell, and a click on it does not
-  select the row. A tab's own toolbar keeps its own row on a phone (`AcquisitionDownloads.css`).
+  select the row. On a phone, History and the Blocklist are short rows (`phoneColumns`): a tap opens the details in a
+  bottom sheet, which has the links, and for a blocked release the Remove button. A tab's own toolbar keeps its own row on a phone (`AcquisitionDownloads.css`).
   Add and edit open a centred dialog (`IndexerModal`, `ClientModal`; `Drawer variant="modal"`,
   `--modal-w-form` wide) with Delete at the left of the footer and Test, Cancel and Save at the right. The form is
   titled groups (`ModalForm`). The indexer has Connection, Search (an on/off list) and Limits (folded). The client
@@ -603,10 +603,11 @@ are moss's (`crates/jobs/src/tasks/lanes.rs`). Tests: `pages/activity/Activity.t
 
 The Jobs page shows the running jobs, the Activity card and the jobs table, nothing else. Its other pages are Activity and **Scheduled**
 (`pages/ScheduledJobs.tsx`, `/jobs/scheduled`): the Jobs title, its lead (`jobs.scheduled`) and the timers kownip runs
-by itself (what, how often, last and next run, and Run now for a timer that makes a job, with a link to the job). How
+by itself, as a flat list with column names (what, how often, last and next run, and a Run now icon button for a timer
+that makes a job, with a link to the job). On a phone a row is three short lines (name, how often, times) with the button beside them. How
 often is in words for every form moss sends ("Every day" for `24h0m0s`, "Every day at 03:00", "Manual only";
 `describeSchedule` in `scheduleModel.ts`). Where moss names the setting that holds a schedule (`setting` on the
-schedule), or the schedule is a library's own scan, the interval is a button (dotted underline). It opens a centred
+schedule), or the schedule is a library's own scan, the interval is a button (its words and a pencil). It opens a centred
 "Change schedule" dialog (`ScheduledJobsEdit.tsx`, with `ScheduleInput`) that saves the same setting as the settings
 page, or the library's own `scan_schedule`; a database snapshot has no "Manual only" choice, a library scan has. After
 the save the list is read again, so the row shows the new interval and next run. A refusal closes the dialog and shows on
@@ -898,7 +899,15 @@ follow the page's width.
 - Header: `PageHeader` "Insights" with the `insights` lead. At the right: **Reset** (`.btn.ghost`, only while a filter
   differs from its default; it clears the range, its days, the time zone, the library and the user, and keeps the tab;
   not shown on Live) and **Refresh** (outlined `.btn`; it says "Refreshing…" and turns its arrow while it reads again;
-  on Live it reads the sessions and the metrics again). A **Play history** button opens the Playback page.
+  on Live it reads the sessions and the metrics again). A **Play history** button opens the Playback page. The
+  buttons of this header and of Playback's are one component, `ViewActions` in `InsightsFilterBar.tsx`.
+- Header on a phone: one row of icon buttons (`.icon-btn`, the `control` material) at the right of the title, in this
+  order: the range, **Filters**, **Refresh**, then the page's own (**Play history** here, the settings button on
+  Playback). The range is the calendar and a short form (`rangeShort`): 24h, 7d, 30d, 90d, 1y, All, and for a Custom
+  range its number of days (12d; from 1,000 days the years, 3y). Its name still says the range and the time zone in
+  full. The number of filters set is on the corner of the Filters button and in its name ("Filters, 2 set"). Reset is in
+  the Filters sheet (**Reset range and filters**), so the row fits beside the title at 360px. Refresh turns its arrow
+  and is named "Refreshing…" while it reads again.
 - Tabs: `LineTabs` (`components/LineTabs.tsx`), real `tab` and `tabpanel` roles: **Live** (first, the default),
   **Playback**, **Titles**, **Library**, **People**, **Devices**, **Bandwidth**, **Problems**. On a narrow page the bar
   scrolls sideways. `?tab=` with no value, or no `tab`, opens Live; the other tabs keep their ids (`?tab=playback`).
@@ -914,8 +923,8 @@ follow the page's width.
   range now.
 - Filters: on the tab line (`.ins-tabline`: the tabs at the left, the filters pushed right, one hairline under both;
   the filters go to a second line when the row is full). **Library** and **User** (`ScopeFilters`, `Select`), and on
-  Devices, Bandwidth and Problems **Minimum sessions** (Any, At least 2, 5, 10, 25). On a phone the filters move behind a
-  **Filters** button in the header (with the number set) that opens a bottom `Drawer` titled "Filters".
+  Devices, Bandwidth and Problems **Minimum sessions** (Any, At least 2, 5, 10, 25). On a phone the filters move to a
+  bottom `Drawer` titled "Filters", which the header's Filters button opens.
 - Under the tab line, one quiet muted line (`.ins-note`, no box) says since when kownip records playback.
 - The address holds the view: `?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…&user=…&sort=watch`. The People tab also keeps `q` and `page`; its `sort` is one of `watch`, `plays`, `last_seen`, `name`.
   A value at its default is left out; `tz` is left out while it is the browser's zone.
@@ -987,7 +996,7 @@ follow the page's width.
   page says so (moss keeps the daily record in UTC).
 - States: a skeleton per tab on first load (the figures row, a card, two cards); a new range keeps the old figures,
   dimmed, until the answer comes; each tab has its own error panel.
-- Phone: the actions take their own line under the title, the filter row wraps (the selects go under the presets),
+- Phone: the actions are icon buttons beside the title, the filters are in a sheet,
   the tab bar scrolls, and every card is full width.
 
 ### Playback (the play history) and the detail sheets
@@ -1000,8 +1009,9 @@ settings view is `/playback/settings/<tab>` (`playback`, `transcoding`). In the 
 range, newest first, from `GET /api/v1/admin/insights/history`. A session is not a play (see the spec): Watch time and
 Completion are the session's own.
 
-- Header like Insights: **Reset** (only while a filter differs from its default), **Insights** (link back), the range
-  menu and **Refresh**. Under the header, `RangeDetails` and the `ScopeFilters` (**Library**, **User**), plus **Method** (Direct play, Direct stream, Transcode: `play_method`), **Result** (Sent media, Never sent media: `failed_start`) and
+- Header like Insights: **Reset** (only while a filter differs from its default), the range menu, **Refresh** and
+  **Settings**; on a phone the same row of icon buttons. There is no link to Insights: it is in the side rail and the
+  phone's System list. Under the header, `RangeDetails` and the `ScopeFilters` (**Library**, **User**), plus **Method** (Direct play, Direct stream, Transcode: `play_method`), **Result** (Sent media, Never sent media: `failed_start`) and
   **Client** (the clients of the Devices figures). All of them are in the address (`?range=…&user=…&library=…&tz=…
   &method=direct_stream&result=failed&client=Apple%20TV&title_kind=movie&title_id=…`). `useInsightsView` reads the shared
   part; Insights and Playback both use it. A title narrowing (from a sheet's "Play history") shows a note with
@@ -1159,6 +1169,10 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   nothing from `Libraries.css`.
 - Tables: pass `className="dt-flat"` to `DataTable` for the flat table with hairline rows and
   the card list at 1320px and below; page-specific cell rules go in the page's own CSS.
+- Phone table: for a long list that people scan (the download History and Blocklist), pass `phoneColumns` to `DataTable`.
+  On a phone the table then stays a table, not cards: a short header that sorts and 56px rows of two lines (`PhoneCell`)
+  with the date at the right. The whole row is the tap target (`onRowOpen` with `plainClickOpens`) and opens the details,
+  which hold what the row leaves out: the links, the other facts and the row's actions.
 - Phone rows: `DataTable` takes `onRowLongPress` (press and hold reports a row), `selecting` (the page is
   in select mode) and `plainClickOpens` (a click opens the row at any width unless select mode is on,
   when it toggles). Select mode is page state, entered by a long press or the toolbar's select-mode
@@ -1170,7 +1184,8 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   recent titles is `PosterStrip` (use `focusable` for keyboard navigation), and `PosterArt` is the shared
   tile frame also used by Home. A per-browser setting (view, folds, pins) is `useStored`.
 - A one-time tip on an element: `Spotlight` (`components/Spotlight.tsx`). It takes a stable `target` finder, a title and a
-  body, and calls `onClose` (`mark` also gives the target the keyboard-focus outline); keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
+  body, and calls `onClose` (`mark` also gives the target the keyboard-focus outline). On a
+  phone it scrolls the page so the card does not lie over the target, and gives a short page more room until it closes. Keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
 - Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`
   (the scrub lens for any bar of items, see above).
 
@@ -1183,7 +1198,7 @@ If a page needs a value that is not a token, add the token and document it in `T
 
 ## Behaviour that must match
 
-- Phone (≤860px): the table becomes cards, the toolbar's tools join the title row, tooltips
+- Phone (≤860px): the table becomes cards (or, with `phoneColumns`, short rows at 760px and below), the toolbar's tools join the title row, tooltips
   and dividers are gone, every label stays in the accessible name.
 - Wide (≥1321px): columns can outgrow the table, which scrolls sideways inside itself.
 - Menus open in a portal and flip upward near the bottom edge.
@@ -1195,11 +1210,20 @@ If a page needs a value that is not a token, add the token and document it in `T
 `WatchPartyWidget` sits in the Shell `actions` slot (and the Home top bar). Not in a room it lists rooms (a locked room asks for
 its code in place), takes a code, and says "Start a room from a title's page." On a phone the panel is a bottom sheet
 (`Drawer variant="bottom"`): each view hands its title, Back and Settings to the sheet's header (`SheetHeadContext`).
+**The phone drawer in a room** (`RoomSheet` in `WatchPartyViews.tsx`, `views/RoomHome.tsx`), from the top: the members on a panel with the
+"+ Invite" chip under the last one; what plays (the Now Playing card, also over the player, which the drawer covers; with Join while a title waits for this person) or, with no
+title, the note "No title yet" and who stopped the video, centred in the free space; the room clock; the queue at the foot.
+Settings is in the header. It opens a list laid out as More (`SettingsList`, `MoreGroup`): a row for each section, then Leave Room in
+the danger colour. A row opens a page with that section alone. Back and Escape go up one page (`Drawer` `onEscape`); the X, the
+backdrop and a drag down close the drawer. Going in puts the focus at the start of the page, going back puts it on the row or button
+that opened the page. A page comes in from the right, and from the left on the way back.
+**Leave Room** (`views/Exit.tsx`) is the one way out of a room, on every screen: the phone's settings list, the player's menu and the
+wide page. It opens one dialog. The host reads who becomes the host and chooses Leave or End room; everyone else, the acting host
+too, gets Leave and Cancel. Enter means Leave, never End room.
 Tests: `WatchPartyWidget.test.tsx`.
 On a wide window the header menu is information and one way to the Watch Party page (`views/Launcher.tsx`). Out of a room: up to three
 open rooms to read, then Open Watch Party. In a room: the host, what plays, who is here and who needs attention, then Open room. It
-does no room work: Create room, Join, Invite, Play or Pause, Leave and the settings are on the page. The phone sheet and the
-player's menu keep the full views.
+does no room work: Create room, Join, Invite, Play or Pause, Leave and the settings player's menu keep the full views.
 
 ### The Watch Party page on a wide window
 
@@ -1214,8 +1238,8 @@ and the rail takes the rest of the width, up to 460px (CSS only, from container 
 (`desk/People.tsx`: a row each with name and status, the host's actions on a row, then Invite) or, while Room settings is on (a
 toggle button, `aria-pressed`; the rail's close button turns it off), the room's settings in tabs (`desk/RoomPanel.tsx`): Room (the
 code, the name, Joining) and Playback (the playback rules, Waiting) for the host and the acting host, and Device (Smooth Catch-Up,
-Debug) for everyone. A member gets no setting they cannot change: they see Device alone, with no tabs. Leave room
-and End room stay at the rail's foot. The Watch Party page's setting labels and headers are Title Case ("Who Can Join", "Room
+Debug) for everyone. A member gets no setting they cannot change: they see Device alone, with no tabs. Leave Room
+stays at the rail's foot. The Watch Party page's setting labels and headers are Title Case ("Who Can Join", "Room
 Settings", "Queue"), not uppercase: an exception to the sentence case rule in `TOKENS.md`. **The queue** is a slim horizontal bar (`desk/QueueBar.tsx`) under the screen, and under Now playing on the phone page
 and in the in-room view. The cards share the row's width so that part of one more card
 shows past the last whole one, and the row fades out at its right edge: both say it scrolls. On the wide page the title that plays comes first, marked "Now playing" (the other two have their own
@@ -1233,23 +1257,25 @@ episode still, else the show's backdrop or poster), the status (three moving bar
 nothing with no title), the short title (`SPY x FAMILY · S1 E4`, or the room name with no title) and up to two avatars,
 then "+N" (an amber ring on Can't play or Being waited for). It is at most 300px wide. Longer text scrolls slowly to its end
 and back with faded edges; under reduced motion it is cut with an ellipsis and the full text is the tooltip. A phone
-shows the still and the status only. The full player keeps the plain icon button.
+shows the still and the status only. The full player keeps the plain icon button out of a room. In a room its chip shows the faces and
+one mark (`RoomStateIcon.tsx`): play while the room plays, pause while it does not (the bars pulse while the room waits for a member,
+and are dim with no title or after the end). The two halves of the triangle become the two bars. The chip's name says the state. It
+opens the panel and is not a play button; while the panel is open it is lit.
 
 When the room starts a title that this device does not show, a join notice drops down from the pill: "<host> started
 <Title>", Join and Not now (`WatchPartyBridge`). The pill then has an amber edge, the same text and a Join button, until the
 person joins or the title changes. The player opens or switches by itself only for the host or acting host, for a device
 that already shows the room's player, for the first title after a join or a resume, and on the wide Watch Party page (its screen).
 
-The panel in a room has no header. A Now Playing card comes first: the still, "Now playing · Paused", the show,
+The player's menu on a wide window has no header. A Now Playing card comes first: the still, "Now playing · Paused", the show,
 "S1 · E4 · <episode title>", a progress bar with the time played and the time left, and Open player (the whole card
 opens it). With no title: an empty frame, "No title yet", and "<host> picks what to watch." (the host reads "Play any
 title to watch it here."), with "<name> stopped the video" after a stop. Then the members (a status dot on the avatar:
 green in sync, grey idle or offline, amber for attention; the mark on the right). For the host and the acting host
 each member they may act on is one button that opens a menu: Make host (the host), Make acting host (the acting host,
 not for the host) and Remove from room (danger colour, asks first; the acting host cannot remove the host). Other
-people's rows do nothing. Then an icon row: Invite on the left,
-Leave and End room (host only, in the danger colour) on the right. Settings (the shared `SlidersIcon`, as every settings
-button) is an icon at the top right of the card for the host and acting host. Room settings is a grouped list
+people's rows do nothing. Then an icon row: Invite on the left, Settings (the shared `SlidersIcon`, as every settings
+button) in the middle, Leave Room on the right. Room settings is a grouped list
 (`SettingGroup`, `SettingValueRow`, `SettingSwitchRow`, `SettingStepperRow` in shared) in three sections: Room (the name,
 then Joining: Who Can Join, Member Limit as a stepper, 2 to 16), Playback (Who Controls Playback, When Someone Stalls, Play
 the next episode, Who Can Add Titles, then Waiting: Wait for Slow Members, 3, 5, 10, 20 or 30 s) and Device (Smooth
@@ -1289,6 +1315,8 @@ change. The admin portal keeps its own frame.
 - **Shell pages** (Library, Search, Shortcuts, Preferences) pass the chrome through `Shell`'s `phone` prop. The Shell then
   hides its own header and side rail at 760px and below. Home, a title, More and Watch Party render
   `WindowPhoneChrome` through `TopBar`.
+- **The account button** opens More over the page, from the right. On a page under More (`more/*`, `preferences/*`,
+  `admin/*`) More is the way back, so that page slides out to the right instead.
 - **More** (`#/more`, phone only; wider screens go to Home): a profile card, then the preference pages, System (admins),
   Watch Party (opens `#/watch-party`), and Sign out last in the danger colour. The list, rows and card are the shared
   `MoreScreen`, `ProfileCard` and `MoreGroup` (`packages/shared/src/components/MoreList.tsx`). The admin portal's More
@@ -1304,7 +1332,7 @@ change. The admin portal keeps its own frame.
   Play or Resume (40px, as wide as its label) and the round Details and More actions, 8px apart. Pages change by
   swiping (`home/heroSwipe.ts`: a quarter of the width or a fast flick turns the page; a rubber band at the ends) and
   turn by themselves every 8 seconds on the same track (paused while a finger is down, off under reduced motion, where
-  a turn is instant). A bar per page shows where you are. No arrows. A poster tap opens its title at once.
+  a turn is instant). A bar per page shows where you are. No arrows. A tap on the overview opens all of it (up to 45% of the screen and never under the top bar, then it scrolls); while it is open, a blurred and darkened copy of the picture fades in over it, so the text reads at 4.5:1 or more on any picture. A tap on the picture or on empty space of the current page opens its title (the name link stretches over the page; the overview, Play, Details and the name keep their own action; off while the track is dragged or turns). A poster tap opens its title at once.
 - **Title page as a sheet** (`title/TitleSheet.tsx`): `#/title/:id` is a near full-height bottom sheet (`Drawer
   variant="bottom" head="float"`) over the page it was opened from. That page keeps rendering underneath
   (App.tsx renders the routes at the background location: the last page that was not a title in this visit), so
@@ -1333,8 +1361,9 @@ change. The admin portal keeps its own frame.
   busy until moss answers (it can take minutes).
 - **Request card** (`search/RequestCard.tsx`): a film or series that no library holds opens it, from the Search page or
   the header's search, with no change of page. It has the layout of the episode details (art, title, facts and actions
-  at the top, then the overview, facts, seasons, cast, crew and links) in a narrower panel: a modal, or a bottom sheet
-  on a phone. The stored row (`GET /metadata/{id}`) shows at once. The backdrop, cast and seasons come from
+  at the top, then the overview, cast, key crew, seasons, facts with the links, and the whole crew folded) in a narrower
+  panel: a modal, or a bottom sheet on a phone. The order is the same at every width; a wide panel puts the facts beside
+  the first four. A skeleton as tall as the cast's row holds its place. The stored row (`GET /metadata/{id}`) shows at once. The backdrop, cast and seasons come from
   `GET /metadata/{id}/details`, which asks the provider; when that fails the card says so and stays usable. The
   actions follow the state: in your library (Open), requested (the status), or not requested (Quick request and
   Request…). Quick request sends only `metadata_id`. `#/discover/:id` is a link to the card: it opens over the Search
@@ -1363,8 +1392,10 @@ change. The admin portal keeps its own frame.
   the episodes again, and the new row says "Added just now" for this session. In the table view (administrators), the season chips
   show "held of aired" with a small bar, and a check when the season is complete, and the count reads "18 of 24 in the
   library · 2 on the way" (unaired episodes are not counted). Phone: the row has a status line and a bar, and a ring on the still while it
-  downloads or imports; the episode sheet has the progress button across the width, then the labelled actions (Other
-  release, Cancel, Downloads, More) and a compact card.
+  downloads or imports; the episode sheet (and a film's header) has the status pill across the width (Search now or Approve
+  when an administrator must act), then the labelled actions (Pause, Other release, Cancel, Downloads, More) and a two-line
+  summary. The pill and the summary open the status in a bottom sheet on top (`title/EpisodeStatus.tsx`, the content of the
+  wide screen's status dialog): the stages, the release, then the actions.
 - **Library tab**: the libraries as a grouped list (the servers first when there are several). A library page has a
   three-column poster grid and one Sort and filter chip that opens a bottom sheet.
 - **Bottom sheets**: `Drawer variant="bottom"`, which always opens to just under the top safe area (every bottom sheet is as tall as the title sheet). A grab bar, then a header
@@ -1376,7 +1407,9 @@ change. The admin portal keeps its own frame.
   width it fills the free height under the content above it, down to the tab strip, and centres the message there
   with no scroll. Admin lists and the client's Home and Library use it (the admin keeps its wide-screen looks through
   the `empty`, `live-none` and `acq-empty` classes).
-- **Watch Party** (`#/watch-party`): the page form of the Watch Party panel, built from the same pieces in `WatchPartyViews.tsx`.
+- **Watch Party** (`#/watch-party`): the page form of the Watch Party drawer, from the same parts (`views/RoomHome.tsx`,
+  `SettingsList`). In a room: the room's name with Settings at the right end of its row, what plays, the members with "+ Invite",
+  then the queue at the foot. Invite and Room Settings (a list, a page for each section, then Leave Room) are pages of their own.
 - **Player at phone width**: the Watch Party button opens the same bottom sheet as elsewhere, over the player. The cast
   button (AirPlay on Safari, else Cast) sits at the top right on the row of Back and the title, only when a screen is
   found, and shows and hides with the other controls; the bottom row does not have it. Full screen uses the element
@@ -1388,8 +1421,7 @@ change. The admin portal keeps its own frame.
   Advanced as a gear at the end of the heading row that opens a bottom sheet (a dot while a filter is set).
 - **Admin portal at phone width**: the header is the shared `PhoneTopBar` (`packages/shared/src/shell/PhoneTopBar.tsx`,
   through `Shell`'s `phoneBar` prop): the mark goes back to the app, the field opens the app's Search, and the right slot
-  is the Downloads button (the download queue in a bottom sheet, with Remove and See all). The client fills the slot
-  with the Watch Party button through `PhoneBarActions`. The tab bar is Dashboard and More; a page opened from More becomes a
+  has the app's own buttons (Watch Party and the account), given through `PhoneBarActions`. The tab bar is Dashboard and More; a page opened from More becomes a
   middle tab until the portal is left. More is the shared More list built from `NAV_GROUPS`.
 - **Admin page headers at phone width**: header controls sit on the title row at the right; the section's settings
   button (`SectionGear`, the same `SlidersIcon` as the wide Settings button) is last. A section's other pages are one

@@ -1,8 +1,8 @@
 // The title's information modal: a film or series that no library holds (from a search result, the header's Search or
 // `#/discover/:id`), or one a library holds (a search result in a library, the title page's clearart and its Get Info).
 // It is laid out as a request site's title page: the backdrop behind the top, the poster with the title, the seasons
-// and genres and the request buttons beside it; under them the overview, the key crew, the cast and the seasons, and a
-// table of facts with links out at the side. The panel takes the poster's colour. The stored row
+// and genres and the request buttons beside it; under them the overview, the cast, the key crew and the seasons, a table
+// of facts with links out (at the side when the panel is wide), and the whole crew folded. The panel takes the poster's colour. The stored row
 // shows at once; what the provider says beyond it (the backdrop, the cast, the seasons) fills in when it arrives. A
 // title that is not requested has two actions: Quick request (only `metadata_id`, so moss takes every default and
 // searches now) and Request…, which opens the Request dialog. Neither waits for the provider. The buttons follow the
@@ -11,7 +11,7 @@
 import { useEffect, useState, type CSSProperties } from 'react'
 import { Link } from 'react-router'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Drawer, HeroActions, HeroButton, getConfig, imageWidthFor, posterSrc, titleDetailsQuery, titleMetadataQuery, usePhoneLayout, type SearchHit, type components } from '@kow/shared'
+import { Drawer, HeroActions, HeroButton, getConfig, imageWidthFor, posterSrc, SkeletonBar, titleDetailsQuery, titleMetadataQuery, usePhoneLayout, type SearchHit, type components } from '@kow/shared'
 import { CrewFolds, EpisodeFacts, Fold } from '../title/EpisodeFacts'
 import { heroSrc } from '../title/titleImages'
 import { usePosterTintState } from '../title/posterTint'
@@ -104,6 +104,20 @@ function useLoaded(src: string | undefined): { src?: string; done: boolean } {
 /** How long the band waits for its pictures and tint before it shows what it has (ms). */
 const ART_WAIT = 1000
 
+/** The cast strip before it comes: the strip's own boxes, so it has the strip's height at every width. */
+function CastSkeleton({ what }: { what: string }) {
+  return (
+    <div className="ef" aria-busy="true" aria-label={`Loading ${what} details`}>
+      <div className="ef-sec ef-strip-sec" aria-hidden="true">
+        <h4><SkeletonBar width="36px" /></h4>
+        <ul className="ef-strip rqc-cast-sk">
+          {Array.from({ length: 7 }, (_, i) => <li key={i}><i className="avatar-disc" /><b><SkeletonBar width="70%" /></b><span><SkeletonBar width="50%" /></span></li>)}
+        </ul>
+      </div>
+    </div>
+  )
+}
+
 function Seasons({ seasons }: { seasons: Season[] }) {
   const list = (
     <ul className="rqc-seasons">
@@ -178,6 +192,9 @@ export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
   const line = [t?.content_rating, length ?? (series ? 'Series' : 'Movie'), genres].filter(Boolean)
   const facts = t ? titleFacts(t) : []
   const crew = keyCrew(details.data?.crew)
+  const what = series ? 'series' : 'movie'
+  // With a crew but no cast there is nothing to show in the cast's place. With neither, a note says so.
+  const people = details.data && (details.data.cast.length > 0 || details.data.crew.length === 0)
 
   const imdb = details.data?.external_ids.imdb
   const tmdb = details.data?.external_ids.tmdb ?? (t?.provider === 'tmdb' ? t.provider_id : undefined)
@@ -230,20 +247,26 @@ export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
             <p className="rqc-state" data-state={state} role="status">{stateText}</p>
           </div>
         </div>
-        {/* Two columns when the panel is wide: the overview, the crew and the seasons, the facts beside them; the cast under
-            both, across the whole width. One column on a phone, the facts under the overview. */}
+        {/* One order for every width: the overview, the cast, the key crew, the seasons, the facts, the whole crew. A wide
+            panel puts the facts beside the first four; the crew is under both. */}
         <div className="rqc-body">
-          <div className="rqc-about">
-            {(t?.tagline || t?.overview) && <h4 className="rqc-h">Overview</h4>}
-            {t?.tagline && <p className="rqc-tagline">{t.tagline}</p>}
-            {t?.overview && <p className="rqc-overview">{t.overview}</p>}
-            {details.isError && <p className="ef-none rqc-error" role="alert">More details could not be loaded.</p>}
+          <div className="rqc-main">
+            {(t?.tagline || t?.overview || details.isError) && (
+              <div>
+                {(t?.tagline || t?.overview) && <h4 className="rqc-h">Overview</h4>}
+                {t?.tagline && <p className="rqc-tagline">{t.tagline}</p>}
+                {t?.overview && <p className="rqc-overview">{t.overview}</p>}
+                {details.isError && <p className="ef-none rqc-error" role="alert">More details could not be loaded.</p>}
+              </div>
+            )}
+            {!detailsSettled ? <CastSkeleton what={what} /> : people && (
+              <EpisodeFacts credits={details.data} what={what} pending={false} links={[]} makers={false} crew={false} />
+            )}
             {crew.length > 0 && (
               <dl className="rqc-crew" aria-label="Key crew">
                 {crew.map(([job, names]) => <div key={job}><dt>{job}</dt><dd>{names}</dd></div>)}
               </dl>
             )}
-            <CrewFolds credits={details.data} />
             {seasons.length > 0 && <Seasons seasons={seasons} />}
           </div>
           {(facts.length > 0 || links.length > 0) && (
@@ -256,9 +279,7 @@ export function RequestCard({ hit, libraryItem, canOpen = true, onClose }: {
               </div>
             </div>
           )}
-          <div className="rqc-people">
-            <EpisodeFacts credits={details.data} what={series ? 'series' : 'movie'} pending={details.isPending} links={[]} makers={false} crew={false} />
-          </div>
+          <CrewFolds credits={details.data} />
         </div>
       </div>
     </Drawer>

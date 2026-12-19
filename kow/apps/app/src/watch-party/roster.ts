@@ -28,14 +28,16 @@ export function hostOf(room: Room, members: Member[]): Member | undefined {
   return all.find((m) => m.connected) ?? all[0]
 }
 
-/** Who takes the host role if the host leaves: the acting host, else the member who joined first (the list is in join order). */
+/** Who takes the host role if the host leaves, as moss picks them: the acting host, else the member with their own access to the
+    title who joined first (the list is in join order), a connected one before the others. Nobody: the room closes. */
 export function successor(room: Room, members: Member[], me: Member | undefined): Member | undefined {
-  const others = members.filter((m) => !me || m.user_id !== me.user_id)
-  return others.find((m) => isActing(room, m)) ?? others[0]
+  const others = members.filter((m) => !me || !sameId(m.user_id, me.user_id))
+  const owners = others.filter((m) => m.own_access)
+  return others.find((m) => isActing(room, m)) ?? owners.find((m) => m.connected) ?? owners[0]
 }
 
 /** For this member leaving the room: whether they are its host, and who becomes host then (none when they are not the host,
-    or are alone in the room). */
+    or when nobody else can be: the room then closes). */
 export function leaveHandover(room: Room, members: Member[], memberId: Id | null): { imHost: boolean; heir: Member | undefined } {
   const me = findMe(members, memberId)
   const imHost = !!me && isHost(room, me)

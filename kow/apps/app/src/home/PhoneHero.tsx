@@ -109,6 +109,9 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
   const skip = current ? undefined : -1
   // The overview shows two lines; a tap opens the whole text and a second tap closes it. A page that slides away closes.
   const [open, setOpen] = useState(false)
+  // The blurred copy of the picture is added on the first open and then stays, so it can also fade out.
+  const [calm, setCalm] = useState(false)
+  if (open && !calm) setCalm(true)
   const [wasCurrent, setWasCurrent] = useState(current)
   if (current !== wasCurrent) {
     setWasCurrent(current)
@@ -116,10 +119,15 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
   }
   useEffect(() => { if (current) onReading(open) }, [current, open, onReading])
   return (
-    <div className="ph-page" data-current={current || undefined} data-wrap={wrap || undefined} aria-hidden={!current || undefined}>
+    <div className="ph-page" data-current={current || undefined} data-wrap={wrap || undefined} data-reading={open || undefined} aria-hidden={!current || undefined}>
       {/* The frame stays put and carries the fade into the ground; only the picture inside it moves with the scroll, so
           the bottom never shows an edge (as on the title sheet). */}
-      <div className="ph-art" aria-hidden="true"><div className="ph-pic" style={{ backgroundImage: backdrop }} /><div className="ph-scrim" /></div>
+      <div className="ph-art" aria-hidden="true">
+        <div className="ph-pic" style={{ backgroundImage: backdrop }}>
+          {calm && <div className="ph-calm"><div className="ph-calm-img" style={{ backgroundImage: backdrop }} /></div>}
+        </div>
+        <div className="ph-scrim" />
+      </div>
       <div className="ph-copy">
         <Link className="ph-name" to={`/title/${t.id}`} tabIndex={skip}>
           <h1 className="ph-name-box">

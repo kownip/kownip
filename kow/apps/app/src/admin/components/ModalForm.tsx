@@ -6,7 +6,8 @@ import './ModalForm.css'
     fields, two columns where the group is wide enough. Put `className="mform"` on the form. A FormRow with
     `stacked` fits in a group too. */
 
-/** A titled group of fields. `lead` is a short line under the title. With `fold`, the title is a button that
+/** A titled group of fields. It is a `div`, not a `fieldset`: Safari leaves out the grid gap between a `fieldset`'s
+    `legend` and its body, so the title ran into the text under it. `lead` is a short line under the title. With `fold`, the title is a button that
     shows and hides the group (for settings most people leave alone). `columns` is the grid on a wide dialog. */
 export function FormGroup({ title, lead, error, fold, columns = 2, children }: {
   title: string
@@ -17,6 +18,7 @@ export function FormGroup({ title, lead, error, fold, columns = 2, children }: {
   columns?: 1 | 2 | 3
   children: ReactNode
 }) {
+  const titleId = useId()
   const body = (
     <div className="mform-body">
       {lead && <p className="mform-lead">{lead}</p>}
@@ -26,19 +28,19 @@ export function FormGroup({ title, lead, error, fold, columns = 2, children }: {
   )
   if (!fold) {
     return (
-      <fieldset className="mform-group">
-        <legend className="mform-title">{title}</legend>
+      <div role="group" aria-labelledby={titleId} className="mform-group">
+        <div id={titleId} className="mform-title">{title}</div>
         {body}
-      </fieldset>
+      </div>
     )
   }
   return (
-    <fieldset className="mform-group" data-folded={fold.open ? undefined : ''}>
-      <legend className="mform-title">
+    <div role="group" aria-label={title} className="mform-group" data-folded={fold.open ? undefined : ''}>
+      <div className="mform-title">
         <FoldToggle open={fold.open} label={`${fold.open ? 'Hide' : 'Show'} ${title.toLowerCase()}`} onToggle={fold.onToggle}>{title}</FoldToggle>
-      </legend>
+      </div>
       <Collapse open={fold.open}><div className="mform-fold">{body}</div></Collapse>
-    </fieldset>
+    </div>
   )
 }
 

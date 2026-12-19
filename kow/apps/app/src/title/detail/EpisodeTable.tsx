@@ -26,8 +26,9 @@ const OFF_TIP: Record<MonitorOff, string> = {
 const SUBS_SHOWN = 3
 
 /** The compact episode list, for an administrator's work on many episodes at once. One line per episode (two on a
-    phone). A click anywhere on a line marks it, shift marks a range, and a double click opens the details. The number
-    turns into a check box on hover, and every number shows its box while any episode is marked. The Status column says
+    phone). A click anywhere on a line marks it, shift marks a range, and a double click opens the details (its two clicks
+    mark and unmark the line first, so the marks end as they were). A tap does the same: the row has no hover look on a touch
+    screen, so the first tap is a click, not a hover. The number turns into a check box on hover, and every number shows its box while any episode is marked. The Status column says
     where the episode is (EpisodeState.tsx): its quality when it is here, a download or search that runs, not aired,
     missing (search wants it), or a dash (search does not). The Monitored column has a filled bookmark for an episode that
     search wants and a crossed one for an episode it leaves out; a click turns it over. The column after it has a Search

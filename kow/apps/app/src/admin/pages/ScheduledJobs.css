@@ -1,28 +1,44 @@
 :where(html[data-app="admin"]) {
-/* The timers on the Scheduled page. A row: what it is and how often, when it ran and runs next, then "Run now". */
-.scheduled-jobs { display: grid; gap: 12px; min-width: 0; }
+/* The timers on the Scheduled page: a flat table on the page. A row: what it is, how often, when it ran and runs next, then
+   the Run now button. The header and the rows share one set of columns. */
+.scheduled-jobs { --sj-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 4fr) minmax(0, 4fr) var(--control-height); min-width: 0; }
 .scheduled-jobs .sj-none { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
-.scheduled-jobs .sj-panel { padding: 4px 18px; }
-.scheduled-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; }
-.scheduled-jobs .sj-row + .sj-row { border-top: 1px solid var(--surface-line); }
-.scheduled-jobs .sj-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 104px; align-items: center; gap: 4px 24px; padding: 12px 0; }
-.scheduled-jobs .sj-what { display: grid; gap: 2px; min-width: 0; }
-.scheduled-jobs .sj-name { overflow-wrap: anywhere; }
-.scheduled-jobs .sj-often { color: var(--faint); font-size: var(--fs-sm); }
-/* The interval of a schedule that can be changed here: text that is a button, with a dotted line as its cue. */
-.scheduled-jobs .sj-change { justify-self: start; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 3px; transition: color var(--dur-fast) var(--ease-soft); }
+.scheduled-jobs ul { list-style: none; margin: 0; padding: 0; }
+.scheduled-jobs .sj-head { display: grid; grid-template-columns: var(--sj-columns); gap: 0 var(--space-md); padding: 0 var(--gap) var(--space-2xs); border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: var(--fs-xs); }
+.scheduled-jobs .sj-row { display: grid; grid-template-columns: var(--sj-columns); align-items: center; gap: 4px var(--space-md); min-height: var(--row-h-dense); padding: var(--space-2xs) var(--gap); border-radius: var(--radius-item); transition: background-color var(--dur-fast) var(--ease-soft); }
+.scheduled-jobs .sj-row + .sj-row { border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
+.scheduled-jobs .sj-row:hover { background: var(--glass-row-hover); }
+/* The boxes that group a row's cells on a phone let go of them here, so each cell takes a column. */
+.scheduled-jobs :is(.sj-what, .sj-times) { display: contents; }
+.scheduled-jobs .sj-name { min-width: 0; font-size: var(--fs-md); font-weight: 500; overflow-wrap: anywhere; }
+.scheduled-jobs .sj-often { min-width: 0; color: var(--muted); font-size: var(--fs-sm); }
+/* The interval of a schedule that can be changed here: its words and a pencil. The ::before makes it easier to tap. */
+.scheduled-jobs .sj-change { position: relative; display: inline-flex; align-items: center; justify-self: start; gap: 6px; max-width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: var(--fs-sm); text-align: left; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }
+.scheduled-jobs .sj-change::before { content: ""; position: absolute; inset: -8px; }
+.scheduled-jobs .sj-change svg { flex: none; width: 14px; height: 14px; color: var(--faint); }
 .scheduled-jobs .sj-change:hover { color: var(--text); }
-.scheduled-jobs .sj-times { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-.scheduled-jobs .sj-times dt { color: var(--faint); }
-.scheduled-jobs .sj-times dd { margin: 0; overflow-wrap: anywhere; }
-.scheduled-jobs .sj-run { justify-self: end; }
+.scheduled-jobs .sj-change:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
+.scheduled-jobs .sj-times > div { min-width: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.scheduled-jobs .sj-times dt { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.scheduled-jobs .sj-times dd { margin: 0; color: var(--muted); overflow-wrap: anywhere; }
+.scheduled-jobs .sj-run { grid-column: -2; width: var(--control-height); height: var(--control-height); margin: 0; border-radius: 50%; }
+.scheduled-jobs .sj-run svg { width: 16px; height: 16px; }
+.scheduled-jobs .sj-run:disabled { opacity: .45; }
 .scheduled-jobs .sj-result { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-sm); color: var(--muted); }
 .scheduled-jobs .sj-result a { color: var(--text); }
 .scheduled-jobs .sj-error { color: var(--pill-negative-ink); }
+/* Narrow: three short lines (the name, how often, the times) with the button beside them. */
 @media (max-width: 860px) {
-  .scheduled-jobs .sj-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .scheduled-jobs .sj-times { grid-column: 1 / -1; grid-row: 2; }
-  .scheduled-jobs .sj-run { grid-row: 1; grid-column: 2; }
+  .scheduled-jobs .sj-head { display: none; }
+  .scheduled-jobs .sj-row { grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--space-md); padding: 10px 0; border-radius: 0; }
+  .scheduled-jobs .sj-row:hover { background: none; }
+  .scheduled-jobs .sj-what { display: grid; justify-items: start; min-width: 0; }
+  .scheduled-jobs .sj-name { line-height: 22px; }
+  .scheduled-jobs .sj-often { font-size: var(--fs-xs); line-height: 18px; }
+  .scheduled-jobs .sj-times { display: flex; flex-wrap: wrap; grid-row: 2; gap: 0 12px; margin: 0; }
+  .scheduled-jobs .sj-times > div { display: flex; gap: 4px; font-size: var(--fs-xs); line-height: 18px; }
+  .scheduled-jobs .sj-times dt { position: static; width: auto; height: auto; clip-path: none; color: var(--faint); }
+  .scheduled-jobs .sj-run { grid-row: 1 / span 2; grid-column: 2; }
 }
 /* The dialog is outside the list, in the overlay layer. */
 .schedule-edit-modal { --modal-w: var(--modal-w-form); }

@@ -1,25 +1,30 @@
 import { useMemo, useState, type ReactNode } from 'react'
-import { CalendarIcon, ChevronIcon, Drawer, FilterIcon, Menu, Select, TextInput, type MenuEntry } from '@kow/shared'
+import { CalendarIcon, ChevronIcon, Drawer, FilterIcon, Menu, RefreshIcon, ResetIcon, Select, TextInput, usePhoneLayout, type MenuEntry } from '@kow/shared'
+import { useRefreshInsights } from '../../api/queries/insights'
 import { useLibraries } from '../../api/queries/libraries'
 import { useUsers } from '../../api/queries/users'
-import { RANGES, RANGE_MENU_LABEL, dateText, momentText, parseDay, zoneChoices, zoneName, zonePlace } from './insightsModel'
+import { RANGES, RANGE_MENU_LABEL, dateText, momentText, parseDay, rangeShort, zoneChoices, zoneName, zonePlace } from './insightsModel'
 import type { InsightsView } from './useInsightsView'
 
 /** One choice of a filter menu, ticked when it is the current one. */
 export const choice = (label: string, checked: boolean, onSelect: () => void): MenuEntry => ({ label, checked, onSelect })
 
-/** "Nov 1 – Nov 30, 2026" for the days of a Custom range. */
+/** "Nov 1 – Nov 30, 2026" for the days of a Custom range; the first day has its year too when the years differ. */
 function daysLabel(from: string, to: string) {
   const day = (d: string) => new Date(`${d}T12:00:00Z`)
   const short = (d: string) => day(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', timeZone: 'UTC' })
-  return from === to ? dateText(day(from).toISOString(), 'UTC') : `${short(from)} – ${dateText(day(to).toISOString(), 'UTC')}`
+  const full = (d: string) => dateText(day(d).toISOString(), 'UTC')
+  if (from === to) return full(from)
+  return `${from.slice(0, 4) === to.slice(0, 4) ? short(from) : full(from)} – ${full(to)}`
 }
 
 /** The range of the page, in the page header: one button that names the range ("Last 30 days"), and a menu with the
     presets, Custom range, and the time zone that cuts the days. The menu's foot says which moments the range covers.
+    On a phone the button is the calendar and the short form ("30d"); its name still says the range in full.
     A Custom range and a time zone outside the menu's short list are set in `RangeDetails`, next to the header. */
-export function RangeMenu({ view }: { view: InsightsView }) {
+function RangeMenu({ view }: { view: InsightsView }) {
   const { range, chooseRange, fromDay, toDay, tz, browser, set, filters, setZonePicker } = view
+  const phone = usePhoneLayout()
   const label = range === 'custom' ? daysLabel(fromDay, toDay) : RANGE_MENU_LABEL[range]
   const short = range === '24h' ? (iso: string) => momentText(iso, tz) : (iso: string) => dateText(iso, tz)
   const covers = `${filters.from ? short(filters.from) : 'The start'} to ${filters.to ? short(filters.to) : 'now'}`
@@ -37,13 +42,14 @@ export function RangeMenu({ view }: { view: InsightsView }) {
       label="Range and time zone"
       selection="single"
       items={items}
-      triggerClassName="btn ins-range"
+      triggerClassName={phone ? 'icon-btn ins-range-short' : 'btn ins-range'}
+      triggerMaterial={phone ? 'control' : undefined}
       triggerLabel={`Range: ${label}, days cut in the ${zonePlace(tz)} time zone`}
       footer={`${covers}, ${zonePlace(tz)} time`}
     >
       <CalendarIcon />
-      <span className="ins-range-label">{label}</span>
-      <ChevronIcon className="ins-range-chevron" />
+      <span>{phone ? rangeShort(range, fromDay, toDay) : label}</span>
+      {!phone && <ChevronIcon className="ins-range-chevron" />}
     </Menu>
   )
 }
@@ -85,8 +91,9 @@ export function RangeDetails({ view }: { view: InsightsView }) {
 
 /** The filters that slice the data: Library and User, then the page's own (`children`). On a wide page they sit in a
     row (at the end of the Insights tab line, or under the Playback header). On a phone (`sheet`) they are one Filters
-    button with the number of filters set (`active` counts the page's own), which opens a bottom sheet. */
-export function ScopeFilters({ view, sheet = false, active = 0, children }: { view: InsightsView; sheet?: boolean; active?: number; children?: ReactNode }) {
+    icon button with the number of filters set (`active` counts the page's own), which opens a bottom sheet. The sheet
+    ends with the reset of the whole view while `filtered`. */
+export function ScopeFilters({ view, sheet = false, active = 0, filtered = false, children }: { view: InsightsView; sheet?: boolean; active?: number; filtered?: boolean; children?: ReactNode }) {
   const { set, libraryId, userId } = view
   const [open, setOpen] = useState(false)
   const libraries = useLibraries().data?.items ?? []
@@ -119,14 +126,88 @@ export function ScopeFilters({ view, sheet = false, active = 0, children }: { vi
   const count = (libraryId ? 1 : 0) + (userId ? 1 : 0) + active
   return (
     <>
-      <button type="button" className="btn" aria-haspopup="dialog" onClick={() => setOpen(true)}>
-        <FilterIcon />Filters{count > 0 && <span className="ins-filter-count" aria-label={`, ${count} set`}>{count}</span>}
+      <button
+        type="button"
+        className="icon-btn ins-filters"
+        data-material="control"
+        aria-haspopup="dialog"
+        aria-label={count > 0 ? `Filters, ${count} set` : 'Filters'}
+        title="Filters"
+        onClick={() => setOpen(true)}
+      >
+        <FilterIcon />
+        {count > 0 && <span className="ins-filter-count" aria-hidden="true">{count}</span>}
       </button>
       {open && (
         <Drawer variant="bottom" title="Filters" onClose={() => setOpen(false)}>
           <div className="ins-scope-sheet" role="group" aria-label="Filters">{selects}</div>
+          {filtered && (
+            <button type="button" className="btn ins-sheet-reset" onClick={() => { view.reset(); setOpen(false) }}>
+              <ResetIcon />Reset range and filters
+            </button>
+          )}
         </Drawer>
       )}
     </>
+  )
+}
+
+/** Reads the page's figures again. "Refreshing…" answers the press; a page that loads by itself (a new range) only dims
+    its figures. On a phone it is the arrow alone, which turns. */
+function RefreshButton() {
+  const phone = usePhoneLayout()
+  const { refresh, fetching } = useRefreshInsights()
+  const [refreshing, setRefreshing] = useState(false)
+  const label = refreshing ? 'Refreshing…' : 'Refresh'
+  return (
+    <button
+      type="button"
+      className={phone ? 'icon-btn ins-refresh' : 'btn ins-refresh'}
+      data-material={phone ? 'control' : undefined}
+      aria-label={phone ? label : undefined}
+      title={phone ? label : undefined}
+      disabled={refreshing || fetching}
+      aria-busy={refreshing || undefined}
+      onClick={() => {
+        setRefreshing(true)
+        void refresh().finally(() => setRefreshing(false))
+      }}
+    >
+      <RefreshIcon />{!phone && label}
+    </button>
+  )
+}
+
+interface ViewActionsProps {
+  view: InsightsView
+  /** True while the range or a filter differs from its default, so there is something to reset. */
+  filtered: boolean
+  /** False on Insights' Live tab: live data has no range and no filters. */
+  ranged?: boolean
+  /** The page's own filters, and how many of them are set. The page draws them itself on a wide screen. */
+  filters?: ReactNode
+  active?: number
+  /** The page's own buttons, before the range and after Refresh. */
+  start?: ReactNode
+  end?: ReactNode
+}
+
+/** The controls in the header of Insights and Playback. On a wide page: labelled buttons. On a phone: one row of icon
+    buttons at the right of the title, where Reset is in the Filters sheet, so the row keeps its width. */
+export function ViewActions({ view, filtered, ranged = true, filters, active, start, end }: ViewActionsProps) {
+  const phone = usePhoneLayout()
+  return (
+    <div className={phone ? 'ins-phone-actions' : 'kow-page-actions ins-actions'}>
+      {ranged && filtered && !phone && (
+        <button type="button" className="btn ghost" onClick={view.reset}>
+          <ResetIcon />Reset
+        </button>
+      )}
+      {start}
+      {ranged && <RangeMenu view={view} />}
+      {ranged && phone && <ScopeFilters view={view} sheet active={active} filtered={filtered}>{filters}</ScopeFilters>}
+      <RefreshButton />
+      {end}
+    </div>
   )
 }

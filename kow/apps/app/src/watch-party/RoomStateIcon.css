@@ -1,0 +1,12 @@
+/* The play and pause mark (RoomStateIcon.tsx): two layers, each cut to four points, so a change of state moves the points. Safari
+   animates `clip-path`, but not the `d` of a path. Under reduced motion the shapes swap at once. */
+.wp-state-icon { position: relative; display: block; flex: none; width: 16px; height: 16px; transition: opacity var(--dur-fast) var(--ease-soft); }
+.wp-state-icon:is([data-phase="idle"], [data-phase="ended"]) { opacity: 0.45; }
+.wp-state-icon i { position: absolute; inset: 0; background: currentColor; transition: clip-path var(--dur-slow) var(--ease-elastic); }
+.wp-state-icon i:nth-child(1) { clip-path: polygon(20% 14%, 42% 14%, 42% 86%, 20% 86%); }
+.wp-state-icon i:nth-child(2) { clip-path: polygon(58% 14%, 80% 14%, 80% 86%, 58% 86%); }
+/* The halves overlap by a hair, so no line shows between them. */
+.wp-state-icon[data-phase="playing"] i:nth-child(1) { clip-path: polygon(20% 10%, 54% 30%, 54% 70%, 20% 90%); }
+.wp-state-icon[data-phase="playing"] i:nth-child(2) { clip-path: polygon(52% 28.8%, 88% 50%, 88% 50%, 52% 71.2%); }
+.wp-state-icon[data-phase="waiting"] i { animation: wp-state-wait var(--dur-loop) var(--ease-in-out) infinite alternate; --reduced-animation: var(--reduced-pulse); }
+@keyframes wp-state-wait { to { opacity: 0.35; } }

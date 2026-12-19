@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { Avatar, ConfirmDialog, CrownIcon, Menu } from '@kow/shared'
+import { AddIcon, Avatar, ConfirmDialog, CrownIcon, Menu } from '@kow/shared'
 import { isActing, isHost, isHostLike, findMe, markOf, MARK_LABEL, sameId, type MarkKind } from '../roster'
 import type { Member } from '../protocol'
 import { useWatchParty } from '../useWatchParty'
@@ -58,16 +58,26 @@ export function useMemberMenu(): { actionsFor: (m: Member) => MemberAction[]; co
 }
 
 /** The members, each row with its menu for the host or acting host. Remove from room asks first. */
-export function MemberList({ className, panel }: { className?: string; panel?: boolean }) {
+export function MemberList() {
   const watchParty = useWatchParty()!
   const { actionsFor, confirm } = useMemberMenu()
   return (
     <>
-      <ul className={['wp-members', className].filter(Boolean).join(' ')} aria-label="Members" data-material={panel ? 'panel' : undefined}>
+      <ul className="wp-members" aria-label="Members">
         {watchParty.members.map((m) => <MemberRow key={String(m.id)} m={m} actions={actionsFor(m)} />)}
       </ul>
       {confirm}
     </>
+  )
+}
+
+/** The people on a phone: the members on one panel, with the Invite chip under the last one. */
+export function RoomPeople({ onInvite }: { onInvite: () => void }) {
+  return (
+    <div className="wp-folk" data-material="panel">
+      <MemberList />
+      <button type="button" className="btn wp-invite" data-material="control" data-key="invite" onClick={onInvite}><AddIcon />Invite</button>
+    </div>
   )
 }
 

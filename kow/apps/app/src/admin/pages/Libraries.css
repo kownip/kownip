@@ -70,18 +70,18 @@
   .list-page .tabs { overflow-x: auto; gap: 20px; scrollbar-width: none; }
   .list-page .tabs button { white-space: nowrap; }
   .list-page .legend { margin-left: 0; flex-wrap: wrap; gap: 4px 14px; }
-  .list-page table, .list-page tbody, .list-page tr, .list-page td { display: block; }
-  .list-page thead { display: none; }
-  .list-page tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 14px; }
-  .list-page tbody tr[data-selected] { background: var(--active); }
-  .list-page tbody tr[data-selected] td { background: none; border-radius: 0; }
-  .list-page td { height: auto; border: 0; padding: 0 !important; white-space: normal; overflow: visible; }
-  .list-page td.every, .list-page td.last, .list-page td.add, .list-page td.rem, .list-page td.c-fail-n { display: none; }
-  .list-page td.name { grid-column: 1; grid-row: 1 / span 2; }
-  .list-page td.name .p { display: none; }
-  .list-page td.state { grid-column: 2; grid-row: 1; justify-self: end; }
-  .list-page td.act { grid-column: 2; grid-row: 2; justify-self: end; }
-  .list-page td.strip-c { grid-column: 1 / -1; grid-row: 3; }
+  .list-page :where(table:not(.dt-phone)), .list-page :where(table:not(.dt-phone)) tbody, .list-page :where(table:not(.dt-phone)) tr, .list-page :where(table:not(.dt-phone)) td { display: block; }
+  .list-page :where(table:not(.dt-phone)) thead { display: none; }
+  .list-page :where(table:not(.dt-phone)) tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 14px; }
+  .list-page :where(table:not(.dt-phone)) tbody tr[data-selected] { background: var(--active); }
+  .list-page :where(table:not(.dt-phone)) tbody tr[data-selected] td { background: none; border-radius: 0; }
+  .list-page :where(table:not(.dt-phone)) td { height: auto; border: 0; padding: 0 !important; white-space: normal; overflow: visible; }
+  .list-page :where(table:not(.dt-phone)) td.every, .list-page :where(table:not(.dt-phone)) td.last, .list-page :where(table:not(.dt-phone)) td.add, .list-page :where(table:not(.dt-phone)) td.rem, .list-page :where(table:not(.dt-phone)) td.c-fail-n { display: none; }
+  .list-page :where(table:not(.dt-phone)) td.name { grid-column: 1; grid-row: 1 / span 2; }
+  .list-page :where(table:not(.dt-phone)) td.name .p { display: none; }
+  .list-page :where(table:not(.dt-phone)) td.state { grid-column: 2; grid-row: 1; justify-self: end; }
+  .list-page :where(table:not(.dt-phone)) td.act { grid-column: 2; grid-row: 2; justify-self: end; }
+  .list-page :where(table:not(.dt-phone)) td.strip-c { grid-column: 1 / -1; grid-row: 3; }
   .list-page .meta2 { display: block; font-size: var(--fs-md); color: var(--muted); }
   .list-page .meta2 .mono { display: block; margin-top: 2px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .list-page .panel { padding: 14px 0 0; border-radius: 0; }

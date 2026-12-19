@@ -1,14 +1,13 @@
 // The title page's download and request status (AcquisitionStatus.tsx, not Acquisition.tsx: macOS file names ignore case, so
 // it would clash with acquisition.ts): the lane on an episode row, the progress button and the actions of a
-// selected row, the details card, the season chips' counts and the phone's pieces. The
-// data and the words are in acquisition.ts.
+// selected row, the details card, the season chips' counts and the phone row's pieces. The
+// data and the words are in acquisition.ts. The status dialog and the phone sheet's part are in EpisodeStatus.tsx.
 import { useId, useState, type CSSProperties, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import {
-  CheckIcon, ChevronIcon, ChoiceList, ClockIcon, CloseIcon, ConfirmDialog, DotsIcon, ExternalIcon, HeroIconButton, InfoIcon, PauseIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, SwapIcon, UserIcon, WarningIcon,
+  CheckIcon, ChevronIcon, ChoiceList, ClockIcon, CloseIcon, ConfirmDialog, ExternalIcon, HeroIconButton, InfoIcon, PauseIcon, PlayIcon, RefreshIcon, SearchIcon, StopIcon, SwapIcon, UserIcon, WarningIcon,
   type MenuEntry,
 } from '@kow/shared'
-import { ActionRow, LabelledAction, LabelledMenu } from './LabelledActions'
 import {
   activityLabel, ago, barMode, detailLine, downloadedLine, episodesLine, etaLine, laneText, notFoundLine, percent, requestedLine, scopeLine, speedLine, statusTone, duration, until,
   type AcquisitionActions, type EpisodeActivity,
@@ -23,7 +22,7 @@ export const grabDownloadsPath = (grabId: string) => `${DOWNLOADS_PATH}?grab=${e
 /** The admin portal's page of one job. */
 export const jobPath = (jobId: string) => `/admin/jobs/${encodeURIComponent(jobId)}`
 /** The request's search job, for an administrator while no download shows: the Downloads link has the place then. */
-const jobOf = (a: EpisodeActivity, admin: boolean) => (admin && !a.grab ? a.request?.job_id ?? null : null)
+export const jobOf = (a: EpisodeActivity, admin: boolean) => (admin && !a.grab ? a.request?.job_id ?? null : null)
 
 /* ---- small marks ---- */
 
@@ -132,7 +131,7 @@ export function StatusLane({ a }: { a: EpisodeActivity }) {
 
 /** The progress of a download in the place of Play: a glass pill whose white fill grows with the download. An
     administrator can pause it (or resume it) when the client can; anyone else sees a progress bar. */
-export function ProgressButton({ a, admin, actions, wide }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions; wide?: boolean }) {
+export function ProgressButton({ a, admin, actions }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions }) {
   const grab = a.grab
   const pausable = admin && !!grab?.can_pause && (a.kind === 'downloading' || a.kind === 'queued')
   const resumable = admin && !!grab?.can_pause && a.kind === 'paused'
@@ -141,7 +140,6 @@ export function ProgressButton({ a, admin, actions, wide }: { a: EpisodeActivity
   const fill = fillOf(a)
   const style = { '--acq-fill': `${fill * 100}%` } as CSSProperties
   const described = useId()
-  const className = `acq-pbtn${wide ? ' is-wide' : ''}`
   const inner = (
     <>
       <span className="acq-pfill" aria-hidden="true" />
@@ -155,7 +153,7 @@ export function ProgressButton({ a, admin, actions, wide }: { a: EpisodeActivity
   )
   if (grab && (pausable || resumable)) {
     return (
-      <button type="button" className={className} data-material="control" data-kind={a.kind} data-bar={barMode(a)} style={style}
+      <button type="button" className="acq-pbtn" data-material="control" data-kind={a.kind} data-bar={barMode(a)} style={style}
         aria-label={resumable ? 'Resume download' : 'Pause download'} aria-describedby={described}
         onClick={() => void (resumable ? actions.resume(grab.id) : actions.pause(grab.id))}>
         {inner}
@@ -164,7 +162,7 @@ export function ProgressButton({ a, admin, actions, wide }: { a: EpisodeActivity
   }
   const known = barMode(a) === 'progress'
   return (
-    <div className={className} data-material="control" data-kind={a.kind} data-bar={barMode(a)} style={style} role="progressbar" aria-label={label}
+    <div className="acq-pbtn" data-material="control" data-kind={a.kind} data-bar={barMode(a)} style={style} role="progressbar" aria-label={label}
       aria-valuemin={known ? 0 : undefined} aria-valuemax={known ? 100 : undefined} aria-valuenow={known ? Math.floor(a.progress! * 100) : undefined}
       aria-valuetext={known ? `${percent(a.progress!)}${left ? `, ${left}` : ''}` : undefined}>
       {inner}
@@ -172,11 +170,11 @@ export function ProgressButton({ a, admin, actions, wide }: { a: EpisodeActivity
   )
 }
 
-/** The selected row's main control while the episode is not here yet: the download's progress, Search now or Approve
+/** The film hero's main control while the episode is not here yet: the download's progress, Search now or Approve
     for an administrator, or a pill that says what moss waits for. */
-export function AcquisitionPrimary({ a, admin, actions, wide }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions; wide?: boolean }) {
+export function AcquisitionPrimary({ a, admin, actions }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions }) {
   const req = a.request
-  const cls = `btn acq-primary${wide ? ' is-wide' : ''}`
+  const cls = 'btn acq-primary'
   if (a.kind === 'searching') return <button type="button" className={`${cls} acq-pill`} data-material="control" disabled><Spinner />Searching</button>
   if (a.kind === 'not_found') {
     return admin && req
@@ -188,20 +186,20 @@ export function AcquisitionPrimary({ a, admin, actions, wide }: { a: EpisodeActi
       ? <button type="button" className={`${cls} primary`} onClick={() => void actions.approve(req.id)}><CheckIcon />Approve</button>
       : <button type="button" className={`${cls} acq-pill`} data-material="control" disabled><ClockIcon />Waiting for approval</button>
   }
-  return <ProgressButton a={a} admin={admin} actions={actions} wide={wide} />
+  return <ProgressButton a={a} admin={admin} actions={actions} />
 }
 
 /* ---- the status pill ---- */
 
-/** A selected row's status: a glass pill tinted with the stage's tone (`statusTone`), with the mark, the label, the time
+/** The status on a selected row and in the phone's sheet: a glass pill tinted with the stage's tone (`statusTone`), with the mark, the label, the time
     left and a chevron. Its fill grows with the download, and is hatched while moss works with no end to show. It opens
     the status dialog. */
-export function StatusPill({ a, onOpen, compact }: { a: EpisodeActivity; onOpen: () => void; /** A smaller pill, beside Play on an owned row. */ compact?: boolean }) {
+export function StatusPill({ a, onOpen, compact, wide }: { a: EpisodeActivity; onOpen: () => void; /** A smaller pill, beside Play on an owned row. */ compact?: boolean; /** Across the phone's sheet. */ wide?: boolean }) {
   const label = activityLabel(a)
   const left = a.kind === 'downloading' || a.kind === 'verifying' ? etaLine(a) : ''
   const style = { '--acq-fill': `${fillOf(a) * 100}%` } as CSSProperties
   return (
-    <button type="button" className={`acq-pbtn acq-status${compact ? ' is-compact' : ''}`} data-material="control" data-kind={a.kind} data-tone={statusTone(a.kind)} data-bar={barMode(a)} style={style}
+    <button type="button" className={`acq-pbtn acq-status${compact ? ' is-compact' : ''}${wide ? ' is-wide' : ''}`} data-material="control" data-kind={a.kind} data-tone={statusTone(a.kind)} data-bar={barMode(a)} style={style}
       aria-haspopup="dialog" aria-label={`Status: ${label}${left ? `, ${left}` : ''}`} onClick={onOpen}>
       <span className="acq-pfill" aria-hidden="true" />
       <span className="acq-picon" aria-hidden="true"><ActivityIcon a={a} /></span>
@@ -381,14 +379,13 @@ export function FilmAcquisitionCard({ a }: { a: EpisodeActivity }) {
 
 /* ---- the card ---- */
 
-/** The facts of a request or download, in a well under the selected row: the release and where it comes from, then
+/** The facts of a film's request or download, in a well under the hero: the release and where it comes from, then
     small labelled cells. The percent is on the button only. `header` names it on an owned row ("Upgrading 42%"). */
-export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; header?: string; compact?: boolean }) {
+export function AcquisitionCard({ a, header }: { a: EpisodeActivity; header?: string }) {
   const req = a.request
-  const cls = `acq-card${compact ? ' is-compact' : ''}`
   if (!a.grab && a.kind === 'searching') {
     return (
-      <div className={cls} data-material="well">
+      <div className="acq-card" data-material="well">
         <p className="acq-card-top"><b className="acq-card-title">Searching</b><span className="acq-src">{detailLine(a)}</span></p>
         {a.failure && <p className="acq-card-note" data-kind="failed">{a.failure}</p>}
         <dl className="acq-cells">
@@ -400,7 +397,7 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
   }
   if (!a.grab && a.kind === 'not_found') {
     return (
-      <div className={cls} data-material="well">
+      <div className="acq-card" data-material="well">
         <p className="acq-card-top"><b className="acq-card-title">Not found yet</b>{episodesLine(req) && <span className="acq-src">{episodesLine(req)}</span>}</p>
         <p className="acq-card-note" data-kind={a.kind}>{notFoundLine(req)}</p>
         <dl className="acq-cells">
@@ -413,7 +410,7 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
   }
   if (!a.grab && a.kind === 'requested') {
     return (
-      <div className={cls} data-material="well">
+      <div className="acq-card" data-material="well">
         <p className="acq-card-top"><b className="acq-card-title">Waiting for approval</b></p>
         <dl className="acq-cells">
           <Cell label="Requested by">{req ? `${req.mine ? 'You' : req.requested_by ?? 'Someone'} · ${ago(req.created_at)}` : '—'}</Cell>
@@ -426,7 +423,7 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
   const grab = a.grab
   const source = grab ? [grab.indexer_name, grab.client_name].filter(Boolean).join(' · ') : ''
   return (
-    <div className={cls} data-material="well">
+    <div className="acq-card" data-material="well">
       {header && <p className="acq-card-head">{header}</p>}
       <p className="acq-card-top">
         <span className="acq-rel" title={grab?.release_title}>{grab?.release_title ?? activityLabel(a)}</span>
@@ -502,32 +499,4 @@ export const showsStillRing = (a: EpisodeActivity) => barMode(a) !== 'none'
 /** The ring on a phone row's still while the episode downloads, or a turning arc while moss works on it. */
 export function StillRing({ a }: { a: EpisodeActivity }) {
   return <span className="acq-still" aria-hidden="true">{barMode(a) === 'progress' ? <Ring value={a.progress!} /> : <Spinner />}</span>
-}
-
-/** The phone sheet's part while something is on the way: the main control across the sheet, the labelled actions
-    (More holds an administrator's searches), then the card as a 2×2 grid. */
-export function SheetAcquisition({ a, admin, actions, onChoose, searches = [] }: { a: EpisodeActivity; admin: boolean; actions: AcquisitionActions; onChoose?: () => void; searches?: MenuEntry[] }) {
-  const { controls, dialog } = useAcquisitionControls(a, admin, actions, onChoose)
-  // Pause and Resume are the progress button at the top of the sheet. Search and Manual Search belong to a request with
-  // no download yet; once moss has one, Cancel download's dialog offers the search for another release.
-  const rowControls = controls.filter((c) => c.row && c.key !== 'pause' && c.key !== 'resume')
-  const navigate = useNavigate()
-  const job = jobOf(a, admin)
-  const grab = admin ? a.grab : null
-  if (a.grab) searches = []
-  return (
-    <>
-      <div className="acq-sheet-main"><AcquisitionPrimary a={a} admin={admin} actions={actions} wide /></div>
-      {(rowControls.length > 0 || grab || job || searches.length > 0) && (
-        <ActionRow label="Download actions">
-          {rowControls.map((c) => <LabelledAction key={c.key} label={c.short} name={c.label} icon={c.icon} onClick={c.run} />)}
-          {grab && <LabelledAction label="Downloads" name="Open in Downloads" icon={<ExternalIcon />} onClick={() => void navigate(grabDownloadsPath(grab.id))} />}
-          {job && <LabelledAction label="Job" name="View job" icon={<ExternalIcon />} onClick={() => void navigate(jobPath(job))} />}
-          {searches.length > 0 && <LabelledMenu label="More" menuLabel="More for this episode" items={searches} icon={<DotsIcon />} />}
-        </ActionRow>
-      )}
-      <AcquisitionCard a={a} compact />
-      {dialog}
-    </>
-  )
 }
