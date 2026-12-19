@@ -1,91 +1,45 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { ConfirmDialog, PowerIcon, SignOutIcon } from '@kow/shared'
+import { useState } from 'react'
+import { ConfirmDialog, MoreGroup, SignOutIcon } from '@kow/shared'
 import { leaveHandover } from '../roster'
 import { useWatchPartySession } from '../session'
 import { useWatchParty } from '../useWatchParty'
 import { IconAct } from './NowPlaying'
 
-export type ExitAsk = 'leave' | 'end'
+const LEAVE = 'Leave Room'
 
-/** Leave and End for this person. The host must confirm before ending, and before leaving when someone else becomes host
-    (`heir`). `done` runs after either (the panel closes). */
-export function useExit(done: () => void) {
-  const watchParty = useWatchParty()!
-  const session = useWatchPartySession()
-  const { imHost, heir } = leaveHandover(watchParty.room!, watchParty.members, watchParty.memberId)
-  const leave = () => { watchParty.send({ t: 'leave' }); session.exit(); done() }
-  const end = () => { watchParty.send({ t: 'end' }); done() }
-  return { imHost, heir, leave, end }
-}
-
-/** Leave and End (host only). `form` is the panel's single Leave icon button (whose confirmation lets a host cancel,
-    leave, or end the room), or the page's full-width buttons. The page asks in a dialog (Leave only when someone else
-    becomes host). The panel calls `onAsk`, and its bottom row changes to `ExitConfirm`. `focus` puts focus back on the
-    Leave button after Cancel. */
-export function RoomExit({ done, form, onAsk, focus }: { done: () => void; form: 'icons' | 'buttons'; onAsk?: () => void; focus?: boolean }) {
-  const { imHost, heir, leave, end } = useExit(done)
-  const [confirm, setConfirm] = useState(false)
-  const [confirmEnd, setConfirmEnd] = useState(false)
-  const leaveRef = useRef<HTMLButtonElement>(null)
-  const endRef = useRef<HTMLButtonElement>(null)
-  useEffect(() => { if (focus) leaveRef.current?.focus() }, [focus])
-  // The panel asks everyone before leaving. The page asks only the host who hands over the room.
-  const askLeave = () => (onAsk ? onAsk() : heir ? setConfirm(true) : leave())
-  const askEnd = () => setConfirmEnd(true)
+/** The one way out of a room. `form` is the danger row that ends the phone's Room Settings (as Sign out on More), the icon button
+    of the player's menu, or the wide page's button. Each opens the same dialog. `done` runs after the person leaves or ends the
+    room (the panel closes). */
+export function LeaveRoom({ form, done }: { form: 'row' | 'icon' | 'button'; done: () => void }) {
+  const [asking, setAsking] = useState(false)
+  const ask = () => setAsking(true)
   return (
     <>
-      {form === 'icons' ? (
-        <IconAct ref={leaveRef} label="Leave room" onClick={askLeave}><SignOutIcon /></IconAct>
-      ) : (
-        <div className="wpp-exit">
-          <button ref={leaveRef} type="button" className="btn wpp-wide" data-material="control" onClick={askLeave}><SignOutIcon />Leave room</button>
-          {imHost && <button ref={endRef} type="button" className="btn wpp-wide wpp-danger" data-material="control" onClick={askEnd}><PowerIcon />End room</button>}
-        </div>
-      )}
-      {confirmEnd && (
-        <ConfirmDialog layer="page" title="End the room?" confirmLabel="End room" tone="danger" returnFocus={endRef}
-          onCancel={() => setConfirmEnd(false)} onConfirm={() => { setConfirmEnd(false); end() }}>
-          The room ends for everyone.
-        </ConfirmDialog>
-      )}
-      {confirm && (
-        <ConfirmDialog layer="page" title="Leave the room?" confirmLabel="Leave room" tone="danger" returnFocus={leaveRef}
-          onCancel={() => setConfirm(false)} onConfirm={() => { setConfirm(false); leave() }}>
-          You are the host. {heir?.name} becomes the host when you leave.
-        </ConfirmDialog>
-      )}
+      {form === 'row' ? <MoreGroup group={{ label: 'Leave', hideLabel: true, items: [{ key: 'leave', label: LEAVE, icon: <SignOutIcon />, tone: 'danger', onSelect: ask }] }} />
+        : form === 'icon' ? <IconAct label={LEAVE} onClick={ask}><SignOutIcon /></IconAct>
+        : <button type="button" className="btn wp-leave-btn" data-material="control" onClick={ask}><SignOutIcon />{LEAVE}</button>}
+      {asking && <LeaveDialog onCancel={() => setAsking(false)} done={done} />}
     </>
   )
 }
 
-/** The panel's bottom row while confirming exit: for a guest, Cancel or Leave; for the host, Cancel, Leave, or End room.
-    Focus starts on Cancel. Esc or Cancel goes back. */
-export function ExitConfirm({ imHost, heir, onCancel, onLeave, onEnd }: { imHost: boolean; heir?: string; onCancel: () => void; onLeave: () => void; onEnd: () => void }) {
-  const row = useRef<HTMLDivElement>(null)
-  const cancel = useRef<HTMLButtonElement>(null)
-  const latest = useRef(onCancel)
-  useLayoutEffect(() => { latest.current = onCancel })
-  useEffect(() => {
-    cancel.current?.focus()
-    const el = row.current
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); latest.current() } }
-    el?.addEventListener('keydown', esc)
-    return () => el?.removeEventListener('keydown', esc)
-  }, [])
+/** Asks before leaving. The host chooses: leave (the next host is named), or end the room for everyone. Moss lets only the host
+    end it, so everyone else, the acting host too, gets Leave and Cancel. Enter means Leave, never End room. */
+function LeaveDialog({ onCancel, done }: { onCancel: () => void; done: () => void }) {
+  const watchParty = useWatchParty()!
+  const session = useWatchPartySession()
+  const { imHost, heir } = leaveHandover(watchParty.room!, watchParty.members, watchParty.memberId)
+  const leave = () => { onCancel(); watchParty.send({ t: 'leave' }); session.exit(); done() }
+  const end = () => { onCancel(); watchParty.send({ t: 'end' }); done() }
   return (
-    <div ref={row} className={imHost ? 'wp-bar wp-ask wp-ask--host' : 'wp-bar wp-ask'} role="group" aria-label="Leave the room" data-own-escape="">
-      <span className="wp-ask-text">{imHost ? (heir ? `${heir} becomes host if you leave.` : 'Leave or end the room?') : 'Leave the room?'}</span>
-      <div className="wp-ask-actions">
-        <button ref={cancel} type="button" className="btn wp-ask-btn" data-material="control" onClick={onCancel}>Cancel</button>
-        {imHost ? (
-          <>
-            <button type="button" className="btn wp-ask-btn" data-material="control" onClick={onLeave}><SignOutIcon />Leave</button>
-            <button type="button" className="btn danger wp-ask-btn" onClick={onEnd}><PowerIcon />End room</button>
-          </>
-        ) : (
-          <button type="button" className="btn danger wp-ask-btn" onClick={onLeave}><SignOutIcon />Leave</button>
-        )}
-      </div>
-    </div>
+    <ConfirmDialog layer="page" title={imHost ? 'Leave or end the room?' : 'Leave the room?'} confirmLabel="Leave" onCancel={onCancel} onConfirm={leave}
+      actions={imHost && <button type="button" className="btn danger" onClick={end}>End room</button>}>
+      {imHost ? (
+        <div className="wp-leave-how">
+          <p><b>Leave:</b> {heir ? `${heir.name} becomes the host.` : 'nobody else here can be the host, so the room closes.'}</p>
+          <p><b>End room:</b> the room closes for everyone.</p>
+        </div>
+      ) : 'The room goes on without you.'}
+    </ConfirmDialog>
   )
 }

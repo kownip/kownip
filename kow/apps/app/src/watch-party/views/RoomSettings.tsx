@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { BackIcon, WatchPartyIcon, PlayIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SyncIcon, TextInput, isCommitEnter } from '@kow/shared'
+import { BackIcon, MoreGroup, WatchPartyIcon, PlayIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SyncIcon, TextInput, isCommitEnter } from '@kow/shared'
 import { isHostLike, findMe } from '../roster'
 import type { Settings } from '../protocol'
 import { useWatchParty } from '../useWatchParty'
 import { setWatchPartyPrefs, useWatchPartyPrefs } from '../prefs'
-import { useSheetHead } from './sheetHead'
+import { LeaveRoom } from './Exit'
 
 /* ---- settings ---- */
 
@@ -152,14 +152,32 @@ export const SETTINGS_TABS: readonly SectionTab[] = [
 export const editableSettingsTabs = (hostLike: boolean): readonly SectionTab[] =>
   hostLike ? SETTINGS_TABS : SETTINGS_TABS.filter((t) => !t.hostOnly)
 
-/** Rail-tabbed settings panel matching the player's PlaybackMenu: left icon rail selects a section, body scrolls its settings. */
+/** The sections this member can change, in the room they are in. */
+export function useSettingsTabs(): readonly SectionTab[] {
+  const watchParty = useWatchParty()
+  return editableSettingsTabs(!!watchParty?.room && isHostLike(watchParty.room, findMe(watchParty.members, watchParty.memberId)))
+}
+
+/** Room Settings on a phone, laid out as More: a row for each section that opens its page, then Leave Room. `done` runs after
+    the person leaves or ends the room. */
+export function SettingsList({ onPick, done }: { onPick: (section: SettingsSection) => void; done: () => void }) {
+  return (
+    <div className="wp-more">
+      <MoreGroup group={{
+        label: 'Sections',
+        hideLabel: true,
+        items: useSettingsTabs().map((tab) => ({ key: tab.id, label: tab.label, icon: tab.icon, navigates: true, onSelect: () => onPick(tab.id) })),
+      }} />
+      <LeaveRoom form="row" done={done} />
+    </div>
+  )
+}
+
+/** Rail-tabbed settings panel of the player's menu on a wide window, matching its PlaybackMenu: left icon rail selects a section, body scrolls its settings. */
 export function SettingsView({ onBack }: { onBack: () => void }) {
-  const watchParty = useWatchParty()!
-  const like = isHostLike(watchParty.room!, findMe(watchParty.members, watchParty.memberId))
   const [tab, setTab] = useState<SettingsSection>('room')
   const rail = useRef<HTMLDivElement>(null)
-  const inSheet = useSheetHead({ title: 'Room Settings', back: onBack })
-  const tabs = editableSettingsTabs(like)
+  const tabs = useSettingsTabs()
   const active = tabs.find((t) => t.id === tab) ?? tabs[0]!
 
   const onRailKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -173,16 +191,12 @@ export function SettingsView({ onBack }: { onBack: () => void }) {
   }
 
   return (
-    <section className="wp-set-panel" data-sheet={inSheet || undefined} aria-label="Room Settings">
+    <section className="wp-set-panel" aria-label="Room Settings">
       <div className="wp-set-rail">
-        {!inSheet && (
-          <>
-            <button type="button" className="wp-set-tab wp-set-back" aria-label="Back" title="Back" onClick={onBack}>
-              <BackIcon />
-            </button>
-            <span className="wp-set-rule" aria-hidden="true" />
-          </>
-        )}
+        <button type="button" className="wp-set-tab wp-set-back" aria-label="Back" title="Back" onClick={onBack}>
+          <BackIcon />
+        </button>
+        <span className="wp-set-rule" aria-hidden="true" />
         {/* eslint-disable-next-line jsx-a11y/interactive-supports-focus -- focus lives on the tab buttons inside the rail */}
         <div ref={rail} className="wp-set-tabs" role="tablist" aria-orientation="vertical" aria-label="Room Settings sections" onKeyDown={onRailKeyDown}>
           {tabs.map((item) => (

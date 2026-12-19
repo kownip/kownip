@@ -131,3 +131,33 @@
   .acq-stage:not(:last-child)::before { display: none; }
   .acq-stage-at { grid-column: 3; grid-row: 1; }
 }
+
+/* The phone's bottom sheet: the stages down the sheet on one rail, then the release (or the request) as rows of a label
+   and its value, then the actions. The current stage says the state and its details, so there is no alert above. */
+/* The sheet's height is fixed: a section keeps its own height and the body scrolls. */
+.acq-dlg-phone .drawer-body { grid-auto-rows: max-content; align-content: start; }
+.acq-dlg-phone .acq-dlg-for { color: var(--muted); font-size: var(--fs-sm); text-align: center; overflow-wrap: anywhere; }
+/* The stages need no visible heading: they are the first thing in the sheet. */
+.acq-dlg-phone #acq-dlg-progress { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.acq-dlg-phone .acq-stages { gap: 0; }
+.acq-dlg-phone .acq-stage { align-items: center; align-content: center; gap: 0 10px; min-height: 36px; padding: 0 12px 0 8px; }
+.acq-dlg-phone .acq-stage-mark { grid-row: 1; margin: 0; }
+.acq-dlg-phone .acq-stage:is([data-state="now"], [data-state="failed"]) { margin-block: 6px; padding-block: 10px; }
+.acq-dlg-phone .acq-stage:is([data-state="now"], [data-state="failed"]) .acq-stage-mark { grid-row: 1 / span 2; }
+.acq-dlg-phone .acq-stage-label { overflow-wrap: anywhere; }
+.acq-dlg-phone .acq-stage[data-state="done"] .acq-stage-label { color: var(--muted); }
+.acq-dlg-phone .acq-stage[data-state="todo"] .acq-stage-label { color: var(--faint); }
+.acq-stage-line { grid-column: 2 / -1; overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-sm); }
+/* The rail runs from under this stage's dot to over the next one, and fills downwards. Beside the current stage it stops at its panel. */
+.acq-dlg-phone .acq-stage:not(:last-child)::before { display: block; top: 27px; right: auto; bottom: -9px; left: calc(8px + var(--mark) / 2 - 1px); width: 2px; height: auto; background-size: 100% 0%, 100% 100%; transition: background-size var(--dur-slow) var(--ease-in-out); }
+.acq-dlg-phone .acq-stage[data-state="done"]:not(:last-child)::before { background-size: 100% 100%, 100% 100%; }
+.acq-dlg-phone .acq-stage:has(+ .acq-stage:is([data-state="now"], [data-state="failed"]))::before { bottom: -4px; }
+.acq-dlg-phone .acq-stage:is([data-state="now"], [data-state="failed"])::before { content: none; }
+
+.acq-dlg-phone .acq-cells { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.acq-dlg-phone .acq-cell { display: flex; align-items: baseline; justify-content: space-between; gap: 16px; }
+.acq-dlg-phone .acq-cell dt { flex: none; }
+.acq-dlg-phone .acq-cell dd { margin: 0; overflow-wrap: anywhere; text-align: right; white-space: normal; }
+.acq-dlg-phone .acq-src { flex: auto; overflow-wrap: anywhere; }
+.acq-dlg-phone .acq-dlg-acts { padding: 0; border: 0; }
+.acq-dlg-phone .acq-dlg-act { min-height: var(--phone-action); }

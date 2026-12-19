@@ -6,7 +6,7 @@
    heroSwipe.ts) and slides as one piece. */
 .ph-track { position: absolute; inset: 0; display: flex; translate: calc(var(--ph-slot, 0) * -100% + var(--hero-drag, 0px)) 0; transition: translate var(--dur-slow) var(--ease-out); }
 .ph-hero[data-hero-dragging] .ph-track { transition: none; }
-.ph-page { position: relative; flex: 0 0 100%; height: 100%; }
+.ph-page { position: relative; isolation: isolate; flex: 0 0 100%; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; }
 /* Reduced motion does not slide the track: the page that becomes current fades in. */
 .ph-page[data-current] { --reduced-animation: var(--reduced-fade); }
 /* The first page after the last one is there for the auto-advance only; a swipe at the end shows the rubber band. */
@@ -15,19 +15,35 @@
 
 /* The backdrop frame covers the hero and stays put. It fades into the ground over its lower part with a mask, so no edge
    shows wherever the hero ends. Only the picture inside moves with the scroll: it lags and dims (phone/backdropScroll). */
-.ph-art { position: absolute; inset: 0; overflow: clip; pointer-events: none; -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%); }
+.ph-art { position: absolute; z-index: -1; inset: 0; overflow: clip; pointer-events: none; -webkit-mask-image: linear-gradient(180deg, #000 45%, transparent 100%); mask-image: linear-gradient(180deg, #000 45%, transparent 100%); }
 .ph-pic { position: absolute; inset: 0; background-size: cover; background-position: center top; transform: translate3d(0, var(--bd-y, 0px), 0); opacity: var(--bd-o, 1); --bd-h: var(--hero-h, 66svh); }
 @supports (animation-timeline: scroll()) {
   .ph-pic { will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both; animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); }
 }
+/* While the overview is open, a blurred and darkened copy of the picture fades in over it, so the text is easy to read on
+   any picture. The blur never changes and is drawn on a copy at an eighth of the size: only opacity moves. The copy is a
+   tenth larger on each side, so its soft edges stay outside the frame. It is in the picture, so it scrolls and dims with it.
+   The dim is the least that keeps --muted above 4.5:1 on a white picture, with some room. */
+.ph-calm { position: absolute; inset: 0; opacity: 0; transition: opacity var(--dur-base) var(--ease-soft); }
+.ph-page[data-reading] .ph-calm { opacity: 1; transition: opacity var(--dur-slow) var(--ease-out); }
+@starting-style { .ph-page[data-reading] .ph-calm { opacity: 0; } }
+.ph-calm-img { position: absolute; top: -10%; left: -10%; width: 15%; height: 15%; background-size: cover; background-position: center top; transform: scale(8); transform-origin: 0 0; filter: blur(3px) saturate(1.6); }
+.ph-calm::after { content: ""; position: absolute; inset: 0; background: color-mix(in srgb, var(--ground) 70%, transparent); }
 /* A dark band at the top for the status bar and the top bar, clear in the middle, darker under the copy. */
-.ph-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 50%, transparent) 0%, transparent 16%, transparent 40%, color-mix(in srgb, var(--ground) 45%, transparent) 70%, color-mix(in srgb, var(--ground) 70%, transparent) 100%); }
+.ph-scrim { position: absolute; inset: 0; background: linear-gradient(180deg, color-mix(in srgb, var(--ground) 50%, transparent) 0%, transparent 16%, transparent 34%, color-mix(in srgb, var(--ground) 32%, transparent) 55%, color-mix(in srgb, var(--ground) 50%, transparent) 68%, color-mix(in srgb, var(--ground) 70%, transparent) 100%); }
 
 /* The copy sits at the bottom left: the clear art (or the title), one line of facts, the overview in two lines (a tap
    opens all of it), then the buttons. It is never cut: an open overview grows the copy upwards. The page bars sit under
    it, outside the track. */
-.ph-copy { position: absolute; left: var(--gap); right: var(--gap); bottom: calc(var(--phone-pages-h) + 4px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+/* The copy is not positioned, so the name link's ::after (below) can cover the whole page. */
+.ph-copy { margin: 0 var(--gap) calc(var(--phone-pages-h) + 4px); display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
 .ph-name { display: block; color: inherit; text-decoration: none; }
+/* A tap anywhere on the current page opens the title: the name link stretches over the page (a "stretched link"), so
+   there is one link, one focus stop. What has its own action sits above it. It is off while the track is dragged or turns,
+   so a tap on a slide that moves does not open the wrong title. */
+.ph-page[data-current] .ph-name::after { content: ""; position: absolute; inset: 0; -webkit-tap-highlight-color: transparent; }
+.ph-hero:is([data-hero-dragging], [data-hero-turning]) .ph-name::after { content: none; }
+.ph-lede, .ph-actions { position: relative; z-index: 1; }
 /* The clear art stays modest, so the picture keeps the hero: at most 52% of the width and --phone-logo-h high. */
 .ph-name-box { display: flex; align-items: flex-end; width: min(52vw, 220px); height: var(--phone-logo-h); margin: 0; font-size: var(--fs-title); font-weight: 700; line-height: 1.1; }
 .ph-name-text { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
@@ -35,8 +51,9 @@
 .ph-facts { margin: 0; max-width: 100%; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ph-lede { display: block; max-width: 520px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); line-height: 1.45; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ph-lede span { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-/* Open: the whole overview, up to 45% of the screen, then it scrolls. */
-.ph-lede[data-open] span { display: block; max-height: 45svh; overflow-y: auto; overscroll-behavior: contain; }
+/* Open: the whole overview, up to 45% of the screen and never so tall that the clear art goes under the top bar (the hero
+   less the bar, the clear art, the facts line, the buttons, the page bars and the gaps), then it scrolls. */
+.ph-lede[data-open] span { display: block; max-height: min(45svh, calc(var(--hero-h, 66svh) - var(--phone-bar-h) - env(safe-area-inset-top, 0px) - var(--phone-logo-h) - 1.5 * var(--fs-sm) - var(--phone-btn-h) - var(--phone-pages-h) - 44px)); overflow-y: auto; overscroll-behavior: contain; }
 .ph-lede:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; border-radius: var(--radius-item); }
 /* A short screen drops the closed overview first. */
 @media (max-height: 700px) { .ph-lede:not([data-open]) span { -webkit-line-clamp: 1; line-clamp: 1; } }

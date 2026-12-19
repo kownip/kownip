@@ -74,7 +74,7 @@ test('General: each side has a preview that names what its swipes do, follows th
   const says = (title: string) => within(group(title)).getAllByRole('definition').map((d) => d.textContent)
   expect(says('Swipe right')).toEqual(['Resume', 'From start'])
   // Search is only for administrators, and nobody is signed in here.
-  expect(says('Swipe left')).toEqual(['Watched', 'Nothing (administrators only)'])
+  expect(says('Swipe left')).toEqual(['Set Watched', 'Nothing (administrators only)'])
   fireEvent.click(screen.getByRole('button', { name: 'Long swipe right: Play from beginning' }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
   await waitFor(() => expect(says('Swipe right')).toEqual(['Resume', 'Resume, as the short swipe']))

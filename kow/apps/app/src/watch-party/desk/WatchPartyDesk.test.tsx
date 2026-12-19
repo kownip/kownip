@@ -92,12 +92,13 @@ test('in a room the rail shows the people; Room settings swaps it for the settin
   openSettings()
   openSettings()
   expect(screen.getByRole('region', { name: 'Members' })).toBeTruthy()
-  // Leave and End room stay at the foot of the rail in both.
-  expect(screen.getByRole('button', { name: 'Leave room' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'End room' })).toBeTruthy()
+  // One Leave Room button stays at the foot of the rail in both. Its dialog offers End room to the host.
+  expect(screen.queryByRole('button', { name: 'End room' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Room' }))
+  expect(within(screen.getByRole('alertdialog')).getByRole('button', { name: 'End room' })).toBeTruthy()
 })
 
-test('Room Settings, host: Room, Playback and Device tabs, the code, the rules, and Leave with End room', async () => {
+test('Room Settings, host: Room, Playback and Device tabs, the code, the rules, and Leave Room', async () => {
   mount(room('host'))
   openSettings()
   expect(screen.getByRole('heading', { level: 1, name: 'Treble' })).toBeTruthy()
@@ -107,8 +108,7 @@ test('Room Settings, host: Room, Playback and Device tabs, the code, the rules, 
   expect(tabs).toEqual(['Room', 'Playback', 'Device'])
   expect(await screen.findByText('CODE99')).toBeTruthy()
   expect(screen.getByRole('button', { name: /^Who Can Join:/ })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'Leave room' })).toBeTruthy()
-  expect(screen.getByRole('button', { name: 'End room' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Leave Room' })).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: 'Playback' }))
   expect(screen.getByRole('button', { name: /^Who Controls Playback:/ })).toBeTruthy()
   expect(screen.getByRole('button', { name: /^Wait for Slow Members:/ })).toBeTruthy()
@@ -117,7 +117,7 @@ test('Room Settings, host: Room, Playback and Device tabs, the code, the rules, 
   expect(screen.getByRole('switch', { name: 'Show Sync Meter' })).toBeTruthy()
 })
 
-test('Room Settings, member: only the device settings, no tabs and no host setting, and Leave only', () => {
+test('Room Settings, member: only the device settings, no tabs and no host setting, and a Leave dialog with no End room', () => {
   mount(room('guest'))
   openSettings()
   expect(screen.queryByRole('tab')).toBeNull()
@@ -126,8 +126,8 @@ test('Room Settings, member: only the device settings, no tabs and no host setti
   expect(screen.queryByText('Who Can Join')).toBeNull()
   expect(screen.queryByText('Who Controls Playback')).toBeNull()
   expect(screen.queryByText('CODE99')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Leave room' })).toBeTruthy()
-  expect(screen.queryByRole('button', { name: 'End room' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Room' }))
+  expect(within(screen.getByRole('alertdialog')).queryByRole('button', { name: 'End room' })).toBeNull()
 })
 
 test('people: one row for each person, you marked, no free seats, an Invite button that opens the drawer; only the host has actions', async () => {

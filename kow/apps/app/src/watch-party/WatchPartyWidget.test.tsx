@@ -133,7 +133,7 @@ test('a member row shows Idle with a grey dot, and a member being waited for has
   expect(rows[0]!.querySelector('.wp-dot')!.getAttribute('data-dot')).toBe('sync')
 })
 
-test('leave sends leave and exits; the host gets Cancel, Leave, and End room from the single Leave icon', async () => {
+test('Leave Room in the player menu: the host chooses Leave or End room in a dialog, and the next host is named', async () => {
   api({ '/watch-party/rooms/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const watchParty = inRoom()
   const send = vi.fn(expectWire)
@@ -141,15 +141,27 @@ test('leave sends leave and exits; the host gets Cancel, Leave, and End room fro
   const session = mount(<WatchPartyWidget variant="player" />, { watchParty })
   open()
   expect(screen.queryByRole('button', { name: 'End room' })).toBeNull()
-  fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
-  const group = screen.getByRole('group', { name: 'Leave the room' })
-  expect(within(group).getByText('Sam becomes host if you leave.')).toBeTruthy()
-  expect(within(group).getByRole('button', { name: 'Cancel' })).toBeTruthy()
-  expect(within(group).getByRole('button', { name: 'End room' })).toBeTruthy()
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave Room' }))
+  const dialog = screen.getByRole('alertdialog', { name: 'Leave or end the room?' })
+  expect(dialog).toHaveTextContent('Leave: Sam becomes the host.')
+  expect(dialog).toHaveTextContent('End room: the room closes for everyone.')
   expect(send).not.toHaveBeenCalled()
-  fireEvent.click(within(group).getByRole('button', { name: 'Leave' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Leave' }))
   expect(send).toHaveBeenCalledWith({ t: 'leave' })
   expect(session.exit).toHaveBeenCalled()
+})
+
+test('the Leave dialog: Enter means Leave, and with nobody else who can be the host it says that the room closes', async () => {
+  api({ '/watch-party/rooms/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const watchParty = inRoom({}, {}, { members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam', own_access: false })] })
+  watchParty.send = vi.fn(expectWire)
+  mount(<WatchPartyWidget variant="player" />, { watchParty })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave Room' }))
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('nobody else here can be the host, so the room closes.')
+  fireEvent.keyDown(document.activeElement!, { key: 'Enter' })
+  expect(watchParty.send).toHaveBeenCalledTimes(1)
+  expect(watchParty.send).toHaveBeenCalledWith({ t: 'leave' })
 })
 
 test('the acting host can change settings but not remove the host', async () => {
@@ -318,32 +330,158 @@ test('the acting host hands the acting role on from the member row, and cannot r
   expect(screen.queryByRole('button', { name: /^Sam, .*Actions$/ })).toBeNull() // no Remove for the host
 })
 
-test('host can cancel exit or end the entire room from the Leave prompt', async () => {
+test('the host can cancel the Leave dialog, or end the room for everyone', async () => {
   api({ '/watch-party/rooms/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
   const watchParty = inRoom()
   const send = vi.fn(expectWire)
   watchParty.send = send
   mount(<WatchPartyWidget variant="player" />, { watchParty })
   open()
-  fireEvent.click(await screen.findByRole('button', { name: 'Leave room' }))
+  const leave = await screen.findByRole('button', { name: 'Leave Room' })
+  leave.focus()
+  fireEvent.click(leave)
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-  expect(send).not.toHaveBeenCalled()
-  expect(screen.queryByRole('group', { name: 'Leave the room' })).toBeNull()
-  // Focus goes back to the Leave room button.
-  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Leave room' }))
-
-  // Esc goes back too, and keeps the panel open.
-  fireEvent.click(screen.getByRole('button', { name: 'Leave room' }))
-  fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Escape' })
-  expect(screen.queryByRole('group', { name: 'Leave the room' })).toBeNull()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(document.activeElement).toBe(leave)
+  // Escape closes the dialog and keeps the menu open.
+  fireEvent.click(leave)
+  fireEvent.keyDown(document.activeElement!, { key: 'Escape' })
+  expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(screen.getByRole('button', { name: 'Invite' })).toBeTruthy()
   expect(send).not.toHaveBeenCalled()
-
-  // Choosing End room sends end for everyone.
-  fireEvent.click(screen.getByRole('button', { name: 'Leave room' }))
+  fireEvent.click(leave)
   fireEvent.click(screen.getByRole('button', { name: 'End room' }))
+  expect(send).toHaveBeenCalledTimes(1)
   expect(send).toHaveBeenCalledWith({ t: 'end' })
 })
+
+/* ---- the phone drawer ---- */
+
+const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+async function openSheet(watchParty: WatchParty, variant: 'header' | 'player' = 'player') {
+  phoneWidth()
+  api({ '/watch-party/rooms/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref }, '/watch-party/rooms/r1/invitable': people })
+  const session = mount(<WatchPartyWidget variant={variant} />, { watchParty, session: { entered: { id: 'r1' } } })
+  open()
+  return { session, sheet: await screen.findByRole('dialog', { name: 'Movie night' }) }
+}
+
+const before = (a: Element, b: Element) => !!(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+const key = (name: string) => fireEvent.keyDown(document.activeElement!, { key: name })
+
+test('phone drawer: the members, the Invite chip, what plays, then the queue; Settings is in the header and Leave is not here', async () => {
+  const { sheet } = await openSheet(inRoom(), 'header')
+  const parts = [
+    within(sheet).getByRole('button', { name: 'Settings' }),
+    within(sheet).getByRole('list', { name: 'Members' }),
+    within(sheet).getByRole('button', { name: 'Invite' }),
+    await within(sheet).findByRole('button', { name: 'Open player' }),
+    within(sheet).getByRole('region', { name: 'Queue' }),
+  ]
+  for (let i = 1; i < parts.length; i++) expect(before(parts[i - 1]!, parts[i]!)).toBe(true)
+  expect(within(sheet).queryByRole('button', { name: /Leave|End/ })).toBeNull()
+})
+
+test('phone drawer: with no title the note says so, and who stopped the video', async () => {
+  const { sheet } = await openSheet(inRoom(idle, {}, { stoppedBy: 'Sam' }))
+  expect(within(sheet).getByText('No title yet')).toBeTruthy()
+  expect(within(sheet).getByText('Sam stopped the video')).toBeTruthy()
+})
+
+test('phone drawer: a title that waits for this person has a Join button under its card', async () => {
+  phoneWidth()
+  api({ '/watch-party/rooms/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+  const notice = { notice: { item: 'm1', title: 'Dune', by: 'Sam' }, join: vi.fn() }
+  mount(<NoticeContext.Provider value={notice}><WatchPartyWidget variant="player" /></NoticeContext.Provider>, { watchParty: inRoom() })
+  open()
+  fireEvent.click(await screen.findByRole('button', { name: 'Join' }))
+  expect(notice.join).toHaveBeenCalled()
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('phone drawer: Settings is a list, each row opens its page, Back and Escape go up one level, and the focus follows', async () => {
+  await openSheet(inRoom())
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const list = screen.getByRole('dialog', { name: 'Room Settings' })
+  expect(screen.queryByRole('tab')).toBeNull()
+  expect([...list.querySelectorAll('.kow-more-row')].map((r) => r.textContent)).toEqual(['Room', 'Playback', 'Device', 'Leave Room'])
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Room Settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Playback' }))
+  expect(screen.getByRole('dialog', { name: 'Playback' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: /^Who Controls Playback:/ })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /^Who Can Join:/ })).toBeNull()
+  expect(document.activeElement).toBe(screen.getByRole('region', { name: 'Playback' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Playback' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Room' }))
+  key('Escape')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Room' }))
+  key('Escape')
+  expect(screen.getByRole('dialog', { name: 'Movie night' })).toBeTruthy()
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Invite' }))
+  expect(await screen.findByText('Kim')).toBeTruthy()
+  key('Escape')
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Invite' }))
+  key('Escape')
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('phone drawer: the backdrop closes the drawer from a page inside it', async () => {
+  await openSheet(inRoom())
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const backdrop = document.querySelector('.drawer-backdrop')!
+  fireEvent.pointerDown(backdrop)
+  fireEvent.click(backdrop)
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test('phone drawer, host: Leave Room ends the settings list; its dialog ends the room', async () => {
+  const watchParty = inRoom()
+  watchParty.send = vi.fn(expectWire)
+  await openSheet(watchParty)
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Room' }))
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('Sam becomes the host.')
+  fireEvent.click(screen.getByRole('button', { name: 'End room' }))
+  expect(watchParty.send).toHaveBeenCalledWith({ t: 'end' })
+  expect(screen.queryByRole('dialog')).toBeNull()
+})
+
+test.each([['guest', {}], ['acting host', { acting_host: 'u1:d1' }]])('phone drawer, %s: Leave Room asks with Leave and Cancel only', async (who, room) => {
+  const watchParty = inRoom({ host: 'u2', ...room })
+  watchParty.send = vi.fn(expectWire)
+  const { session } = await openSheet(watchParty)
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  const rows = [...document.querySelectorAll('.kow-more-row')].map((r) => r.textContent)
+  expect(rows).toEqual(who === 'guest' ? ['Device', 'Leave Room'] : ['Room', 'Playback', 'Device', 'Leave Room'])
+  fireEvent.click(screen.getByRole('button', { name: 'Leave Room' }))
+  const dialog = screen.getByRole('alertdialog', { name: 'Leave the room?' })
+  expect(within(dialog).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Leave'])
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Leave' }))
+  expect(watchParty.send).toHaveBeenCalledWith({ t: 'leave' })
+  expect(session.exit).toHaveBeenCalled()
+})
+
+/* ---- the player's chip ---- */
+
+test.each([['playing', 'playing'], ['paused', 'paused'], ['waiting', 'waiting'], ['ended', 'ended'], ['idle', 'no title']] as const)(
+  'the player chip marks the room as %s; a click opens the panel and sends nothing', async (phase, word) => {
+    api({ '/watch-party/rooms/current': { id: 'r1', code: 'C', name: 'Movie night', item: ref } })
+    const watchParty = inRoom(phase === 'idle' ? idle : { phase })
+    watchParty.send = vi.fn(expectWire)
+    mount(<WatchPartyWidget variant="player" />, { watchParty })
+    const chip = screen.getByRole('button', { name: `Watch Party, 2 members, ${word}` })
+    const mark = chip.querySelector('.wp-state-icon')!
+    expect(mark).toHaveAttribute('data-phase', phase)
+    expect(mark).toHaveAttribute('aria-hidden', 'true')
+    expect(chip.querySelector('.wp-bars')).toBeNull()
+    fireEvent.click(chip)
+    expect(chip).toHaveAttribute('aria-expanded', 'true')
+    expect(await screen.findByRole('list', { name: 'Members' })).toBeTruthy()
+    expect(watchParty.send).not.toHaveBeenCalled()
+  })
 
 /* ---- the pill ---- */
 

@@ -87,13 +87,40 @@ test('non-host mobile settings pages hide host-only sections and fields', async 
   })
   mountPage('/watch-party/settings/room', watchParty)
 
-  // A direct visit to the host's Room section goes to Room settings. It holds only Device, so it shows its settings in
-  // place of a list: no host setting, read-only or not.
+  // A direct visit to the host's Room section goes to Room Settings: Device, then Leave Room.
   expect(await screen.findByRole('heading', { level: 1, name: 'Room Settings' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Room' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Playback' })).toBeNull()
-  expect(screen.getByRole('switch', { name: 'Smooth Catch-Up' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Leave Room' })).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Device' }))
+  expect(await screen.findByRole('switch', { name: 'Smooth Catch-Up' })).toBeTruthy()
   expect(screen.getByRole('switch', { name: 'Show Sync Meter' })).toBeTruthy()
   expect(screen.queryByRole('button', { name: /^Wait for Slow Members:/ })).toBeNull()
   expect(screen.queryByRole('button', { name: /^Who Can Join:/ })).toBeNull()
+})
+
+test('the phone page: Settings beside the name, what plays, the members with Invite, then the queue; Leave Room is in the settings', async () => {
+  const watchParty = makeWatchParty({ room: makeRoom({ name: 'Treble' }), memberId: 'u1:d1', members: [makeMember(), makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })], send: vi.fn() })
+  mountPage('/watch-party', watchParty)
+  const parts = [
+    screen.getByRole('heading', { level: 1, name: 'Treble' }),
+    screen.getByRole('button', { name: 'Settings' }),
+    screen.getByRole('button', { name: 'Open player' }),
+    screen.getByRole('list', { name: 'Members' }),
+    screen.getByRole('button', { name: 'Invite' }),
+    screen.getByRole('region', { name: 'Queue' }),
+  ]
+  for (let i = 1; i < parts.length; i++) expect(parts[i - 1]!.compareDocumentPosition(parts[i]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  expect(screen.queryByRole('button', { name: /Leave|End room/ })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Settings' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Leave Room' }))
+  expect(screen.getByRole('alertdialog')).toHaveTextContent('Sam becomes the host.')
+  fireEvent.click(screen.getByRole('button', { name: 'End room' }))
+  expect(watchParty.send).toHaveBeenCalledWith({ t: 'end' })
+})
+
+test('the phone page out of a room has no Settings button', () => {
+  mountPage('/watch-party', null)
+  expect(screen.getByRole('heading', { level: 1, name: 'Watch Party' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
 })

@@ -29,6 +29,9 @@ interface DrawerProps {
       the left of its header; the side and modal panels show it before the title. Escape and the backdrop still call
       `onClose`: a caller that shows a view passes an `onClose` that goes back. */
   back?: { label: string; onBack: () => void }
+  /** What Escape (and the Android back gesture) does in place of `onClose`: go back one view. The X, the backdrop and a drag
+      down still close. */
+  onEscape?: () => void
   /** The view's actions in the header: at the right of a bottom sheet's header (the Watch Party room's Settings), before the
       close X of a side or modal panel (the episode details' Previous and Next). */
   actions?: ReactNode
@@ -48,7 +51,7 @@ interface DrawerProps {
 /** A glass panel on the right, or with `variant="modal"` a wide one in the middle. It is a native modal dialog: the page
     behind is inert and focus stays inside. Escape and the backdrop close it; focus goes in on open and back to whatever
     opened it on close. */
-export function Drawer({ title, onClose: onClosed, children, className, variant = 'side', description, footer, back, actions, head: headKind = 'row', enter = true, fade = false, bodyRef }: DrawerProps) {
+export function Drawer({ title, onClose: onClosed, children, className, variant = 'side', description, footer, back, onEscape, actions, head: headKind = 'row', enter = true, fade = false, bodyRef }: DrawerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const press = useRef<{ x: number; y: number; moved: boolean } | null>(null)
   const [leaving, setLeaving] = useState(false)
@@ -74,7 +77,7 @@ export function Drawer({ title, onClose: onClosed, children, className, variant 
       className={`drawer-layer${fade ? ' drawer-fade' : ''}${leaving ? ' drawer-leaving' : ''}`}
       labelledBy={titleId}
       describedBy={sub ? descId : undefined}
-      onClose={onClose}
+      onClose={onEscape ?? onClose}
       initialFocus={() => panel.current?.querySelector<HTMLElement>('[data-autofocus]') ?? panel.current}
     >
       {/* The backdrop is a pointer shortcut; Escape and the close button are the keyboard paths. */}

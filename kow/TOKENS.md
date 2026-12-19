@@ -230,16 +230,18 @@ Components on top:
   fullscreen element draws nothing outside itself.
 - **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
 - **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
-  line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
+  line), a `textarea` with `.kow-input` (the same fill and line, `--radius-nested` corners, at least two
+  `--control-height` tall), `Segmented` (a short row of exclusive choices in one pill, the chosen one
   on `--accent` with `--ground` ink; the optional `labels` map shows other text for a stored value, e.g. `tmdb` as "TMDB"; with `icons` it shows icons only, in square 38px segments, so the
   track is 44px tall like a search field, and each label becomes that option's name and tooltip; the icon version is a
-  `--radius-chrome` rounded square, not a pill, and its lens is a neutral `--text` wash (`--radius-item`) with `--text` ink, not the accent), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
+  `--radius-chrome` rounded square, not a pill, and its lens is a neutral `--text` wash (`--radius-item`) with `--text` ink, not the accent; its icons are 20px and the ones that are not chosen are faded), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
   hairline, `--accent` with a `--ground` tick when on, a dash when mixed; the tick draws in with
   `--dur-base`; pass `label` for a row, or `aria-label` for a bare box in a table or tile), `Switch` (a `role="switch"` button; the track
   is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
   `--accent`-side `--ground`), and `ChoiceList` (a vertical radio list where a
-  choice can carry a hint, e.g. "Coming soon", or be disabled; `stacked` puts a hint that is a sentence under its
-  label and lights the chosen row), and `Select` (the
+  choice can carry a hint, e.g. "Coming soon", or be disabled; its radios line up with the text around the list and the
+  hover wash hangs past that edge; `stacked` puts a hint that is a sentence under its
+  label, lights the chosen row and keeps that row's box on the edge), and `Select` (the
   standard dropdown: a hairline pill with a muted name, the current value and a
   chevron, opening a single-choice `Menu`; `HeroSelector` is `Select` at hero size).
 - **Swatches** (`Swatches.tsx`): a radio group of round colour dots with a name under each, spread across the
@@ -467,11 +469,11 @@ rotates on `--dur-fast`/`--ease-soft`), `PosterArt` (shared material-tile frame 
 `Spotlight` (a vignette and a glass `sheet` card with an arrow pointing at one element, for a one-time tip; the
 caller owns whether it shows; `mark` gives the target the keyboard-focus outline), `useStored`
 (JSON in `localStorage`), `ShellItem.sub`, and
-the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTableIcon`.
+the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`.
 
 ## Added with search views
 
-`ViewListIcon` and `ViewCardsIcon` (the search page's List and Cards toggle, an icon `Segmented`). `PosterGrid` cards are links when the item has an `href` (buttons when it has `onOpen` instead), and a full `https://` poster URL (a
+`ViewListIcon` (pictures with text), `ViewCardsIcon` (tiles) and `ViewTableIcon` (a header line and rows in columns): the icons of `ViewSwitch`, an icon `Segmented`. They are for views only; `TableIcon`, a framed grid, is the database. `PosterGrid` cards are links when the item has an `href` (buttons when it has `onOpen` instead), and a full `https://` poster URL (a
 provider poster) is used as it is, without the API base.
 
 ## Added with Acquisition
@@ -516,7 +518,7 @@ The panel is a `Glass role="menu"` popover, or a `Drawer` on a phone; rows are `
 `--pill-neutral-*` and `--pill-warning-*`; errors `--pill-negative-ink`. New icons: `WatchPartyIcon` and `CrownIcon`
 (`packages/shared/src/icons/`, 20px, stroke 1.5).
 The player overlays (`PlayerWatchParty.css`) use `toast` and `sheet` materials; the member dot is `--warning`, the counter `--control`.
-The room's bottom row puts Invite at the left, a small Settings button (host only; the sliders icon at 1em, as tall as the text) in the middle, and Leave and End at the right. The Settings button uses `--control-height-sm` (`28px`), a small text button in a dense row, and `--fs-xs`.
+The bottom row of the player's menu puts Invite at the left, a small Settings button (the sliders icon at 1em, as tall as the text) in the middle, and Leave Room at the right. The Settings button uses `--control-height-sm` (`28px`), a small text button in a dense row, and `--fs-xs`.
 
 The header pill (also `WatchPartyWidget.css`): no new tokens. It is always `data-material="control"` glass: a circle out of a room, a pill with the room name in one. With no poster the icon sits right on the glass (no `--well` disc). Hover and open add the `--glass-row-hover` wash. In a room it keeps a
 `--glass-line` hairline; Needs you is `--notice-tint` with a `--notice-line` edge. The bars are `--accent`, the avatar

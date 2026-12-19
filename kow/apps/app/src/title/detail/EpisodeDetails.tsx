@@ -4,6 +4,7 @@ import { heroSrc } from '../titleImages'
 import { usePosterTint } from '../posterTint'
 import { clock, isPartial, resumeAt, type Progress } from '../playback'
 import { mainFile, useDownload } from '../titleMore'
+import { setWatchedLabel } from '../watchedLabel'
 import { EpisodeFacts } from '../EpisodeFacts'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { type Episode, type EpisodeListItem, type Link, type OwnedEpisode, type Play, type Season, type Series, art, episodeEyebrow, episodeKey, episodePlace, isOwned, left, seasonLabel, seasonName } from './model'
@@ -75,7 +76,7 @@ export function EpisodeDetails({ items, current, onStep, series, season, progres
                   <PlayIcon filled />{partial ? 'Resume' : 'Play'}{partial && p && <span className="td-left">{left(p)}</span>}
                 </HeroButton>
               )}
-              <HeroButton aria-pressed={watched} onClick={toggle}><CheckIcon />{watched ? 'Watched' : 'Mark watched'}</HeroButton>
+              <HeroButton aria-pressed={watched} onClick={toggle}><CheckIcon />{setWatchedLabel(watched)}</HeroButton>
               {more.length > 0 && <HeroMenu label="More for this episode" items={more}><DotsIcon /></HeroMenu>}
             </HeroActions>
           ) : forAdmin.length > 0 && (

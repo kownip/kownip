@@ -19,7 +19,7 @@ title is a button that opens the details dialog.
   pre-blurred picture, with `filter: none`. The body is at most 2200px wide and centred (`--page-w`): the hero's text,
   Details and the first poster of `More from` share its left edge.
 - `uw-seams` the soft backdrop has no hard column. A blur that Safari draws tile by tile has a step every 512px.
-- `uw-glass` after the pointer goes over the hero's glass buttons (`Back`, `More actions`, `Mark watched`) and
+- `uw-glass` after the pointer goes over the hero's glass buttons (`Back`, `More actions`, `Set Watched`) and
   leaves, no dark square stays behind a button.
 - `uw-menu` menu `More actions` opens over the backdrop and closes with Escape.
 - `uw-scroll` the wheel scrolls the page, and the art is still drawn after the scroll.
@@ -60,7 +60,7 @@ bugs: with the old CSS blur both pass `uw-seams`. Use the Safari MCP tools on th
    rects of `.td .hero`, `.td .hero-fill > .hero-picture` and `.td .hero-copy h1`. Safari's screenshot is 1:1 with
    CSS pixels when `innerWidth` is the image width. Check that first, and scale the rects if it is not.
 3. Score it: `node --no-warnings $V measure <png> '[["blur","edges",{"x":0,"y":<hero.y+60>,"width":<picture.x-40>,"height":<h1.y-hero.y-80>}]]'`.
-4. Hover `Back`, `More actions` and `Mark watched`, move to the genres line, `screenshot`, and score each
+4. Hover `Back`, `More actions` and `Set Watched`, move to the genres line, `screenshot`, and score each
    button's rect with `corners`.
 5. Scroll 300px over the hero (`page_interactions` `scroll`), `screenshot`, and score the art under the header
    with `mean`.
@@ -72,7 +72,7 @@ Reference scores from real Safari on 2026-12-14, the same title at 2560 wide:
 |---|---|---|
 | `edges` worst / typical | 5.3 / 0.32 at x=512 (CSS blur, tile seams) | 0.63 / 0.32 |
 | `mean` of the art after the scroll | 0.1 (`will-change: transform` on the soft layer) | 103.1 |
-| `corners` | 48.1 (the user's screenshot, `More actions`) | 0.7 (`Mark watched` in the same shot) |
+| `corners` | 48.1 (the user's screenshot, `More actions`) | 0.7 (`Set Watched` in the same shot) |
 
 ## Gotchas
 

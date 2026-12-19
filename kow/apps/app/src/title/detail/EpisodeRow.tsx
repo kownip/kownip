@@ -5,6 +5,7 @@ import { thumbSrc } from '../titleImages'
 import { isPartial, resumeAt, type Progress } from '../playback'
 import { needsTranscode, specLine, subtitleChoices } from '../specs'
 import { mainFile, useDownload } from '../titleMore'
+import { setWatchedLabel } from '../watchedLabel'
 import { type AcquisitionActions, type EpisodeActivity } from '../acquisition'
 import { RowAcquisition, SearchingButton, SearchingLane, StatusLane, StatusPill } from '../AcquisitionStatus'
 import { useEpisodeStatus } from '../EpisodeStatus'
@@ -14,7 +15,7 @@ import { useEpisodeSubtitle, useFoldedLabels, useWatchedToggle } from './hooks'
 import { IconBtn, PlayBtn } from './pieces'
 import { SubtitleMenu } from './MovieMenus'
 
-/** The episode's "…" menu on a wide screen: Play from beginning and Mark watched or unwatched, then an administrator's
+/** The episode's "…" menu on a wide screen: Play from beginning and Set Watched or Unwatched, then an administrator's
     entries, then the status of an upgrade on the way and its actions, then Details, Download and Report a problem, and
     an administrator's Delete last. It holds every action of the selected row. The phone's episode sheet lists the same
     actions, except Details: the sheet shows the details itself. */
@@ -27,7 +28,7 @@ export function episodeMenu({ watched, play, playFromStart, toggleWatched, onDet
   return [
     ...(play ? [{ label: play.resume ? 'Resume' : 'Play', icon: <PlayIcon />, onSelect: play.onSelect }] : []),
     ...(!play || play.resume ? [{ label: 'Play from beginning', icon: <RefreshIcon />, onSelect: playFromStart }] : []),
-    { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: toggleWatched },
+    { label: setWatchedLabel(watched), icon: <CheckIcon />, onSelect: toggleWatched },
     ...withSeparator(adminEntries),
     ...withSeparator(status),
     'separator',
@@ -103,7 +104,7 @@ export function EpisodeRow({ ep, progress, eyebrow, selected, marked = false, on
               <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => playEp(from)} />
               <span className="td-grp">
                 <IconBtn label="Play from beginning" onClick={() => playEp(0)}><RefreshIcon /></IconBtn>
-                <IconBtn label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs, ep.series_id)}><CheckIcon /></IconBtn>
+                <IconBtn label={setWatchedLabel(watched)} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs, ep.series_id)}><CheckIcon /></IconBtn>
               </span>
               {status.active && <StatusPill a={status.active} onOpen={status.onStatus} compact />}
               <span className="td-end"><SubtitleMenu choices={subtitleChoices(file)} current={subtitle} onPick={selectSubtitle} /></span>

@@ -104,13 +104,13 @@ test('without acquisition the tab bar at 800px has Users and Settings in the pla
   expect(tabs).toEqual(['Dashboard', 'Library', 'Users', 'Settings', 'More'])
 })
 
-test('without acquisition the phone top bar has no Downloads pill', async () => {
+test.each([true, false])('the phone top bar has no Downloads button (acquisition %s)', async (acquisition) => {
   phoneWidth()
-  serverSays(serverInfo(false))
+  serverSays(serverInfo(acquisition))
   renderAt('/dashboard', plainClient())
   await act(async () => {})
-  expect(screen.queryByRole('button', { name: /^Downloads/ })).toBeNull()
-  expect(asked().filter((url) => ACQUISITION_ROUTE.test(url))).toEqual([])
+  expect(within(document.querySelector<HTMLElement>('header.ph-bar')!).queryByRole('button', { name: /^Downloads/ })).toBeNull()
+  if (!acquisition) expect(asked().filter((url) => ACQUISITION_ROUTE.test(url))).toEqual([])
 })
 
 /* The Library settings button: on the Library page's title row; the rail's Library item unfolds its tabs. */
@@ -376,26 +376,3 @@ test('at phone width Download has a chip for every page, and a gear for its sett
   expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Clients'])
 })
 
-test('at phone width the admin top bar has the Downloads pill (no WatchParty): count and percent, the queue in a sheet, and See all', async () => {
-  phoneWidth()
-  const entry = (id: string, status: string) => ({ id, client_id: 'c', client_name: 'SAB', client_item_id: id, protocol: 'usenet', indexer_id: null, release_title: `Release ${id}`, guid: id, info_hash: null, size: 1, quality: '1080p', quality_name: '1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', live: { status, total_bytes: 100, remaining_bytes: 40, eta_seconds: 120 } })
-  vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => String(url).includes('/download-queue')
-    ? new Response(JSON.stringify({ items: [entry('a', 'downloading'), entry('b', 'downloading'), entry('c', 'paused')] }), { status: 200 })
-    : new Response(JSON.stringify({ items: [], dropped: 0 }), { status: 200 })))
-  renderAt('/users')
-  const bar = document.querySelector<HTMLElement>('header.ph-bar')!
-  expect(within(bar).queryByRole('button', { name: /^Watch Party/ })).toBeNull()
-  const button = within(bar).getByRole('button', { name: 'Downloads' })
-  expect(button.closest('.dl-pill')).toHaveAttribute('data-state', 'idle')
-  // Two downloading, each 60 of 100 bytes in: the pill widens to "2 · 60%" round a ring at 60%.
-  await waitFor(() => expect(button.querySelector('.dl-txt')).toHaveTextContent('2 · 60%'))
-  expect(button.closest('.dl-pill')).toHaveAttribute('data-state', 'active')
-  expect(button.closest<HTMLElement>('.dl-pill')!.style.getPropertyValue('--dl-p')).toBe('0.6')
-  expect(button).toHaveAttribute('title', 'Downloads, 2 downloading, 60%')
-  fireEvent.click(button)
-  const sheet = await screen.findByRole('dialog', { name: 'Downloads' })
-  expect(within(sheet).getAllByRole('listitem')).toHaveLength(3)
-  expect(within(sheet).getByText('Release a')).toBeInTheDocument()
-  fireEvent.click(within(sheet).getByRole('button', { name: 'See all' }))
-  await waitFor(() => expect(screen.getByRole('heading', { name: 'Downloads' })).toBeInTheDocument())
-})

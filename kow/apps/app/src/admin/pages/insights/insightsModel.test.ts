@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { bucketNames, customRange, dayAndTime, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
+import { bucketNames, customRange, dayAndTime, directPeak, filtersOf, formatDuration, formatShare, parseDay, rangeShort, rangeStart, sinceHistory, startsBeforeHistory } from './insightsModel'
 
 test('durations read as hours and minutes', () => {
   expect(formatDuration(0)).toBe('0 min')
@@ -81,3 +81,12 @@ test('a moment in a table cell is its day (Today, Yesterday or the date) over it
   expect(dayAndTime('2026-12-16T05:00:00Z', 'Asia/Tokyo', now)).toEqual({ day: 'Yesterday', time: '14:00' })
 })
 
+
+test('the short form of a range: the preset, or the days of a Custom range', () => {
+  expect((['24h', '7d', '30d', '90d', '1y', 'all'] as const).map((r) => rangeShort(r, '2026-11-01', '2026-11-30'))).toEqual(['24h', '7d', '30d', '90d', '1y', 'All'])
+  expect(rangeShort('custom', '2026-11-01', '2026-11-01')).toBe('1d')
+  expect(rangeShort('custom', '2026-11-01', '2026-11-12')).toBe('12d')
+  // the last day before the first one: the range is read the right way round
+  expect(rangeShort('custom', '2026-11-12', '2026-11-01')).toBe('12d')
+  expect(rangeShort('custom', '2024-01-01', '2026-12-30')).toBe('3y')
+})

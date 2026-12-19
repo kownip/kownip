@@ -40,7 +40,7 @@ fn condition() -> impl Strategy<Value = Value> {
     )
 }
 
-/// Formats with names that differ, as the store keeps them.
+/// Formats the store takes, with names that differ.
 fn formats() -> impl Strategy<Value = Vec<StoredFormat>> {
     let body = (prop::collection::vec(condition(), 1..6), any::<bool>());
     prop::collection::btree_map("[a-zé ()\"]{0,6}[a-z]", body, 0..5).prop_map(|map| {
@@ -62,6 +62,7 @@ fn formats() -> impl Strategy<Value = Vec<StoredFormat>> {
                 created_at: Timestamp(0),
                 updated_at: Timestamp(0),
             })
+            .inspect(|stored| stored.format.validate().unwrap())
             .collect()
     })
 }

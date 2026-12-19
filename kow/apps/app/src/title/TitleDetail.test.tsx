@@ -252,7 +252,7 @@ test('wide: a missing episode fetches its full details, shows the air date and N
   expect(within(within(panel).getByRole('region', { name: 'Guest stars' })).getByText('Gus Guest')).toBeInTheDocument()
   expect(within(panel).getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt999/')
   expect(panel.querySelector('.td-hero-meta')).toHaveTextContent(/2024.*· 30 min · Not downloaded|Feb.*Not downloaded/)
-  expect(within(panel).queryByRole('button', { name: /Mark watched|Play/ })).toBeNull()
+  expect(within(panel).queryByRole('button', { name: /Set Watched|Play/ })).toBeNull()
 })
 
 type Call = { method: string; path: string; body: unknown }
@@ -592,7 +592,7 @@ test('wide: cmd and shift clicks mark episodes, the strip counts them and Escape
   clickRow(await part(4), { metaKey: true })
   const bar = await screen.findByRole('toolbar', { name: 'Actions for the selected episodes' })
   expect(within(bar).getByRole('status')).toHaveTextContent('2 selected')
-  expect(within(bar).getByRole('button', { name: 'Mark watched' })).toBeInTheDocument()
+  expect(within(bar).getByRole('button', { name: 'Set Watched' })).toBeInTheDocument()
   expect(document.querySelectorAll('.td-ep.is-marked')).toHaveLength(2)
   expect((await part(2)).getAttribute('aria-expanded')).toBe('false')
   clickRow(await part(1), { shiftKey: true })
@@ -624,6 +624,30 @@ test('wide: the table view lists the episodes with check boxes that mark them, a
   const menu = await screen.findByRole('menu', { name: 'Actions for Part 2' })
   expect(itemLabels(menu)[0]).toBe('Play')
   expect(itemLabels(menu)).not.toContain('Play from beginning')
+})
+
+test('wide: in the table view a click on a row marks it, and a double click opens the details and leaves the marks as they were', async () => {
+  signedInAs(true)
+  onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
+  threeEpisodes()
+  mount(series, null)
+  await screen.findByRole('button', { name: 'Part 3' })
+  fireEvent.click(await screen.findByRole('radio', { name: 'Table' }))
+  const table = await screen.findByRole('table')
+  const row = (n: number) => within(table).getByRole('checkbox', { name: `Select Part ${n}` }).closest('tr')!
+  fireEvent.click(row(2).querySelector('.td-tc-title')!)
+  expect(row(2)).toHaveClass('is-marked')
+  // A double click is click, click, dblclick: part 4 ends unmarked, part 2 stays marked.
+  const four = row(4).querySelector('.td-tc-title')!
+  fireEvent.click(four)
+  fireEvent.click(four)
+  fireEvent.doubleClick(four)
+  expect(row(4)).not.toHaveClass('is-marked')
+  expect(row(2)).toHaveClass('is-marked')
+  expect(await screen.findByRole('dialog', { name: /Part 4/ })).toBeInTheDocument()
+  // The row's menu button does not mark the row.
+  fireEvent.click(within(table).getByRole('button', { name: 'Actions for Part 3' }))
+  expect(row(3)).not.toHaveClass('is-marked')
 })
 
 test('wide: a wheel over the episodes moves the page first after each change of view', async () => {

@@ -466,7 +466,8 @@ test('the profiles table has the facts and the actions of the cards', async () =
   renderPage()
   await screen.findByRole('list', { name: 'Quality profiles' })
   fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
-  const row = (await screen.findByText('HD')).closest('tr')!
+  const table = await screen.findByRole('table', { name: 'Quality profiles' })
+  const row = (await within(table).findByText('HD')).closest('tr')!
   const cell = (label: string) => row.querySelector(`td[data-label="${label}"]`)
   expect(cell('Qualities')).toHaveTextContent('Remux-2160p, WEBDL-1080p')
   expect(cell('Upgrade until')).toHaveTextContent('WEBDL-1080p')
@@ -485,7 +486,8 @@ test('the formats table shows the conditions and the score in each profile', asy
   renderPage('formats')
   await screen.findByRole('list', { name: 'Custom formats' })
   fireEvent.click(screen.getByRole('radio', { name: 'Table' }))
-  const row = (await screen.findByText('HDR')).closest('tr')!
+  const table = await screen.findByRole('table', { name: 'Custom formats' })
+  const row = (await within(table).findByText('HDR')).closest('tr')!
   expect(row.querySelector('td[data-label="Conditions"]')).toHaveTextContent('1 · HDR10')
   expect(row.querySelector('td[data-label="In file name"]')).toHaveTextContent('No')
   expect(row.querySelector('td[data-label="Scores"]')).toHaveTextContent('—')
