@@ -34,7 +34,6 @@
 .pl-prompt p, .pl-waiting p { margin: 0; }
 .pl-prompt-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .pl-tap { padding: 8px 14px; border: 0; color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
-.pl-btn:disabled { opacity: 0.4; cursor: default; }
 
 /* On mobile, centre notifications in the upper middle of the player instead of hanging them off the right chip. */
 @media (max-width: 860px) {

@@ -466,7 +466,7 @@ describe('PlayerHost', () => {
       const pick = choice?.subtitle
       if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
       const n = pick && 'track' in pick ? pick.track : 2
-      return { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
+      return { url: '/stream/a.m3u8', mode: 'remux', file_id: 'f1', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
     })
     // The page's WebVTT layer never gets its segments; the viewer has no playback preference stored.
     vi.spyOn(globalThis, 'fetch').mockImplementation((input) => String(input instanceof Request ? input.url : input).includes('/me/preferences/')

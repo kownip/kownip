@@ -11640,13 +11640,14 @@ export interface components {
                     playlist_url: string;
                     /**
                      * @description One segment, with `{index}` in place of the segment's
-                     *     number (the playlist's first segment is `first_index`, the
-                     *     next is `first_index + 1`). A `vtt` segment is a WebVTT
+                     *     number. Take the number from the segment's name in the
+                     *     playlist (`seg-12-t1.vtt` is 12), also for an `ass`
+                     *     track. Do not count: the numbers can skip, because a
+                     *     long key-frame interval takes several. A `vtt` segment is a WebVTT
                      *     document; an `ass` segment is the `Dialogue:` lines of its
                      *     cues, to add to the script `header_url` names.
                      */
                     segment_url: string;
-                    first_index: number;
                     /** Format: int64 */
                     lookback_ms: number;
                     /**

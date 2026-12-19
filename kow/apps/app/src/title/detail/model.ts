@@ -43,7 +43,12 @@ export const art = (_id: string, url?: string) => (url ? `url("${url}") center /
 /** "Series · S1 E2", or "Series · Special 2" for season 0. */
 export const episodeEyebrow = (series: string, s: Season, e: { number: number }) => `${series} · ${s.number === 0 ? `Special ${e.number}` : `S${s.number} E${e.number}`}`
 
-export const seasonName = (s: Season) => s.title || (s.number === 0 ? 'Specials' : `Season ${s.number}`)
+/** "Season 2", or "Specials" for season 0: for chips, buttons and lists, where a season's own name can be too long to tell
+    the seasons apart. */
+export const seasonLabel = (n: number) => (n === 0 ? 'Specials' : `Season ${n}`)
+
+/** The season's own name ("Entertainment District Arc"), else its label. Only for a place with room for it. */
+export const seasonName = (s: Season) => s.title || seasonLabel(s.number)
 
 export const left = (p: Progress) => {
   const min = Math.max(1, Math.round((p.duration_ms - p.position_ms) / 60000))

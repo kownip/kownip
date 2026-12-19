@@ -786,3 +786,16 @@ test('desktop: without a Video pick, Play names no file, and moss picks it', asy
   expect(play.mock.lastCall?.[0].fileId).toBeUndefined()
   expect(play.mock.lastCall?.[0].subtitle).toBeUndefined()
 })
+
+test('wide: a season with a long name of its own has its number on the chip, and its name in its details', async () => {
+  const name = 'Rascal Does Not Dream of Santa Claus'
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue({ ...guide, seasons: guide.seasons.map((s) => (s.number === 2 ? { ...s, title: name } : s)) } as never)
+  mount(twoSeasons, null)
+  const chip = await screen.findByRole('button', { name: 'Season 2', pressed: false })
+  expect(screen.queryByText(name)).toBeNull()
+  fireEvent.click(chip)
+  fireEvent.click(await screen.findByRole('button', { name: 'Season 2', pressed: true }))
+  const panel = await screen.findByRole('dialog', { name: `Ashfall · ${name}` })
+  expect(within(panel).getByRole('heading', { name })).toBeInTheDocument()
+  expect(within(panel).getByText('Ashfall · Season 2')).toBeInTheDocument()
+})

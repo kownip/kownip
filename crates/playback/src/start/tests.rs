@@ -402,7 +402,6 @@ pub(crate) struct DecodedSubtitle {
 pub(crate) struct DecodedSegments {
     pub(crate) playlist_url: String,
     pub(crate) segment_url: String,
-    pub(crate) first_index: u32,
     pub(crate) lookback_ms: u64,
     #[serde(default)]
     pub(crate) header_url: Option<String>,

@@ -51,15 +51,15 @@ let n = 0
 /** A track with a fresh URL, so the feed's cache of the last track does not carry over from another test. */
 function track(): SubtitleSegments {
   n++
-  return { playlist_url: `/t${n}/subs.m3u8`, segment_url: `/t${n}/seg-{index}.ass`, first_index: 0, lookback_ms: 30000, header_url: `/t${n}/header.ass` }
+  return { playlist_url: `/t${n}/subs.m3u8`, segment_url: `/t${n}/seg-{index}.ass`, lookback_ms: 30000, header_url: `/t${n}/header.ass` }
 }
-const PLAYLIST = '#EXTM3U\n#EXTINF:10,\nseg-0.ass\n#EXTINF:10,\nseg-1.ass\n#EXT-X-ENDLIST\n'
+const PLAYLIST = '#EXTM3U\n#EXTINF:10,\nseg-0-t1.vtt\n#EXTINF:10,\nseg-1-t1.vtt\n#EXT-X-ENDLIST\n'
 
 /** The server: the playlist, the header (`headerStatus`), and each segment (`segmentStatus`, with its lines). */
-function serve(segments: string[], { headerStatus = 200, segmentStatus = 200 } = {}) {
+function serve(segments: string[], { headerStatus = 200, segmentStatus = 200, playlist = PLAYLIST } = {}) {
   return vi.spyOn(globalThis, 'fetch').mockImplementation((input) => {
     const url = String(input)
-    if (url.endsWith('.m3u8')) return Promise.resolve(new Response(PLAYLIST))
+    if (url.endsWith('.m3u8')) return Promise.resolve(new Response(playlist))
     if (url.endsWith('header.ass')) return Promise.resolve(new Response(headerStatus === 200 ? HEADER : '', { status: headerStatus }))
     const index = Number(/seg-(\d+)/.exec(url)![1])
     return Promise.resolve(new Response(segments[index] ?? '', { status: segmentStatus }))
@@ -112,4 +112,16 @@ test('CueLayer keeps its feed and its cues when the player renders again', async
   expect(screen.getByTestId('cue').textContent).toBe('Hello')
   expect(signals.some((s) => s.aborted)).toBe(false)
   expect(fetched).toHaveBeenCalledTimes(requests)
+})
+
+// A key-frame interval longer than a segment takes several numbers, so the playlist skips some. Counting from the first one
+// falls further behind the picture with each skip, until no line arrives in time.
+test('the feed takes each segment number from the playlist, whose numbers can skip', async () => {
+  const segments: string[] = []
+  segments[9] = `${line('0:00:21.00', '0:00:24.00', 'Nine')}\n`
+  const fetched = serve(segments, { playlist: '#EXTM3U\n#EXTINF:10,\nseg-1-t1.vtt\n#EXTINF:10.5,\nseg-4-t1.vtt\n#EXTINF:10,\nseg-9-t1.vtt\n#EXT-X-ENDLIST\n' })
+  render(<CueLayer video={video(22)} segments={track()} style={{} as never} onFail={() => {}} />)
+  await waitFor(() => expect(screen.getByTestId('cue').textContent).toBe('Nine'))
+  const asked = fetched.mock.calls.flatMap(([url]) => /seg-(\d+)/.exec(String(url))?.[1] ?? [])
+  expect(asked.sort()).toEqual(['1', '4', '9'])
 })
