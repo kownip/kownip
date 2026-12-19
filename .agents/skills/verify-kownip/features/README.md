@@ -1,7 +1,7 @@
 # kownip verification map
 
 This folder is the maintained list of what kownip does for a user and what proves that it works. Read this index,
-then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, films, seasons, episodes and anime downloaded from Usenet into a
+then use the feature file as the recipe. The map covers search, the Home layout on wide windows, the ultrawide layout, the settings pages at every width, the Segments tab, the Reduce motion preference, the calendar, player seeking, the Player settings page, the player subtitle size, the player's quality names and PGS subtitles, the player's debug info, the acquisition switch, what the app hides while acquisition is off, reporting problems to the admin (issues), signing in a device with a code, a 4K film from Usenet on demand on a new server, films, seasons, episodes and anime downloaded from Usenet into a
 library on a real server (kn-dev), the admin Insights page, every button and menu of a title page, and every control of
 the player. The Usenet features use a new title each run and delete the previous one (SKILL.md, A real server). Add other features with the same shape.
 
@@ -50,6 +50,7 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | System results for an admin | [search-admin.md](./search-admin.md) | `search-admin` | passes (2026-12-17) |
 | Search at phone width | [search-phone.md](./search-phone.md) | `search-phone --phone` | passes (2026-12-17) |
 | Home on wide windows: margins, hero under the bar, scale with the window | [home-layout.md](./home-layout.md) | `home-layout` | passes (2026-12-17) |
+| Calendar: add series, month, week and list, the settings and the switch, 1024 to 3440 px and phone | [calendar.md](./calendar.md) | `calendar`, then `calendar --phone` | passes, desktop and `--phone` (2026-12-19) |
 | Reduce motion: only fades, desktop and phone | [reduce-motion.md](./reduce-motion.md) | `reduce-motion`, and `reduce-motion --phone` | passes, desktop and `--phone` (2026-12-17) |
 | Player seek interval and all seek methods | [player-seek.md](./player-seek.md) | `player-seek` | passes on desktop; `--phone` fails at `seek-mini`: the mini player is under the title sheet (app bug, player-controls.md, Gotchas) (2026-12-17) |
 | Player settings: Video and Audio rows that work, and the player following them | [player-settings.md](./player-settings.md) | `player-settings` | passes, desktop and `--phone` (2026-12-17, after the phone tap on Open) |
