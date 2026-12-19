@@ -1,14 +1,14 @@
 /* The local mount: moss mounts the library, read-only, at a folder on the computer that runs it. On macOS it mounts its
    own NFS export (so the export must be on); on Linux it serves the folder over FUSE. The settings are moss's
    (KOWNIP_EXPORT_NFS_*, KOWNIP_EXPORT_MOUNT_*); moss checks them, and its refusal shows under the field it names. The
-   states of the mount and the NFS listener are the `export.mount` and `export.nfs` entries of the schedule list. The API
+   states of the mount and the NFS listener are the `mount` and `nfs` entries of the services route. The API
    does not say which platform the server runs on, so the page shows the NFS export everywhere and says where it is
    needed. */
 import { useId, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useNow } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
-import { scheduleKeys, MOUNT_TIMER, NFS_TIMER, useSchedule, type MountStatus } from '../api/queries/otherApps'
+import { servicesKey, useService, type MountStatus } from '../api/queries/otherApps'
 import { ago } from '../../title/acquisition'
 import { ListenerPill } from './ListenerPill'
 import { MOUNT_KEYS, plainReason } from './otherAppsModel'
@@ -30,8 +30,8 @@ const MOUNT_STATE: Record<MountStatus['state'], { label: string; tone: string }>
 /** The mount's state: a pill, since when, the folder, and why it failed or what to know about it. */
 function MountState() {
   const now = useNow(30_000)
-  const entryQ = useSchedule(MOUNT_TIMER)
-  const mount = entryQ.data?.mount
+  const entryQ = useService('mount')
+  const mount = entryQ.data
   return (
     <SettingsSection title="State" about="kownip checks the mounted folder about every 10 seconds. A folder that does not answer is mounted again.">
       <Surface variant="panel">
@@ -68,9 +68,9 @@ function MountState() {
 export function LocalMount() {
   const queryClient = useQueryClient()
   const settingsQ = useSettings()
-  const nfsQ = useSchedule(NFS_TIMER)
+  const nfsQ = useService('nfs')
   // A saved change can start or stop the mount and the listener: ask for their state again at once.
-  const saver = useSettingSaver({ onSaved: () => void queryClient.invalidateQueries({ queryKey: scheduleKeys.all }) })
+  const saver = useSettingSaver({ onSaved: () => void queryClient.invalidateQueries({ queryKey: servicesKey }) })
   const ids = { key: useId(), path: useId(), port: useId() }
   const items = settingsQ.data?.items
   const byKey = useMemo(() => new Map((items ?? []).map((s) => [s.key, s])), [items])
@@ -137,7 +137,7 @@ export function LocalMount() {
             desc="Serve the library over NFS, read-only, on 127.0.0.1 only. Turning it off unmounts the folder on macOS."
             error={saver.errors[MOUNT_KEYS.nfs]}
             saved={saver.savedKey === MOUNT_KEYS.nfs}
-            extra={<ListenerPill on={nfsOn} listener={nfsQ.data?.listener} />}
+            extra={<ListenerPill on={nfsOn} listener={nfsQ.data} />}
           >
             <Switch label={nfsOn ? 'On' : 'Off'} checked={nfsOn} disabled={locked(MOUNT_KEYS.nfs)} onChange={(on) => saver.save(MOUNT_KEYS.nfs, on ? 'true' : 'false')} />
           </OptionRow>

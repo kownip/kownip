@@ -7,7 +7,7 @@ import { Link } from 'react-router'
 import { day } from './day'
 
 const focusOnce = (el: HTMLInputElement | null) => el?.focus()
-const LAST_METHOD = "You can't remove your last way to sign in. Add another passkey or keep your password."
+const LAST_METHOD = "You can't remove your last way to sign in. Add another passkey, or sign in once with the one you keep, then try again."
 
 /** Passkeys for this account: add, rename and remove them, and stop using a password. Absent when the server cannot
     offer passkeys. moss says in the list whether the account has a password (`has_password`); the page above
@@ -116,7 +116,7 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
       onHasPassword(false)
       toast('Password removed. You sign in with a passkey.')
     } catch (err) {
-      setRemoveError(err instanceof ApiError && err.code === 'last_sign_in_method' ? 'Add a passkey first. Without one you could not sign in.' : describeError(err, '').message)
+      setRemoveError(err instanceof ApiError && err.code === 'last_sign_in_method' ? 'Sign in with your passkey once first, so kownip knows that it works. If it does not work, add a new one.' : describeError(err, '').message)
     }
     setPending(false)
     setAskingPassword(false)

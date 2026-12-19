@@ -1,6 +1,7 @@
 /* The People tab's list. moss searches, sorts and pages it: the tab sends `q`, `sort`, `limit` and `offset`, and the
    address holds them (`?tab=people&q=ada&sort=plays&page=2`). This file maps between the address, the table's columns and
    the call. */
+import { pagesFor } from '../../components/pageCount'
 import type { InsightsPeople, InsightsPeopleParams, InsightsPeopleSort } from '../../api/queries/insights'
 
 export type Person = InsightsPeople['users'][number]
@@ -34,4 +35,4 @@ export function parsePage(value: string | null): number {
   return Number.isInteger(n) && n >= 1 ? n : 1
 }
 
-export const pagesOf = (total: number) => Math.max(1, Math.ceil(total / PEOPLE_PAGE_SIZE))
+export const pagesOf = (total: number) => pagesFor(total, PEOPLE_PAGE_SIZE)

@@ -49,7 +49,7 @@
 .td-hero-summary-more-btn svg { width: var(--icon); height: var(--icon); }
 /* Clear art (or a compact fallback title) sits beside the short facts on one row and stops before the centre toggle. */
 .td-hero-summary-copy { display: flex; align-items: center; gap: 2px 12px; flex: 1; min-width: 0; overflow: hidden; }
-.td-hero-summary h1 { flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--fs-lg); line-height: 1.25; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.td-hero-summary h1 { --hero-title-lines: 1; flex: 0 1 auto; min-width: 0; margin: 0; font-size: var(--fs-lg); line-height: 1.25; overflow: hidden; overflow-wrap: anywhere; }
 .td-hero-summary h1 .hero-logo { display: block; width: auto; max-width: min(100%, 320px); height: 72px; object-fit: contain; object-position: left center; }
 .td-hero-summary .td-facts { flex: 0 0 auto; display: block; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-xs); }
 .td-hero-summary .td-facts > * + *::before { margin-inline: 8px; }
@@ -115,7 +115,9 @@
 .td-left { margin-left: 4px; padding-left: 10px; border-left: 1px solid rgba(0, 0, 0, 0.25); font-weight: 400; opacity: 0.72; }
 
 /* ---- season chips, directly above the list ---- */
-.hm.td { --td-inset: 40px; --td-row-inset: calc(var(--td-inset) - 10px); --chips-h: 40px; --td-list-top: calc(var(--gap) * 2); padding-bottom: var(--pad); }
+/* --td-inset is how far the text starts inside the page's body: 40px, and less as the body nears its full width (--page-w),
+   where the text starts on the body's edge. The hero's text, the Details and the rows all use it, so they share one edge. */
+.hm.td { --td-inset: clamp(0px, var(--page-edge) + 40px - var(--page-x), 40px); --td-row-inset: max(0px, var(--td-inset) - 10px); --chips-h: 40px; --td-list-top: calc(var(--gap) * 2); padding-bottom: var(--pad); }
 /* The page is the user's colour at the header, goes to black behind the hero, and comes back to the user's colour behind the list. */
 .hm.td::after { content: ''; position: absolute; z-index: -1; inset: 0 0 auto 0; pointer-events: none; height: calc(var(--bar-h) + var(--gap) * 2 + clamp(572px, 70.4vh, 792px) + var(--pad) * 2 + 320px); background: linear-gradient(180deg, transparent var(--bar-h), #000 calc(var(--bar-h) + var(--gap)), #000 80%, transparent); }
 /* At the page's end the list fills the window below the header bar, with --td-list-top between the bar and the chips. */
@@ -155,7 +157,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td[data-hero-collapsed] .td-scroll { flex: 1; min-height: 0; max-height: none; overscroll-behavior-y: contain; }
 
 /* ---- the scroller: fades before its top and its bottom edge ---- */
-.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
+.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 6px var(--td-row-inset) 16px; scroll-padding-block: calc(var(--ft) + 8px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--chips-h) - var(--td-steps, 0px) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out); }
@@ -363,7 +365,10 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
    fades into the panel; the episode's name and its actions sit on it, sized like a smaller Home hero. */
 /* Its height follows the width at 2.2:1, capped at 56vh. Not `aspect-ratio`: with an auto width the browser carries the
    max-height through the ratio into a max-width, and in a short window the hero stops short of the panel's right edge. */
-.td-details-panel .drawer-body { container-type: inline-size; }
+/* No scrollbar, as on the page behind it: where a scrollbar takes room, one that comes with an unfolded section (the crew)
+   would make everything in the panel narrower, and a reserved strip would show beside the art. */
+.td-details-panel .drawer-body { container-type: inline-size; scrollbar-width: none; }
+.td-details-panel .drawer-body::-webkit-scrollbar { display: none; }
 .td-hero { --hero-btn-h: 48px; --hero-radius: 13px; position: relative; overflow: clip; display: flex; align-items: flex-end; height: var(--td-hero-h); margin: 0 calc(-1 * var(--td-pad)) 8px; }
 /* As on the phone: the still lags the scroll and dims (phone/backdropScroll.css, on the compositor, where the browser runs
    scroll-driven animations; elsewhere it stays put). The modal's body is the scroller. */
@@ -414,7 +419,7 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 
 
 /* The poster row starts on the same left edge as the text above it. */
-.td-sec .hm-row { padding-left: calc(var(--page-x) + var(--td-inset)); scroll-padding-left: calc(var(--page-x) + var(--td-inset)); }
+.td-sec .hm-row { padding-left: calc(var(--row-bleed) + var(--td-inset)); scroll-padding-left: calc(var(--row-bleed) + var(--td-inset)); }
 
 .td-sk-title { height: 40px; border-radius: var(--radius-item); }
 
@@ -495,18 +500,24 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
      the window's height too, so the heights that fit the list in the window are divided by the scale (the chips' row,
      inside the zoom, is not). */
   .td:not(.td--sheet):not(.td--phone) .td-list { zoom: var(--hero-scale, 1); }
+  /* The hero's card and the list's scroller keep the window's width, less --page-edge: the art fills the window, and the
+     wheel scrolls the list beside its rows too. Only what is in them stays inside the page's body. (The list's margin is
+     inside its own zoom.) */
+  .td:not(.td--sheet):not(.td--phone) .hero { margin-inline: calc(var(--page-edge) - var(--page-x)); }
+  .td:not(.td--sheet):not(.td--phone) .td-list { margin-inline: calc((var(--page-edge) - var(--page-x)) / var(--hero-scale, 1)); }
   /* Back and the breadcrumbs grow with the rest of the page (the header bar too: HomePage.css). */
   .td:not(.td--sheet):not(.td--phone) .hero-top { gap: calc(12px * var(--hero-scale, 1)); }
   .td:not(.td--sheet):not(.td--phone) .hero-top > * { zoom: var(--hero-scale, 1); }
   /* The season chips and the count beside them are a step larger than the phone's, closer to the hero's controls. */
   .td:not(.td--sheet):not(.td--phone) .td-chip { height: 40px; padding: 0 18px; font-size: var(--fs-md); }
   .td:not(.td--sheet):not(.td--phone) .td-count { font-size: var(--fs-md); }
-  /* The top section (Back, the breadcrumbs, the text and the buttons) is at most --title-top-w wide, centred in the hero.
-     The art still fills the hero. */
-  .td:not(.td--sheet):not(.td--phone) .hero-copy { padding-inline: max(var(--hero-inset), (100% - var(--title-top-w)) / 2); }
-  .td:not(.td--sheet):not(.td--phone) .hero-top { left: max(var(--gap), (100% - var(--title-top-w)) / 2 + var(--gap) - var(--hero-inset)); }
+  /* The top section (Back, the breadcrumbs, the text and the buttons) stays inside the page's body (--page-x), on the same
+     left edge as the sections below. --copy-x is that edge, from the hero's own. */
+  .td:not(.td--sheet):not(.td--phone) .hero { --copy-x: calc(var(--page-x) - var(--page-edge) + var(--td-inset)); }
+  .td:not(.td--sheet):not(.td--phone) .hero-copy { padding-inline: var(--copy-x); }
+  .td:not(.td--sheet):not(.td--phone) .hero-top { left: calc(var(--copy-x) + var(--gap) - var(--hero-inset)); }
   .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-list { min-height: calc((100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1)); }
-  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-scroll { max-height: max(320px, calc((100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1) - var(--chips-h))); }
+  .td:not(.td--sheet):not(.td--phone):not([data-hero-collapsed]) .td-scroll { max-height: max(320px, calc((100dvh - var(--bar-h) - var(--gap) - var(--td-list-top) - var(--pad)) / var(--hero-scale, 1) - var(--chips-h) - var(--td-steps, 0px))); }
 }
 
 /* ---- ultrawide (21:9 and wider): no hero card. As on Home (HomePage.css), the art is the page's backdrop: it runs
@@ -521,14 +532,13 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
   .hm.td:not(.td--sheet) { --td-above: calc(var(--bar-h) + max(var(--gap), var(--pad))); --td-shelf: calc(143px + 170 * var(--card-px)); overflow-x: clip; }
   .td:not(.td--sheet) .hero {
-    margin: var(--pad) calc(-1 * var(--page-x)) 0; border-radius: 0;
+    margin-bottom: 0; border-radius: 0;
     overflow: visible; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none;
   }
   .td:not(.td--sheet) .hero::before, .td:not(.td--sheet) .hero::after { display: none; }
-  /* The text and the buttons keep the place they had in the card (the hero is --page-x wider on each side now), and stay
-     at most --title-top-w wide, centred, so they do not reach the window's edges. */
-  .td:not(.td--sheet) .hero-copy { padding-inline: max(var(--hero-inset) + var(--page-x), (100% - var(--title-top-w)) / 2); padding-bottom: 24px; }
-  .td:not(.td--sheet) .hero-top { left: max(var(--gap) + var(--page-x), (100% - var(--title-top-w)) / 2 + var(--gap) - var(--hero-inset)); }
+  /* The text and the buttons keep the place they had in the card: the hero starts at the window's edge now. */
+  .td:not(.td--sheet):not(.td--phone) .hero { --copy-x: calc(var(--page-x) + var(--td-inset)); margin-inline: calc(-1 * var(--page-x)); }
+  .td:not(.td--sheet) .hero-copy { padding-bottom: 24px; }
   .td:not(.td--sheet) .hero-fill {
     /* Before any scroll the hero's top is --td-above below the window's top, so these put the art's top at the window's
        top and its bottom a gap above the window's bottom, as on Home. It always runs on at least --gap below the hero. */
@@ -605,7 +615,7 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
   .td-ph-peek { position: absolute; inset: -24px; filter: blur(14px) brightness(0.8); transition: opacity var(--dur-slow) var(--ease-soft); }
   .td-ph-peek > .td-ph-back { background-size: cover !important; background-position: center 20% !important; }
   .td-ph-peek[data-gone] { opacity: 0; }
-  .td-ph-title { position: relative; display: grid; place-items: end center; width: min(70vw, 440px); max-height: 90px; margin: 0 0 8px; overflow: hidden; font-size: var(--fs-title); line-height: 1.1; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
+  .td-ph-title { --hero-title-lines: 3; position: relative; display: grid; place-items: end center; width: min(70vw, 440px); max-height: 90px; margin: 0 0 8px; overflow: hidden; font-size: var(--fs-title); line-height: 1.1; font-weight: 700; text-align: center; overflow-wrap: anywhere; }
   .td-ph-title img { display: block; max-width: 100%; max-height: 90px; object-fit: contain; }
   .td-ph-body { display: grid; gap: 4px; padding: 0 var(--gap); text-align: center; }
   .td-ph-facts { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -683,11 +693,17 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 /* No edge fades: the header row stays put at the top and the rows scroll under it. */
 .td-scroll.td-scroll--table, .td-scroll.td-scroll--table[data-top] { padding-top: 0; -webkit-mask-image: none; mask-image: none; }
 .td-table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
-/* The header as on the flat admin tables: faint small text, closed by one hairline. It covers the rows that pass under it. */
-.td-table th { position: sticky; top: 0; z-index: 2; height: 40px; padding: 0 10px; border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: var(--fs-xs); font-weight: 400; text-align: left; white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-soft); }
-/* The header row has no fill of its own while the table is at its top, so the backdrop shows through it as it does
-   around the chips (on a wide window the backdrop runs behind the list). Once rows scroll under it, it covers them. */
-.td-scroll--table[data-top] .td-table th { background: var(--ground); }
+/* The glass behind the header (the `bar` material, on ::before). It is an element of its own in front of the table: WebKit
+   sizes a box inside a <thead> by the whole table. At the top of the table it is off and the backdrop shows through, as it
+   does around the chips. Once rows pass under the header it blurs them, and keeps the colours of the artwork behind. */
+.td-table-glass { position: sticky; top: 0; z-index: 1; height: 40px; margin-bottom: -40px; pointer-events: none; }
+.td-table-glass::before { opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.td-scroll--table[data-top] .td-table-glass::before { opacity: 1; }
+/* The header as on the flat admin tables: faint small text, closed by one hairline. The hairline is a shadow, which takes
+   no height, and the check box is a block, not a letter on the text's baseline: so the names and the box share the middle. */
+.td-table th { position: sticky; top: 0; z-index: 2; height: 40px; padding: 0 10px; box-shadow: inset 0 -1px var(--surface-line); color: var(--faint); font-size: var(--fs-xs); font-weight: 400; text-align: left; white-space: nowrap; transition: box-shadow var(--dur-fast) var(--ease-soft); }
+.td-table th .kow-check { display: grid; }
+.td-scroll--table[data-top] .td-table th { box-shadow: inset 0 -1px transparent; }
 .td-table td { height: 44px; padding: 0 10px; color: var(--muted); white-space: nowrap; transition: background-color var(--dur-fast) var(--ease-soft); }
 .td-table tbody tr + tr td { border-top: 1px solid color-mix(in srgb, var(--surface-line) 50%, transparent); }
 /* A row's wash has round ends; marked rows that touch join into one block, as a selection does on the admin tables. */
@@ -775,6 +791,9 @@ td.td-tc-lead .kow-check { opacity: 0; transition: opacity var(--dur-fast) var(-
 .td-msearch svg { width: 16px; height: 16px; }
 /* Under the table: a step to the season before and the season after. */
 .td-season-steps { display: flex; justify-content: space-between; gap: 12px; padding: 16px 0 8px; }
+/* The table leaves room for them, so the chips stay in view at the page's end. They keep the rows' edges. */
+.td-list:has(> .td-season-steps) { --td-steps: 56px; }
+.td:not(.td--phone) .td-season-steps { padding-inline: max(var(--td-row-inset), (100% - var(--title-list-w)) / 2 - 10px); }
 .td-season-step { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 14px; border: 1px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; }
 .td-season-step:hover { color: var(--text); }
 .td-season-step:only-child:not(.td-season-step-back) { margin-left: auto; }
@@ -799,7 +818,7 @@ td.td-tc-lead .kow-check { opacity: 0; transition: opacity var(--dur-fast) var(-
    header row: the box that marks all sits before the episode count (SeasonList). */
 @media (max-width: 760px) {
   .td-table, .td-table tbody { display: block; }
-  .td-table thead { display: none; }
+  .td-table thead, .td-table-glass { display: none; }
   .td-tr { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto auto auto; grid-template-areas: "lead title status mon act" "lead meta status mon act"; align-items: center; column-gap: 12px; padding: 10px 0 10px 14px; border-radius: var(--radius-item); transition: background-color var(--dur-fast) var(--ease-soft); }
   .td-tr + .td-tr { border-top: 1px solid color-mix(in srgb, var(--surface-line) 50%, transparent); }
   .td-tr > td { display: block; height: auto; padding: 0 !important; border: 0 !important; border-radius: 0 !important; background: none !important; }

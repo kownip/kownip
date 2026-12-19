@@ -405,6 +405,43 @@ describe('multi-account Watch Party sync across heterogeneous speeds', () => {
     vi.useRealTimers()
   })
 
+  it("pause and play in an iPhone's full-screen player reach the other member, with no jumping", () => {
+    hub = new SimWatchPartyHub('u-laptop', { phase: 'playing', position_ms: 60_000, anchor: Date.now() })
+    const laptop = hub.addAccount({
+      id: 'laptop', userId: 'u-laptop', name: 'Laptop',
+      oneWayMs: 15, startDelayMs: 20, bufferedSeekMs: 50, unbufferedSeekMs: 800, rateMode: 'smooth',
+    })
+    const phone = hub.addAccount({
+      id: 'phone', userId: 'u-family', name: 'iPhone',
+      oneWayMs: 80, startDelayMs: 80, bufferedSeekMs: 100, unbufferedSeekMs: 1500, rateMode: 'fixed',
+    })
+    Object.assign(phone.video, { webkitDisplayingFullscreen: true })
+    void laptop.video.play()
+    void phone.video.play()
+    vi.advanceTimersByTime(100)
+    hub.connectAll()
+    vi.advanceTimersByTime(5_000)
+    expect(hub.room.phase).toBe('playing')
+
+    phone.video.pause() // the button of Safari's player, not the driver
+    vi.advanceTimersByTime(PAUSE_SETTLE + 1_500)
+    expect(hub.room.phase).toBe('paused')
+    expect(laptop.video.paused).toBe(true)
+    expect(phone.video.paused).toBe(true)
+
+    const seeks = phone.video.seeks.length
+    const pauses = phone.video.pauseCalls
+    void phone.video.play()
+    vi.advanceTimersByTime(8_000)
+    expect(hub.room.phase).toBe('playing')
+    expect(laptop.video.paused).toBe(false)
+    expect(phone.video.paused).toBe(false)
+    expect(phone.video.pauseCalls - pauses).toBe(1) // the wait for the common start
+    expect(phone.video.seeks.length - seeks).toBe(1) // back to the paused picture
+    expect(Math.abs(hub.deltaMs('phone'))).toBeLessThan(200)
+    expect(Math.abs(hub.deltaMs('laptop'))).toBeLessThan(100)
+  })
+
   it('laptop plays after mobile pause: mobile with ~80 ms start latency does NOT pause-and-seek re-land', () => {
     hub = new SimWatchPartyHub('u-laptop', { phase: 'playing', position_ms: 60_000, anchor: Date.now() })
     const laptop = hub.addAccount({

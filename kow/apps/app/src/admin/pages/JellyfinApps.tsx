@@ -1,11 +1,11 @@
 /* Jellyfin apps: kownip answers Jellyfin apps (Infuse, Plezy) on a port of its own. The settings are moss's
-   (KOWNIP_EXPORT_JELLYFIN_*); the listener's state is the `export.jellyfin` entry of the schedule list. The address to
+   (KOWNIP_EXPORT_JELLYFIN_*); the listener's state is the `jellyfin` entry of the services route. The address to
    add in the app is the host of the public URL (or of this page) with that port. */
 import { useId, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
-import { scheduleKeys, JELLYFIN_TIMER, useSchedule } from '../api/queries/otherApps'
+import { servicesKey, useService } from '../api/queries/otherApps'
 import { CopyButton } from '../components/CopyButton'
 import { ListenerPill } from './ListenerPill'
 import { HTTP_ADDR_KEY, JELLYFIN_KEYS, jellyfinAddress, onlyThisComputer, PUBLIC_URL_KEY } from './otherAppsModel'
@@ -18,9 +18,9 @@ import './OtherApps.css'
 export function JellyfinApps() {
   const queryClient = useQueryClient()
   const settingsQ = useSettings()
-  const listenerQ = useSchedule(JELLYFIN_TIMER)
+  const listenerQ = useService('jellyfin')
   // A saved change starts, moves or stops the listener: ask for its state again at once.
-  const saver = useSettingSaver({ onSaved: () => void queryClient.invalidateQueries({ queryKey: scheduleKeys.all }) })
+  const saver = useSettingSaver({ onSaved: () => void queryClient.invalidateQueries({ queryKey: servicesKey }) })
   const portId = useId()
   const items = settingsQ.data?.items
   const byKey = useMemo(() => new Map((items ?? []).map((s) => [s.key, s])), [items])
@@ -54,7 +54,7 @@ export function JellyfinApps() {
             desc="Answer Jellyfin apps on a port of their own. Turning it off disconnects every app at once."
             error={saver.errors[JELLYFIN_KEYS.enabled]}
             saved={saver.savedKey === JELLYFIN_KEYS.enabled}
-            extra={<ListenerPill on={on} listener={listenerQ.data?.listener} />}
+            extra={<ListenerPill on={on} listener={listenerQ.data} />}
           >
             <Switch label={on ? 'On' : 'Off'} checked={on} disabled={locked(JELLYFIN_KEYS.enabled)} onChange={(next) => saver.save(JELLYFIN_KEYS.enabled, next ? 'true' : 'false')} />
           </OptionRow>

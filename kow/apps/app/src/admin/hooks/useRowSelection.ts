@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 
 export interface RowModifiers {
   shift: boolean
@@ -11,9 +11,16 @@ export interface RowModifiers {
  * search and filter prune it, sorting does not. A click toggles, a shift-click selects the range
  * between the last click and this one in the order shown. Give `visibleIds` in the page's order;
  * pass `rememberOrder` to the table's `onOrderChange` so ranges follow its sorting.
+ *
+ * Select mode (`selecting`) is its own state. The toolbar's button (`SelectTools`) or a long press on a
+ * row enters it; the same button or Escape leaves it and clears the selection. Deselecting the last
+ * row does not leave it, and a selection never turns it on.
  */
 export function useRowSelection(visibleIds: string[]) {
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
+  const [selecting, setSelecting] = useState(false)
+  // Once the mode has been entered, its button's icon changes with a motion; a page that loads is still.
+  const [used, setUsed] = useState(false)
   const anchor = useRef<string | undefined>(undefined)
   const order = useRef<string[]>([])
   const rememberOrder = useCallback((ids: string[]) => { order.current = ids }, [])
@@ -69,6 +76,43 @@ export function useRowSelection(visibleIds: string[]) {
     setSelection(new Set<string>())
   }, [])
 
+  /** Select these rows and no others: what is left to do after a bulk action that failed in part. */
+  const setSelected = useCallback((ids: string[]) => {
+    anchor.current = undefined
+    setSelection(new Set(ids))
+  }, [])
+
+  const enter = useCallback(() => {
+    setSelecting(true)
+    setUsed(true)
+  }, [])
+  const leave = useCallback(() => {
+    setSelecting(false)
+    clear()
+  }, [clear])
+
+  const longPressRow = (id: string) => {
+    enter()
+    selectRow(id, { shift: false, meta: false, ctrl: false })
+  }
+
+  // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
+  // belongs to a text field. Capture phase, and the press is marked handled, so the shell's
+  // Escape-to-leave does not also fire.
+  useEffect(() => {
+    if (!selecting) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], dialog[open]')) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
+      leave()
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [selecting, leave])
+
   /** The selected ids in the order on screen. */
   const selectedIds = () => {
     const ordered = order.current.filter((id) => selection.has(id))
@@ -76,5 +120,10 @@ export function useRowSelection(visibleIds: string[]) {
     return [...ordered, ...visibleIds.filter((id) => selection.has(id) && !seen.has(id))]
   }
 
-  return { selection, allVisibleSelected, selectRow, toggleAllVisible, clear, selectedIds, rememberOrder }
+  return {
+    selection, visibleCount: visibleIds.length, allVisibleSelected, selectRow, toggleAllVisible, setSelected, clear, selectedIds, rememberOrder,
+    selecting, used, enter, leave, longPressRow,
+  }
 }
+
+export type RowSelection = ReturnType<typeof useRowSelection>

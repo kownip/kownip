@@ -11,6 +11,8 @@ type S = components['schemas']
 export type Grab = S['Grab']
 export type BlocklistEntry = S['BlocklistEntry']
 export type QueueEntry = S['QueueEntry']
+/** A release that waits before kownip downloads it. The queue's answer lists them (`held`). */
+export type HeldRelease = S['HeldRelease']
 
 const deleteBlocked = (id: string) => api.delete('/api/v1/admin/blocklist/{id}', { path: { id } })
 /** The most ids moss takes in one bulk delete. */
@@ -84,6 +86,13 @@ export const useDeleteBlocklistEntries = () => useSaving(deleteBlockedMany, [acq
 export const useRemoveGrab = () =>
   useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, { blocklist: blocklist ? 'search' : 'none' }), [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs, acquisitionKeys.blocklist, acquisitionKeys.requests], downloadsChanged)
 
-export const useRetryGrabImport = () => useSaving(retryGrabImport, [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs], downloadsChanged)
+/** Download a waiting release now. */
+export const useGrabHeld = () =>
+  useSaving((id: string) => api.post('/api/v1/admin/held-releases/{id}/grab', { path: { id } }), [acquisitionKeys.downloadQueue, acquisitionKeys.grabs, acquisitionKeys.requests], downloadsChanged)
+/** Let a waiting release go. `blocklist` also blocks it; the next one found for the item then waits. */
+export const useRemoveHeld = () =>
+  useSaving(({ id, blocklist }: { id: string; blocklist: boolean }) => api.delete('/api/v1/admin/held-releases/{id}', { path: { id }, query: { blocklist } }), [acquisitionKeys.downloadQueue, acquisitionKeys.blocklist, acquisitionKeys.requests], downloadsChanged)
+
+export const useRetryGrabImport =() => useSaving(retryGrabImport, [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs], downloadsChanged)
 export const usePauseGrab = () => useSaving(pauseGrab, [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs], downloadsChanged)
 export const useResumeGrab = () => useSaving(resumeGrab, [acquisitionKeys.downloadQueue, acquisitionKeys.history, acquisitionKeys.grabs], downloadsChanged)

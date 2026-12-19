@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
+import { saveSize } from '../cardSize'
 import { LibraryPage } from './LibraryPage'
 import type { Library } from './model'
 
@@ -40,6 +41,19 @@ const sortChoices = () => {
   fireEvent.click(screen.getByRole('button', { name: /^Sort by:/ }))
   return screen.getAllByRole('menuitemradio').map((i) => i.textContent)
 }
+
+test('a library uses the full width of the window', async () => {
+  await open('/library/l1')
+  expect(document.querySelector('.canvas > .page')).toHaveAttribute('data-wide')
+})
+
+test('the posters follow the chosen poster size, as on Home', async () => {
+  act(() => saveSize('large'))
+  await open('/library/l1')
+  expect(document.querySelector<HTMLElement>('.lp-grid')!.style.getPropertyValue('--cs')).toBe('1.4')
+  act(() => saveSize('medium'))
+  expect(document.querySelector<HTMLElement>('.lp-grid')!.style.getPropertyValue('--cs')).toBe('1')
+})
 
 test('Latest episode added asks moss for sort=episode_added_desc', async () => {
   await open('/library/l2')

@@ -231,7 +231,7 @@ test('the only enabled admin cannot be demoted: the refusal shows in the card', 
   const perms = await card('Permissions')
   fireEvent.click(within(perms).getByRole('switch', { name: /Admin/ }))
   save(perms)
-  expect(await within(perms).findByRole('alert')).toHaveTextContent('This is the only enabled admin.')
+  expect(await within(perms).findByRole('alert')).toHaveTextContent('This is the only admin who can sign in.')
 })
 
 test('taking admin from yourself asks first', async () => {

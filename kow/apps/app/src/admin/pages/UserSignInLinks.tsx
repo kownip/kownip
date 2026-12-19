@@ -3,6 +3,7 @@ import { ConfirmDialog, SkeletonBar, describeError } from '@kow/shared'
 import { useUnlinkUser, useUserSignInLinks, type SignInLink } from '../api/queries/signInProviders'
 import type { User } from '../api/queries/users'
 import { CardEmpty } from './insights/InsightsParts'
+import { removalText } from './signInProvidersModel'
 
 const day = (at: string) => new Date(at).toLocaleDateString(undefined, { dateStyle: 'medium' })
 
@@ -21,7 +22,7 @@ export function UserSignInLinks({ user }: { user: User }) {
     setError(null)
     unlink.mutate(link.id, {
       onSuccess: () => setAsking(null),
-      onError: (e) => { setAsking(null); setError(describeError(e, '').message) },
+      onError: (e) => { setAsking(null); setError(removalText(e)) },
     })
   }
 

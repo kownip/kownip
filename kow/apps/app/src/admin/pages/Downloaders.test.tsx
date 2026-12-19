@@ -6,7 +6,7 @@ import { AuthProvider } from '@kow/shared'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
 import { acquisitionClient } from '../../testAcquisition'
-import { accountRoles, sameAccountElsewhere, sharedAccountHint } from './downloader/downloaderModel'
+import { accountRoles, sameAccountElsewhere, sharedAccountHint, speedPoints, torrentsText } from './downloader/downloaderModel'
 import { freeName } from './downloader/CreateDownloaderModal'
 import type { DownloadClient } from '../api/queries/downloadClients'
 
@@ -293,13 +293,18 @@ describe('adding a client', () => {
   })
 })
 
+/** The titles of the page's widgets, in order. */
+const widgets = () => screen.getAllByRole('heading', { level: 2 }).map((h) => h.textContent?.replace(/\s+·/, '·'))
+
 describe('a downloader page', () => {
-  test('download mode: Pause, the speed limit and the Queue tab; Pause and a limit go to this downloader', async () => {
+  test('download mode: Pause, the speed limit and the Queue; Pause and a limit go to this downloader', async () => {
     use(fakeServer({ live: LIVE }))
     renderPage('/download/clients/d1')
     const strip = within(await screen.findByRole('region', { name: 'Downloader status' }))
     expect(document.querySelector('.dlr-kind')).toBeNull()
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'Accounts', 'Warnings', 'Status'])
+    // One page, no tabs. Nothing warns, so there is no Warnings widget.
+    expect(screen.queryAllByRole('tab')).toEqual([])
+    expect(widgets()).toEqual(['Speed· last 5 min', 'Cache and folder', 'Queue', 'Accounts'])
     expect(await screen.findByText('Some.Show.S01E01')).toBeTruthy()
     fireEvent.click(strip.getByRole('button', { name: 'Pause' }))
     await waitFor(() => expect(fake.sent('PUT', '/api/v1/admin/download-clients/d1/pause')).toHaveLength(1))
@@ -315,17 +320,27 @@ describe('a downloader page', () => {
     for (const key of ['host', 'port', 'use_tls', 'username', 'secret', 'repair']) expect(body).not.toHaveProperty(key)
   })
 
-  test('on demand: Streams, no Pause, no speed limit and no Queue; Status has the article cache', async () => {
+  test('the title row has the way back to Clients and the Settings button, which opens the dialog', async () => {
+    use(fakeServer({ clients: [downloader()], live: LIVE }))
+    renderPage('/download/clients/d1')
+    const row = (await screen.findByRole('heading', { level: 1, name: 'Usenet download' })).closest('.kow-page-title')! as HTMLElement
+    expect(within(row).getByRole('link', { name: 'Clients' })).toHaveAttribute('href', expect.stringMatching(/\/download\/clients$/))
+    fireEvent.click(within(row).getByRole('button', { name: /Settings/ }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+  })
+
+  test('on demand: Streams, no Pause, no speed limit and no Queue; the article cache shows', async () => {
     use(fakeServer({ clients: [onDemand()], live: LIVE }))
     renderPage('/download/clients/d2')
     const strip = within(await screen.findByRole('region', { name: 'Downloader status' }))
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Streams', 'Accounts', 'Warnings', 'Status'])
+    expect(screen.queryAllByRole('tab')).toEqual([])
+    expect(widgets()).toEqual(['Speed· last 5 min', 'Article cache', 'Streams', 'Accounts'])
     expect(strip.queryByRole('button', { name: 'Pause' })).toBeNull()
     expect(strip.queryByText('Speed limit')).toBeNull()
     // The strip counts every open stream, also an idle one (activity counts only those reading from the provider now).
     expect(strip.getByText('3 open')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: 'Status' }))
-    expect(await screen.findByRole('meter', { name: 'Article cache in use' })).toBeTruthy()
+    expect(strip.getByText('None')).toBeTruthy()
+    expect(screen.getByRole('meter', { name: 'Article cache in use' })).toBeTruthy()
   })
 
   test('Streams lists the streamed files, the one reading first, then the idle ones newest first', async () => {
@@ -384,11 +399,11 @@ describe('a downloader page', () => {
     expect(table.getByText('Some.Show.S01E01')).toBeTruthy()
   })
 
-  test('torrent on demand: Torrents and Status, and no Pause', async () => {
+  test('torrent on demand: the Torrents, and no Pause', async () => {
     use(fakeServer({ clients: [torrent({ mode: 'on_demand', speed_limit_bytes_per_second: undefined, paused: undefined })], live: { t1: torrentLive({ mode: 'on_demand', paused: undefined, speed_limit_bytes_per_second: undefined }) } }))
     renderPage('/download/clients/t1')
     const strip = within(await screen.findByRole('region', { name: 'Downloader status' }))
-    expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Torrents', 'Status'])
+    expect(widgets()).toEqual(['Torrents'])
     expect(strip.queryByRole('button', { name: 'Pause' })).toBeNull()
   })
 
@@ -398,14 +413,14 @@ describe('a downloader page', () => {
       warnings: [{ at: T, level: 'warning', account: 'b', job: 'j1', text: 'Article missing', repeats: 1 }],
     })
     use(fakeServer({ live: { d1: live } }))
-    renderPage('/download/clients/d1?part=accounts')
+    renderPage('/download/clients/d1')
     const cards = within(await screen.findByRole('list', { name: 'Accounts' })).getAllByRole('listitem')
     expect(cards.map((c) => within(c).getByRole('heading').textContent)).toEqual(['Main', 'Backup', 'Block'])
     expect(within(cards[0]!).getByText('Primary')).toBeTruthy()
     expect(within(cards[1]!).getByText('Fallback 1')).toBeTruthy()
     expect(within(cards[1]!).getByText('Shares load with Block')).toBeTruthy()
-    fireEvent.click(screen.getByRole('tab', { name: /Warnings/ }))
-    expect(await screen.findByText('Backup · Some.Show.S01E01')).toBeTruthy()
+    expect(widgets()[0]).toBe('Warnings')
+    expect(within(screen.getByRole('region', { name: 'Warnings' })).getByText('Backup · Some.Show.S01E01')).toBeTruthy()
   })
 
   test('an external client has no page: its address goes to Clients', async () => {
@@ -469,7 +484,9 @@ describe('the settings of a downloader', () => {
       live: LIVE,
     }))
     renderPage('/download/clients/d1?settings=accounts')
-    const list = within(await screen.findByRole('list', { name: 'Accounts' }))
+    // The page behind the dialog lists the accounts too.
+    const dialog = within(await screen.findByRole('dialog', { name: 'Usenet download settings' }))
+    const list = within(await dialog.findByRole('list', { name: 'Accounts' }))
     const rows = list.getAllByRole('button', { name: /^Edit / })
     expect(rows.map((r) => r.getAttribute('aria-label'))).toEqual(['Edit Main', 'Edit Backup', 'Edit Block'])
     expect(within(rows[0]!).getByText('Primary')).toBeTruthy()
@@ -493,6 +510,16 @@ describe('the settings of a downloader', () => {
       { id: 'a1', name: 'Newshosting', host: 'news.example', port: 563, use_tls: true, username: 'me', connections: 50, priority: 0, enabled: true },
       { id: 'a2', name: 'Fallback', host: 'f.example', port: 563, use_tls: true, username: 'me', connections: 20, priority: 1, enabled: true },
     ])
+  })
+
+  test('the way back over an account returns to the list', async () => {
+    use(fakeServer({ clients: [downloader({ accounts: [account(), account({ id: 'a2', name: 'Block', priority: 1 })] })], live: LIVE }))
+    renderPage('/download/clients/d1?settings=accounts&account=a2')
+    const dialog = within(await screen.findByRole('dialog'))
+    await dialog.findByRole('button', { name: 'Accounts' })
+    expect(dialog.queryByRole('list', { name: 'Accounts' })).toBeNull()
+    fireEvent.click(dialog.getByRole('button', { name: 'Accounts' }))
+    expect(await dialog.findByRole('list', { name: 'Accounts' })).toBeInTheDocument()
   })
 
   test('removing one of two accounts asks nothing: a Usenet provider is left', async () => {
@@ -578,6 +605,19 @@ describe('the Download queue', () => {
 })
 
 describe('the words', () => {
+  test('the speed chart: 5 seconds a point, oldest first, the last one is now', () => {
+    const points = speedPoints([...Array<number>(60).fill(0), 10, 20, 30, 40, 50])
+    expect(points).toHaveLength(13)
+    expect(points[0]).toEqual({ ago: 60, label: '-1:00', long: '1:00 ago', rate: 0 })
+    expect(points.at(-1)).toEqual({ ago: 0, label: 'Now', long: 'Now', rate: 30 })
+    expect(speedPoints([])).toEqual([])
+  })
+
+  test('the torrents by state, without the states that hold none', () => {
+    expect(torrentsText([{ state: 'seeding' }])).toBe('1 torrent · 1 seeding')
+    expect(torrentsText([{ state: 'seeding' }, { state: 'downloading' }, { state: 'checking' }])).toBe('3 torrents · 1 downloading · 1 seeding')
+  })
+
   test('roles: the lowest number is the primary, each higher number the next fallback, equal numbers share', () => {
     const roles = accountRoles([{ name: 'C', priority: 5 }, { name: 'A', priority: 0 }, { name: 'B', priority: 5 }, { name: 'D', priority: 9 }])
     expect(roles.map((r) => [r.account.name, r.role, r.shares])).toEqual([['A', 'Primary', []], ['C', 'Fallback 1', ['B']], ['B', 'Fallback 1', ['C']], ['D', 'Fallback 2', []]])

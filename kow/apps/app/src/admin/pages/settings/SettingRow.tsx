@@ -4,13 +4,31 @@ import { type ServerSetting, type SettingValue } from '../../api/queries/setting
 import { ScheduleInput } from '../../components/ScheduleInput'
 import { DurationInput } from '../../components/DurationInput'
 import { durationSeconds } from '../durationModel'
-import { KEY_HELP, OPTION_LABELS, PROVIDED_KEYS, draftOf, dotKeyOf, isSize, parseDraft, settingLabel, settingText, SOURCE_LABEL, secretState, settingsKey } from '../settingsModel'
+import { plainReason } from '../otherAppsModel'
+import { KEY_HELP, PROVIDED_KEYS, optionLabels, draftOf, dotKeyOf, isSize, parseDraft, settingLabel, settingText, SOURCE_LABEL, secretState, settingsKey } from '../settingsModel'
+
+/** What to do before a change after which no admin could sign in. `details.fix` names it; the reason depends on the setting. */
+function lockoutText({ key, fix }: { key?: string; fix?: string }): string {
+  const url = key === 'KOWNIP_SERVER_PUBLIC_URL'
+  switch (fix) {
+    case 'set_password':
+      return url
+        ? 'First set a password for yourself in Users. Your passkeys do not work with this public URL, so you could not sign in.'
+        : 'First set a password for yourself in Users. Without passkeys you could not sign in.'
+    case 'add_passkey': return 'Add a passkey first. Without passwords you could not sign in.'
+    case 'use_passkey': return 'Sign out and sign in with your passkey first, so kownip knows that it works.'
+    case 'turn_on_passwords': return 'Turn passwords on first. Your passkeys do not work with this public URL, so you could not sign in.'
+    case 'set_public_url': return 'Set a public URL with a host name first. Passkeys do not work without one.'
+    default: return 'No admin could sign in after this change. First set a password for another admin in Users.'
+  }
+}
 
 /** What moss's refusal means, chosen by `code` and never by the message (API.md). */
 export function refusal(error: unknown): string {
   if (error instanceof ApiError) {
     const reason = (error.details as { reason?: string } | undefined)?.reason
-    if (error.code === 'invalid_value') return reason ?? 'kownip refused that value.'
+    if (error.code === 'invalid_value') return plainReason(reason ?? '')
+    if (error.code === 'sign_in_lockout') return lockoutText((error.details ?? {}) as { key?: string; fix?: string })
     if (error.code === 'invalid_setting') return 'kownip does not allow changing this setting.'
   }
   return describeError(error, '').message
@@ -34,6 +52,9 @@ interface RowProps {
 const LIST_KEYS = new Set(['KOWNIP_SERVER_TRUSTED_PROXIES'])
 
 const listLines = (text: string) => text.split(/[\s,]+/).filter(Boolean)
+
+/** A folder, a file or an address: it gets a wider field, as its end matters as much as its start. */
+const isLong = (setting: ServerSetting) => setting.type === 'path' || settingsKey(setting.key).endsWith('_URL')
 
 /** On/off settings drawn as a switch. */
 const SWITCH_KEYS = new Set(['KOWNIP_ACQUISITION_ENABLED'])
@@ -102,6 +123,7 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
   const typing = useRef(false)
   const key = settingsKey(setting.key)
   const label = settingLabel(key)
+  const labels = optionLabels(setting)
 
   // A fresh value from moss replaces the draft, unless the person is in the middle of typing.
   useEffect(() => {
@@ -192,7 +214,7 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
   } else if (setting.type === 'secret') {
     control = <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>
   } else if (!setting.writable) {
-    control = <span className="set-readonly">{draftOf(setting) || 'Not set'}</span>
+    control = <span className="set-readonly">{(labels?.[draftOf(setting)] ?? draftOf(setting)) || 'Not set'}</span>
   } else if (SWITCH_KEYS.has(key)) {
     const on = draftOf(setting) === 'true'
     control = <Switch label={on ? 'On' : 'Off'} checked={on} disabled={saving} onChange={(next) => onSave(setting.key, String(next))} />
@@ -210,13 +232,13 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
     )
   } else if (setting.type === 'enum' && (options ?? setting.options)?.length === 1) {
     // One choice is no choice: show it, fixed.
-    control = <span className="set-readonly">{(options ?? setting.options)![0]}</span>
+    control = <span className="set-readonly">{labels?.[(options ?? setting.options)![0]!] ?? (options ?? setting.options)![0]}</span>
   } else if (setting.type === 'enum' && (options ?? setting.options)) {
     control = (
       <Segmented
         label={label}
         options={(options ?? setting.options)!}
-        labels={OPTION_LABELS[key]}
+        labels={labels}
         value={draftOf(setting)}
         disabled={saving}
         onChange={(value) => onSave(setting.key, value)}
@@ -253,6 +275,7 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
   } else {
     control = (
       <TextInput
+        className={isLong(setting) ? 'set-long' : undefined}
         aria-labelledby={labelId}
         aria-describedby={hintId}
         aria-invalid={error ? true : undefined}
@@ -292,7 +315,7 @@ export function SettingRow({ setting, advanced, showKey, saving, saved, error, o
         <>
           {showKey && <code>{dotKeyOf(setting.key)}</code>}
           {SOURCE_LABEL[setting.source] && <span className="set-source" data-source={setting.source}>{SOURCE_LABEL[setting.source]}</span>}
-          {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {settingText(setting, setting.default)}</span>}
+          {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {labels?.[String(setting.default)] ?? settingText(setting, setting.default)}</span>}
           {setting.restart_required && <span>Restart needed</span>}
         </>
       )}

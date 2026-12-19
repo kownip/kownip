@@ -2,14 +2,15 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import { AddIcon, CloneIcon, ConfirmDialog, Drawer, Select, TextInput } from '@kow/shared'
 import { FormRow } from './FormRow'
 import { FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
-import { ImportDialog } from './FormatTransfer'
+import { ImportDialog } from './RuleTransfer'
 import { AddCard, SettingsCard } from './SettingsCard'
-import { type CustomFormat, type CustomFormatTest, useDeleteCustomFormat, useSaveCustomFormat, useTestRelease } from '../api/queries/formats'
+import { type CustomFormat, type CustomFormatInput, type CustomFormatTest, useDeleteCustomFormat, useSaveCustomFormat, useTestRelease } from '../api/queries/formats'
 import {
-  MAX_CONDITIONS, MAX_CONDITION_NAME, TYPES, cloneCondition, cloneFormat, conditionTitle, conditionValue, describe, fromFormat, newCondition, newDraft, problemWith,
+  MAX_CONDITIONS, MAX_CONDITION_NAME, TYPES, choicesOf, cloneCondition, cloneFormat, conditionTitle, conditionValue, describe, fromFormat, newCondition, newDraft, problemWith,
   refusalFor, removeCondition, ruleText, setType, toInput, typeInfo, updateCondition,
   type Draft, type DraftCondition, type Problem,
 } from '../pages/formatModel'
+import { RELEASE_LANGUAGES, type ReleaseLanguage } from '../pages/releaseLanguages'
 import './ListPage.css'
 import './ProfileModal.css'
 import './FormatModal.css'
@@ -19,18 +20,20 @@ interface FormatModalProps {
   format?: CustomFormat
   /** A format to start from: the new format begins as its copy. */
   clone?: CustomFormat
+  /** A format read from a file: the new format begins as it is. */
+  start?: CustomFormatInput
   onClose: () => void
   onSaved: (message: string) => void
 }
 
 /** Add or edit a custom format in a wide dialog: a name and conditions on a release at the left. At the right, a
     release name can be tried against the unsaved format. */
-export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProps) {
+export function FormatModal({ format, clone, start, onClose, onSaved }: FormatModalProps) {
   const save = useSaveCustomFormat()
   const remove = useDeleteCustomFormat()
   const nameId = useId()
   const formId = useId()
-  const [draft, setDraft] = useState<Draft>(() => (format ? fromFormat(format) : clone ? cloneFormat(clone) : newDraft()))
+  const [draft, setDraft] = useState<Draft>(() => (format ? fromFormat(format) : clone ? cloneFormat(clone) : start ? fromFormat(start) : newDraft()))
   const [problem, setProblem] = useState<Problem>()
   const [deleting, setDeleting] = useState(false)
   const [importing, setImporting] = useState(false)
@@ -219,8 +222,10 @@ export function FormatModal({ format, clone, onClose, onSaved }: FormatModalProp
 
       {importing && (
         <ImportDialog
+          kind="custom-formats"
           onClose={() => setImporting(false)}
-          onImport={(imported) => { setImporting(false); change(imported) }}
+          onSaved={onSaved}
+          onFormat={(imported) => { setImporting(false); change(fromFormat(imported)) }}
         />
       )}
 
@@ -324,13 +329,14 @@ function ConditionEditor({ formId, initial, onType, onSave }: ConditionEditorPro
           <div className="format-range">{bound('min', 'From')}{bound('max', 'To')}</div>
         </FormRow>
       ) : (
-        <FormRow stacked label={info.field} htmlFor={info.entry === 'choice' ? undefined : `${id}-value`} id={`${id}-value-label`} error={problem}>
+        <FormRow stacked label={info.field} htmlFor={info.entry === 'choice' ? undefined : `${id}-value`} id={`${id}-value-label`} error={problem}
+          hint={info.entry === 'pattern' ? 'A regular expression. Case does not matter. Look-around such as (?=…) and back-references work.' : info.hint}>
           {info.entry === 'choice' ? (
             <Select
               field
               name={info.field}
               value={info.choices?.find((c) => c.value === condition.value)?.label ?? condition.value}
-              items={(info.choices ?? []).map((c) => ({ label: c.label, checked: c.value === condition.value, onSelect: () => patch({ value: c.value }) }))}
+              items={choicesOf(condition).map((c) => ({ label: c.label, checked: c.value === condition.value, onSelect: () => patch({ value: c.value }) }))}
             />
           ) : (
             <TextInput
@@ -360,6 +366,7 @@ function TryRelease({ draft }: { draft: Draft }) {
   const test = useTestRelease()
   const inputId = useId()
   const [name, setName] = useState('')
+  const [original, setOriginal] = useState<ReleaseLanguage>()
   const [result, setResult] = useState<CustomFormatTest>()
   const [message, setMessage] = useState<string>()
 
@@ -370,7 +377,7 @@ function TryRelease({ draft }: { draft: Draft }) {
     if (found) return setMessage('Fix the format first: ' + found.text)
     setMessage(undefined)
     test.mutate(
-      { name: name.trim(), format: toInput(draft) },
+      { name: name.trim(), format: toInput(draft), ...(original ? { original_language: original } : {}) },
       {
         onSuccess: setResult,
         onError: (error) => { setResult(undefined); setMessage(refusalFor(error).text) },
@@ -395,6 +402,16 @@ function TryRelease({ draft }: { draft: Draft }) {
         <label className="sr" htmlFor={inputId}>Release name</label>
         <TextInput id={inputId} value={name} onChange={(e) => setName(e.target.value)} placeholder="The.Movie.2020.1080p.BluRay.x264-GRP" autoComplete="off" spellCheck={false} />
         <button className="btn" type="submit" disabled={test.isPending}>{test.isPending ? 'Testing…' : 'Test'}</button>
+        {draft.conditions.some((c) => c.type === 'language') && (
+          <span className="format-try-language">
+            <Select
+              name="Original language of the title"
+              value={original ?? 'Not known'}
+              items={[{ label: 'Not known', checked: !original, onSelect: () => setOriginal(undefined) },
+                ...RELEASE_LANGUAGES.map((language) => ({ label: language, checked: language === original, onSelect: () => setOriginal(language) }))]}
+            />
+          </span>
+        )}
       </form>
       {message && <p className="form-error" role="alert">{message}</p>}
       {result && facts && (

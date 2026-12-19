@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { Avatar, BackIcon, ConfirmDialog, DotsIcon, Menu, Pill, useNow, useToast, type MenuEntry } from '@kow/shared'
+import { Avatar, ConfirmDialog, DotsIcon, Menu, Pill, useNow, useToast, type MenuEntry } from '@kow/shared'
+import { Crumb } from '../../components/Crumb'
 import { useUserSignInLinks } from '../../api/queries/signInProviders'
 import { useMe, useUpdateUser, useUserPasskeys, type User } from '../../api/queries/users'
-import { Link } from '../../router'
 import { ago } from '../dashboard/model'
 import { dateText } from '../insights/insightsModel'
 import { refusalFor } from '../usersModel'
@@ -66,7 +66,7 @@ export function UserHeader({ user, onOpenSignIn }: { user: User; onOpenSignIn: (
 
   return (
     <header className="user-head">
-      <Link className="crumb" to="/users"><BackIcon />Users</Link>
+      <Crumb to="/users">Users</Crumb>
       <div className="user-head-row">
         <span className="user-avatar"><Avatar name={user.display_name || user.username} /></span>
         <div className="user-head-text">

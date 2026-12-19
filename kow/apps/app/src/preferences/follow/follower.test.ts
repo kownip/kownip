@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { RECENT_SEARCHES, SCHEME, SUBTITLE_STYLE, clearRecentSearches, installScheme, readStored, writeStored } from '@kow/shared'
 import { CARD_SIZE } from '../../cardSize'
-import { PREFS, SETTINGS_ADVANCED, type Prefs } from '../../portalPrefs'
+import { DASHBOARD, PREFS, SETTINGS_ADVANCED, type Prefs } from '../../portalPrefs'
 import { PINS, SEARCH_VIEW } from '../../storageKeys'
 import { SWIPES, type SwipeSettings } from '../../title/swipeActions'
 import { FOLLOWED } from './docs'
@@ -41,7 +41,7 @@ test('what moss holds is written into the local keys, in the shapes kow stores',
   moss.docs.set('swipe-actions', { version: 1, leftShort: 'none', leftLong: 'play', rightShort: 'restart', rightLong: 'watched' })
   moss.docs.set('recent-searches', { version: 1, items: ['one', 'two'] })
   moss.docs.set('subtitle-style', { version: 1, preset: 'bold', account: { size: 6, edge: 'shadow' } })
-  moss.docs.set('admin-portal', { version: 1, refreshSeconds: 60, showAdvancedSettings: true })
+  moss.docs.set('admin-portal', { version: 1, refreshSeconds: 60, showAdvancedSettings: true, dashboard: [{ id: 'egress', size: 'large', option: '7d' }, { id: 'from-a-newer-kow', size: 'huge' }] })
   await signIn()
   expect(readStored(SCHEME)).toBe('nebula')
   expect(document.documentElement.getAttribute('data-scheme')).toBe('nebula')
@@ -53,6 +53,7 @@ test('what moss holds is written into the local keys, in the shapes kow stores',
   expect(readStored(SUBTITLE_STYLE)).toEqual({ version: 1, preset: 'bold', account: { size: 6, edge: 'shadow' }, device: null })
   expect(readStored(PREFS)).toEqual({ refreshSeconds: 60 })
   expect(readStored(SETTINGS_ADVANCED)).toBe(true)
+  expect(readStored(DASHBOARD)).toEqual([{ id: 'egress', size: 'large', option: '7d' }, { id: 'from-a-newer-kow', size: 'huge' }])
   expect(moss.puts()).toEqual([])
   expect(log).not.toHaveBeenCalled()
 })
@@ -138,12 +139,13 @@ test('each setting is sent as the field that moss names', async () => {
   writeStored(RECENT_SEARCHES, ['dune'])
   writeStored(PREFS, { refreshSeconds: 15 } satisfies Prefs)
   writeStored(SETTINGS_ADVANCED, true)
+  writeStored(DASHBOARD, [{ id: 'users', size: 'small' }])
   writeStored(SUBTITLE_STYLE, { version: 1, preset: 'bold', account: { size: 5 }, device: { size: 8 } })
   await followers.at(-1)!.idle()
   expect(moss.docs.get('browse')).toEqual({ version: 1, pinnedLibraries: ['x', 'y'], searchView: 'cards' })
   expect(moss.docs.get('swipe-actions')).toEqual({ version: 1, leftShort: 'play', leftLong: 'none', rightShort: 'watched', rightLong: 'search' })
   expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: ['dune'] })
-  expect(moss.docs.get('admin-portal')).toEqual({ version: 1, refreshSeconds: 15, showAdvancedSettings: true })
+  expect(moss.docs.get('admin-portal')).toEqual({ version: 1, refreshSeconds: 15, showAdvancedSettings: true, dashboard: [{ id: 'users', size: 'small' }] })
   // The device layer is not sent: the stored document has the preset and the account layer only.
   expect(moss.docs.get('subtitle-style')).toEqual({ version: 1, preset: 'bold', account: { size: 5 } })
 })

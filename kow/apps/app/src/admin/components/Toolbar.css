@@ -25,6 +25,8 @@
 .toolbar .bulk .icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); }
 .toolbar .bulk .icon-btn[disabled] { opacity: 0.45; cursor: default; background: none; box-shadow: none; }
 .toolbar .bulk .icon-btn[disabled]:hover { background: none; }
+/* The select-mode button turns into the X that leaves the mode, and back. Not when the page loads. */
+.toolbar .bulk-select[data-swap] > svg { animation: tool-swap var(--dur-base) var(--ease-overshoot); --reduced-animation: var(--reduced-fade); }
 .sel-count { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; padding: 0 2px; }
 .toolbar .count { flex: none; color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Page arrows beside the count: small, quiet, and the left one faces left. */
@@ -99,11 +101,11 @@
   .page-head .tool-group { gap: 2px; }
   /* The table is a card list on a phone, so there are no columns to choose. */
   .page-head .menu-wrap:has(.table-settings-btn) { display: none; }
-  /* A toolbar in a settings section (Security's Apps and Access keys) belongs to its section, not to the title: it keeps
+  /* A toolbar in a settings section (Security's Apps and Access keys) or under a tab (Logs) belongs to its section, not to the title: it keeps
      its own row, the count at the left and the tools at the right. */
-  .page-head .kow-set-body > .toolbar { display: flex; }
-  .page-head .kow-set-body > .toolbar .toolbar-tools { margin-left: auto; }
-  .page-head .kow-set-body > .toolbar .toolbar-lead { margin: 0; }
+  .page-head :is(.kow-set-body, [role="tabpanel"]) > .toolbar { display: flex; }
+  .page-head :is(.kow-set-body, [role="tabpanel"]) > .toolbar .toolbar-tools { margin-left: auto; }
+  .page-head :is(.kow-set-body, [role="tabpanel"]) > .toolbar .toolbar-lead { margin: 0; }
 }
 
 /* Narrow phones: the title steps down to the token's title size and the tools shrink a little, so
@@ -151,8 +153,9 @@
 @media (max-width: 860px) and (prefers-reduced-transparency: reduce) {
   .page-head .toolbar .tool-group.float { background: var(--glass-bar-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-}
-
-@keyframes tools-float { from { opacity: 0; } to { opacity: 1; } /* Phone (760px and below): no page arrows at the top; the pager under the table is the only one. */
+/* Phone (760px and below): no page arrows at the top; the pager under the table is the only one. */
 @media (max-width: 760px) { .toolbar .lead-pager { display: none; } }
 }
+
+@keyframes tools-float { from { opacity: 0; } to { opacity: 1; } }
+@keyframes tool-swap { from { opacity: 0; scale: 0.6; } }

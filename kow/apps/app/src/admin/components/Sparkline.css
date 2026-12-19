@@ -1,8 +1,0 @@
-:where(html[data-app="admin"]) {
-/* A line with no axes (Sparkline.tsx): the data colour (--accent) of a chart of one series, a faint wash under it, and a plain
-   baseline when nothing moved. */
-.sparkline { display: block; flex: none; width: 120px; height: 28px; overflow: visible; }
-.sparkline-line { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; vector-effect: non-scaling-stroke; }
-.sparkline-area { fill: color-mix(in srgb, var(--accent) 16%, transparent); stroke: none; }
-.sparkline[data-flat] .sparkline-line { stroke: var(--surface-line); }
-}

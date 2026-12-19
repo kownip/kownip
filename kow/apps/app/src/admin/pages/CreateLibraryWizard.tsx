@@ -58,7 +58,7 @@ const LABELS: Record<StepId, string> = {
 const stepsFor = (mode: Mode): StepId[] => ['folder', mode === 'multi' ? 'libraries' : 'details', 'options']
 
 const KINDS: { value: Kind; label: string; hint: string }[] = [
-  { value: 'movies', label: 'Movies', hint: 'One folder or file per film.' },
+  { value: 'movies', label: 'Movies', hint: 'One folder or file per movie.' },
   { value: 'shows', label: 'Series', hint: 'Shows with seasons and episodes.' },
 ]
 /** "detected that it's a Movie library", softened when the detector was less sure. */

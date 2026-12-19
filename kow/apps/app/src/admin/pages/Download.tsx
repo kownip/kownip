@@ -3,8 +3,9 @@
 import { useSearchParams } from 'react-router'
 import { usePhoneLayout, PageHeader } from '@kow/shared'
 import { LineTabs, lineTabIds } from '../components/LineTabs'
-import { DOWNLOAD_PATH, DOWNLOAD_VIEWS } from '../components/navItems'
-import { SectionNav } from '../components/SectionNav'
+import { DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_VIEWS } from '../components/navItems'
+import { SectionGear, SectionNav } from '../components/SectionNav'
+import { SettingsToggle } from '../components/SettingsToggle'
 import { Navigate, useNavigate } from '../router'
 import { ClientsPanel, IndexersPanel } from './acquisition/ConnectionPanels'
 import { GrabsPanel } from './acquisition/GrabsPanel'
@@ -33,7 +34,12 @@ export function Download({ view = 'queue' }: { view?: View }) {
   const Panel = view === 'queue' ? null : PANELS[view]
   return (
     <div className="list-page page-head acquisition-page">
-      <PageHeader title="Downloads" {...pageLead(`download.${view}`)} />
+      <PageHeader
+        title="Downloads"
+        {...pageLead(`download.${view}`)}
+        actions={<SettingsToggle open={false} page={DOWNLOAD_PATH} settings={DOWNLOAD_SETTINGS} title="Downloads settings" />}
+        phoneActions={<SectionGear page={DOWNLOAD_PATH} />}
+      />
       <SectionNav page={DOWNLOAD_PATH} />
       {Panel === null ? (
         <section className="acq-view" aria-label={request || grab ? 'Downloads' : 'Queue'}>

@@ -8,13 +8,12 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUESTS_SETTINGS, SECURITY_PATH } from '../components/navItems'
+import { DOWNLOAD_SETTINGS, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, NETWORK_PATH, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUESTS_SETTINGS, SECURITY_PATH } from '../components/navItems'
 import { Attributions } from '../components/Attributions'
 import { SegmentLibraryScopes } from './SegmentScopes'
 import { SegmentSeriesRules, SegmentTitleSearch } from './Segments'
-import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SECURITY_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
-import { SettingsGeneral } from './SettingsGeneral'
-import { SignInStatus } from './SignInStatus'
+import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, NETWORK_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SECURITY_AREAS, type SettingArea, isAcquisitionOnly, isAdvanced, settingLabel, settingsKey } from './settingsModel'
+import { SignInMethods } from './SignInMethods'
 import { SignInProviders } from './SignInProviders'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
@@ -29,7 +28,7 @@ import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } fr
 import './pages.css'
 import './Settings.css'
 import { PAGE_LEADS, type PageLeadId } from '../components/PageLead'
-import { isAcquisition, isApiKey, isCommunity, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
+import { isAcquisition, isApiKey, isCommunity, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isPublicUrl, isResume, isSearch, isSignInMethods, isStartup, isStills, isTracks } from './settings/matchers'
 import { PROXY_ABOUT, ProxyNotice, SettingRow, refusal } from './settings/SettingRow'
 
 const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Use a certificate that browsers trust: passkeys and signing in to other apps need one. These settings apply after a restart; the status shows what the running server does.'
@@ -37,10 +36,10 @@ const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The
 /** One area of the page and the rows it shows. */
 type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => ![PLAYBACK_AREAS, LIBRARY_AREAS, JOBS_AREAS, SECURITY_AREAS, OTHER_PAGE_AREAS].some((page) => page.includes(id)))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => ![PLAYBACK_AREAS, LIBRARY_AREAS, JOBS_AREAS, SECURITY_AREAS, NETWORK_AREAS, OTHER_PAGE_AREAS].some((page) => page.includes(id)))
 
-/** The page of each area that is not on Settings, Playback, Library, Jobs or Security (`OTHER_PAGE_AREAS`). */
-const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: `${REQUESTS_SETTINGS}/general` }
+/** The page of each area that is not on Settings, Playback, Library, Jobs, Security or Networking (`OTHER_PAGE_AREAS`). */
+const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS, downloads: DOWNLOAD_SETTINGS }
 
 /** The areas that draw their own body instead of the rows of moss's list, with the page description where they have
     their own. Advanced does not hide anything on them, and they show without rows. `ownData`: the panel needs nothing
@@ -65,6 +64,9 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   if (SECURITY_AREAS.includes(area)) {
     return `${SECURITY_PATH}/${area}${next.size ? `?${next}` : ''}`
   }
+  if (NETWORK_AREAS.includes(area)) {
+    return `${NETWORK_PATH}${next.size ? `?${next}` : ''}`
+  }
   if (JOBS_AREAS.includes(area)) {
     return `${JOBS_SETTINGS}${next.size ? `?${next}` : ''}`
   }
@@ -75,14 +77,15 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   return `/settings?${next}`
 }
 
-export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' | 'security' }) {
+export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' | 'security' | 'network' }) {
   const [params] = useSearchParams()
   if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library routeBase={LIBRARY_SETTINGS} titleAction={<LibrarySettingsToggle open />} />
   if (scope === 'security') return <SettingsPage title="Security" areas={SECURITY_AREAS} keepTabs routeBase={SECURITY_PATH} lead="security" />
+  if (scope === 'network') return <SettingsPage title="Networking" areas={NETWORK_AREAS} lead="network" />
   const area = params.get('area')?.toLowerCase()
   if (area === 'libraries' || area === 'defaults') return <Navigate to={areaPath('defaults', params)} replace />
-  // Sign-in is a tab of the Security page now.
-  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks' || area === 'segments' || area === 'signin') {
+  // Sign-in is a tab of the Security page now, and Networking is a page.
+  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks' || area === 'segments' || area === 'signin' || area === 'network') {
     return <Navigate to={areaPath(area, params)} replace />
   }
   return <SettingsPage title="Settings" areas={SETTINGS_AREAS} />
@@ -311,8 +314,9 @@ function SettingsPage({ title, areas, library = false, keepTabs = false, routeBa
 
   const untrustedProxy = settingsQ.data?.untrusted_proxy
   // Outside sign-in needs the public URL. A server that does not list the setting is not warned about.
-  const publicUrl = items?.find((s) => settingsKey(s.key) === 'KOWNIP_SERVER_PUBLIC_URL')
+  const publicUrl = items?.find(isPublicUrl)
   const publicUrlSet = !publicUrl || String(publicUrl.value ?? '').trim() !== ''
+  const signInMethods = items?.find(isSignInMethods)
   // Only the keys of the chosen metadata server are offered; Hybrid offers both.
   const provider = String(items?.find(isProvider)?.value ?? 'tmdb')
 
@@ -341,7 +345,8 @@ function SettingsPage({ title, areas, library = false, keepTabs = false, routeBa
             <SettingsEmpty>{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</SettingsEmpty>
           </SettingsSection>
         )}
-        {!(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' && open.id !== 'segments' || open.rows.some((r) =>
+        {/* General and Networking have no section of their own name: their rows are in the sections below. */}
+        {open.id !== 'general' && open.id !== 'network' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' && open.id !== 'segments' || open.rows.some((r) =>
           open.id === 'metadata' ? isProvider(r) : open.id === 'segments' ? !isCommunity(r) : !isTracks(r) && !isResume(r)
         )) && (
           <SettingsSection
@@ -351,12 +356,16 @@ function SettingsPage({ title, areas, library = false, keepTabs = false, routeBa
             ref={hardwareOnly ? setHardwareEl : undefined}
             onMouseEnter={hardwareOnly ? enterHardware : undefined}
           >
-            {open.id === 'general' ? (
-              <SettingsGeneral />
-            ) : open.id === 'signin' ? (
+            {open.id === 'signin' ? (
               <div className="set-stack">
-                <SignInStatus />
-                {rowsPanel(open.rows)}
+                <SignInMethods
+                  setting={signInMethods}
+                  saving={!!signInMethods && savingKey === signInMethods.key}
+                  saved={!!signInMethods && savedKey === signInMethods.key}
+                  error={signInMethods && errors[signInMethods.key]}
+                  onSave={save}
+                />
+                {open.rows.some((r) => !isSignInMethods(r)) && rowsPanel(open.rows.filter((r) => !isSignInMethods(r)))}
               </div>
             ) : open.id === 'transcoding' ? (
               hardwareOnly
@@ -441,17 +450,12 @@ function SettingsPage({ title, areas, library = false, keepTabs = false, routeBa
             {rowsPanel(open.rows.filter(isSearch))}
           </SettingsSection>
         )}
-        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r) && !isHttps(r) && !isAcquisition(r)) && (
-          <SettingsSection title="Server" about="The server's name, address, where kownip keeps its data, and who may read its metrics.">
-            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r) && !isHttps(r) && !isAcquisition(r)))}
+        {open.id === 'network' && open.rows.some(isPublicUrl) && (
+          <SettingsSection title="Public address" about="The address people type to open kownip. Passkeys, sign-in providers and signing in to other apps need it.">
+            {rowsPanel(open.rows.filter(isPublicUrl))}
           </SettingsSection>
         )}
-        {open.id === 'general' && open.rows.some(isAcquisition) && (
-          <SettingsSection title="Acquisition" about="kownip can also find and download new media, with requests, releases and downloads. While this is off, it only serves the libraries you have. A change applies after a restart.">
-            {rowsPanel(open.rows.filter(isAcquisition))}
-          </SettingsSection>
-        )}
-        {open.id === 'general' && open.rows.some(isHttps) && (
+        {open.id === 'network' && open.rows.some(isHttps) && (
           <SettingsSection title="HTTPS" about={HTTPS_ABOUT}>
             <div className="set-stack">
               <HttpsStatus />
@@ -459,13 +463,23 @@ function SettingsPage({ title, areas, library = false, keepTabs = false, routeBa
             </div>
           </SettingsSection>
         )}
-        {open.id === 'general' && open.rows.some(isProxy) && (
+        {open.id === 'network' && open.rows.some(isProxy) && (
           <SettingsSection
             title="Proxy"
             about={PROXY_ABOUT}
             note={untrustedProxy && <ProxyNotice address={untrustedProxy} />}
           >
             {rowsPanel(open.rows.filter(isProxy))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isAcquisition(r)) && (
+          <SettingsSection title="Server" about="The server's name, where kownip keeps its data, and who may read its metrics.">
+            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isAcquisition(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some(isAcquisition) && (
+          <SettingsSection title="Acquisition" about="kownip can also find and download new media, with requests, releases and downloads. While this is off, it only serves the libraries you have. A change applies after a restart.">
+            {rowsPanel(open.rows.filter(isAcquisition))}
           </SettingsSection>
         )}
         {open.id === 'general' && open.rows.some(isStartup) && (

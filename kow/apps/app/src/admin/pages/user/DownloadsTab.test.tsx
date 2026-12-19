@@ -91,7 +91,7 @@ test('the table lists each request, the newest change first, with what was asked
   expect(rows[3]).toHaveTextContent('Season 2')
   expect(rows[3]).toHaveTextContent('Downloading')
   expect(within(rows[3]!).getByRole('link', { name: 'View downloads for Severance (2022) · season 2' })).toHaveAttribute('href', '/admin/download?request=b')
-  expect(rows[4]).toHaveTextContent('Film')
+  expect(rows[4]).toHaveTextContent('Movie')
   expect(rows[4]).toHaveTextContent('Added')
   expect(screen.getByRole('button', { name: '25 per page' })).toBeInTheDocument()
 })

@@ -33,6 +33,7 @@ const NAV_GROUPS: NavItem[][] = [
   [
     { icon: 'users', label: 'Users', to: '/users', badge: 'approvals' },
     { icon: 'security', label: 'Security', to: '/security' },
+    { icon: 'network', label: 'Networking', to: '/networking' },
     { icon: 'playback', label: 'Playback', to: '/playback' },
     { icon: 'settings', label: 'Settings', to: '/settings' },
   ],

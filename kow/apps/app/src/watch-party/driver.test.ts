@@ -89,6 +89,7 @@ afterEach(() => {
   driver?.dispose()
   vi.useRealTimers()
   vi.unstubAllGlobals()
+  vi.restoreAllMocks() // a spy on document.visibilityState must not leave the tests after it in a hidden tab
 })
 
 describe('Driver with no title', () => {
@@ -907,5 +908,242 @@ describe('the player in a room', () => {
     // Rate nudging engaged once, triggered the -500 ms jump, and driver immediately disabled rate nudging for the rest of the session.
     expect(rates.some((r) => r > 1)).toBe(true)
     expect(rates.slice(-10).every((r) => r === 1)).toBe(true)
+  })
+})
+
+// An iPhone's own full-screen player: its buttons reach the page only as media events. As in a browser, a pause of a
+// paused element and a play of a playing one fire nothing.
+class NativeVideo extends FakeVideo {
+  webkitDisplayingFullscreen = true
+  ended = false
+  pause = vi.fn(() => { if (!this.paused) { this.paused = true; this.dispatchEvent(new Event('pause')) } })
+  play = vi.fn((): Promise<void> => {
+    if (this.playRejects.shift() === 'NotAllowedError') return Promise.reject(new DOMException('', 'NotAllowedError'))
+    if (this.paused) { this.paused = false; this.dispatchEvent(new Event('play')); this.dispatchEvent(new Event('playing')) }
+    return Promise.resolve()
+  })
+  /** What the person, or the system, does to the element without the driver. */
+  by = {
+    pause: () => { this.paused = true; this.dispatchEvent(new Event('pause')) },
+    play: () => { this.paused = false; this.dispatchEvent(new Event('play')); this.dispatchEvent(new Event('playing')) },
+    seek: (to: number) => { this.currentTime = to; this.dispatchEvent(new Event('seeking')); this.dispatchEvent(new Event('seeked')) },
+  }
+  leave() { this.webkitDisplayingFullscreen = false; this.dispatchEvent(new Event('webkitendfullscreen')) }
+}
+
+describe('Driver in the full-screen player of an iPhone', () => {
+  const peer = member({ id: 2, user_id: 8, name: 'b' })
+  let v: NativeVideo
+  const commands = () => sock.sent.filter((m) => ['play', 'pause', 'seek'].includes(m.t))
+  const open = (r: Partial<Room>, members = [member(), peer]) => {
+    setup(members)
+    v = new NativeVideo()
+    vid = v
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    v.currentTime = 10
+    v.paused = r.phase !== 'playing'
+    welcome(room(r))
+  }
+  const playing = (members?: Member[]) => open({ phase: 'playing', anchor: Date.now() }, members)
+  const visibility = (s: string) => {
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue(s as DocumentVisibilityState)
+    document.dispatchEvent(new Event('visibilitychange'))
+  }
+
+  it('a pause there pauses the room, and the driver does not play again', () => {
+    playing()
+    v.by.pause()
+    vi.advanceTimersByTime(1500)
+    expect(commands()).toEqual([{ t: 'pause', seen_rev: 3 }])
+    expect(v.play).not.toHaveBeenCalled()
+    state(room({ rev: 4, phase: 'paused', position_ms: 10_300, changed_by: 1 }))
+    vi.advanceTimersByTime(3000)
+    expect(v.paused).toBe(true)
+    expect(commands()).toHaveLength(1)
+  })
+
+  it('a pause outside it is no command: the driver plays again', () => {
+    playing()
+    v.webkitDisplayingFullscreen = false
+    v.by.pause()
+    vi.advanceTimersByTime(3000)
+    expect(commands()).toEqual([])
+    expect(v.play).toHaveBeenCalled()
+  })
+
+  it.each(['pause first', 'close first', 'close later in the settle'])('the pause of Done is no command (%s)', (order) => {
+    playing()
+    if (order === 'close first') { v.leave(); v.by.pause() }
+    else { v.by.pause(); if (order !== 'pause first') vi.advanceTimersByTime(200); v.leave() }
+    vi.advanceTimersByTime(3000)
+    expect(commands()).toEqual([])
+    expect(v.play).toHaveBeenCalled()
+  })
+
+  it('a pause with the page hidden (lock, a call, another app) is no command, also after the page is back', () => {
+    playing()
+    v.by.pause()
+    visibility('hidden')
+    visibility('visible')
+    vi.advanceTimersByTime(3000)
+    expect(commands()).toEqual([])
+  })
+
+  it('a pause whose settle ends long after its time (the phone slept) is no command', () => {
+    playing()
+    v.by.pause()
+    vi.setSystemTime(Date.now() + 60_000)
+    vi.advanceTimersByTime(300)
+    expect(commands()).toEqual([])
+  })
+
+  it('the end of the media, a stall and a new source are no commands', () => {
+    playing()
+    v.ended = true
+    v.by.pause()
+    vi.advanceTimersByTime(400)
+    expect(commands()).toEqual([])
+
+    playing()
+    v.readyState = 2
+    v.dispatchEvent(new Event('waiting'))
+    vi.advanceTimersByTime(1000)
+    expect(commands()).toEqual([])
+
+    playing()
+    v.by.pause()
+    v.dispatchEvent(new Event('emptied'))
+    vi.advanceTimersByTime(400)
+    expect(commands()).toEqual([])
+  })
+
+  it('the warm-up is no command', () => {
+    setup([member(), peer])
+    v = new NativeVideo()
+    vid = v
+    driver.warmUp = true
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    v.currentTime = 10
+    welcome(room())
+    vi.advanceTimersByTime(4000)
+    expect(v.play).toHaveBeenCalled()
+    expect(v.paused).toBe(true)
+    expect(commands()).toEqual([])
+  })
+
+  it.each([
+    ['a skip', () => { v.by.seek(25) }],
+    ['pause, seek and play', () => { v.by.pause(); v.by.seek(25); v.by.play() }],
+    ['a skip with a late play', () => { v.by.pause(); v.by.seek(25); vi.advanceTimersByTime(600); v.by.play() }],
+    ['a scrub', () => { v.by.pause(); for (const t of [12, 15, 19, 23, 25]) { v.by.seek(t); vi.advanceTimersByTime(100) } v.by.play() }],
+    ['two skips', () => { v.by.seek(17); vi.advanceTimersByTime(200); v.by.seek(25) }],
+  ])('%s is one seek to the last position', (_, act) => {
+    playing()
+    act()
+    vi.advanceTimersByTime(400)
+    expect(commands()).toEqual([{ t: 'seek', position_ms: 25_000 }])
+    expect(v.currentTime).toBe(25)
+  })
+
+  it('a seek that stays paused is a pause and one seek', () => {
+    playing()
+    v.by.pause()
+    v.by.seek(25)
+    vi.advanceTimersByTime(1500)
+    expect(commands()).toEqual([{ t: 'pause', seen_rev: 3 }, { t: 'seek', position_ms: 25_000 }])
+  })
+
+  it('a second skip while the driver holds the element for the start is a seek, not a pause', () => {
+    playing()
+    v.by.seek(25)
+    vi.advanceTimersByTime(300)
+    state(room({ rev: 4, phase: 'waiting', position_ms: 25_000, changed_by: 1 }))
+    expect(v.paused).toBe(true)
+    v.by.seek(40)
+    vi.advanceTimersByTime(1500)
+    expect(commands()).toEqual([{ t: 'seek', position_ms: 25_000 }, { t: 'seek', position_ms: 40_000 }])
+  })
+
+  it("the driver's own pause, seek and play are no commands, and a pause right after its play is one", () => {
+    playing()
+    state(room({ rev: 4, phase: 'paused', position_ms: 30_000, changed_by: 2 }))
+    vi.advanceTimersByTime(1500)
+    expect(v.currentTime).toBe(30)
+    state(room({ rev: 5, phase: 'playing', position_ms: 30_000, anchor: Date.now() + 200, changed_by: 2 }))
+    vi.advanceTimersByTime(400)
+    expect(v.paused).toBe(false)
+    expect(commands()).toEqual([])
+    v.by.pause()
+    vi.advanceTimersByTime(300)
+    expect(commands()).toEqual([{ t: 'pause', seen_rev: 5 }])
+  })
+
+  it("a pause within a second of the driver's own pause is a command", () => {
+    playing()
+    state(room({ rev: 4, phase: 'paused', position_ms: 10_000, changed_by: 2 }))
+    vi.advanceTimersByTime(50)
+    state(room({ rev: 5, phase: 'playing', position_ms: 10_000, anchor: Date.now() + 100, changed_by: 2 }))
+    vi.advanceTimersByTime(300)
+    expect(v.paused).toBe(false)
+    v.by.pause()
+    vi.advanceTimersByTime(300)
+    expect(commands()).toEqual([{ t: 'pause', seen_rev: 5 }])
+  })
+
+  it('a play with others waits for the common start: one step back, one start', () => {
+    open({ phase: 'paused' })
+    v.by.play()
+    v.currentTime = 10.25
+    vi.advanceTimersByTime(300)
+    expect(commands()).toEqual([{ t: 'play', seen_rev: 3 }])
+    expect(v.paused).toBe(true)
+    expect(v.currentTime).toBe(10)
+    state(room({ rev: 4, phase: 'playing', anchor: Date.now() + 250, changed_by: 1 }))
+    vi.advanceTimersByTime(400)
+    expect(v.play).toHaveBeenCalledTimes(1)
+    expect(v.pause).toHaveBeenCalledTimes(1)
+    expect(v.paused).toBe(false)
+    expect(commands()).toHaveLength(1)
+  })
+
+  it('a play alone in the room goes on playing', () => {
+    open({ phase: 'paused' }, [member()])
+    v.by.play()
+    vi.advanceTimersByTime(300)
+    expect(commands()).toEqual([{ t: 'play', seen_rev: 3 }])
+    expect(v.paused).toBe(false)
+    expect(v.pause).not.toHaveBeenCalled()
+  })
+
+  it('a start that the browser refuses with sound plays muted; a play by the person after a full refusal clears the prompt', async () => {
+    open({ phase: 'paused' })
+    const canSync = vi.fn()
+    driver.listeners.onCanSync = canSync
+    v.playRejects = ['NotAllowedError']
+    state(room({ rev: 4, phase: 'playing', anchor: Date.now() }))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(v.paused).toBe(false)
+    expect(v.muted).toBe(true)
+    expect(driver.mutedFallback).toBe(true)
+
+    open({ phase: 'paused' })
+    driver.listeners.onCanSync = canSync
+    v.playRejects = ['NotAllowedError', 'NotAllowedError']
+    state(room({ rev: 4, phase: 'playing', anchor: Date.now() }))
+    await vi.advanceTimersByTimeAsync(100)
+    expect(driver.cannotSync).toBe(true)
+    v.by.play()
+    await vi.advanceTimersByTimeAsync(300)
+    expect(driver.cannotSync).toBe(false)
+    expect(canSync).toHaveBeenCalledTimes(1)
+    expect(commands()).toEqual([])
+  })
+
+  it('a member without control sends nothing and goes back to the room', () => {
+    open({ phase: 'playing', anchor: Date.now(), settings: { ...settings, control: 'host' } }, [member({ user_id: 8 }), member({ id: 2, user_id: 7 })])
+    v.by.pause()
+    vi.advanceTimersByTime(1000)
+    expect(commands()).toEqual([])
+    expect(v.play).toHaveBeenCalled()
   })
 })

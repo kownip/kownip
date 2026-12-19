@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
+import { Crumb } from '../components/Crumb'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorPanel, isActiveState, Surface, useAcquisition, useNow, useServerInfo, type components } from '@kow/shared'
+import { ApiError, ErrorPanel, isActiveState, Surface, useAcquisition, useNow, useServerInfo, type components } from '@kow/shared'
 import { JobReportActions } from '../components/JobReportActions'
 import { useCancelJob, useJob, useJobLogs, useJobTasks, usePromoteJob, useSchedulerQueue, useRetryTask } from '../api/queries/jobs'
 import { useLibraries } from '../api/queries/libraries'
 import { PageSection } from '../components/PageSection'
-import { grabDownloadsPath } from '../components/navItems'
+import { ACTIVITY_PATH, grabDownloadsPath } from '../components/navItems'
 import { LiveLogPanel } from '../components/LiveLog'
 import { RunningTaskList, type RunningTask } from '../components/RunningTasks'
 import type { LogTarget } from '../api/queries/logStream'
@@ -17,6 +18,7 @@ import {
   KIND_ABOUT, KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStateKey, resultSummary, jobStart, formatElapsed, isSearchCounts, isSearchResult, jobTarget, jobTitle,
   searchLabel, searchOutcome, type JobRow, type SearchResult,
 } from './jobsModel'
+import { runningWords, taskKindName } from './taskWords'
 import './pages.css'
 import '../components/ListPage.css'
 import './Libraries.css'
@@ -55,7 +57,7 @@ function FailedTasks({ jobId, count, active }: { jobId: string; count: number; a
             <span className="mono">{task.label ?? task.key}</span>
             <span className="m">{task.last_error ?? 'No error was recorded.'}</span>
             <span className="task-meta">
-              {task.kind} · {task.attempts} of {task.max_attempts} attempts
+              {taskKindName(task.kind)} · {task.attempts} of {task.max_attempts} attempts
               {task.retry_at ? ` · retries automatically ${when(task.retry_at, new Date())}` : ''}
             </span>
             <span className="task-actions">
@@ -91,7 +93,7 @@ function RetryingTasks({ jobId, active }: { jobId: string; active: boolean }) {
             <span className="mono">{task.label ?? task.key}</span>
             <span className="m">Last error: {task.last_error}</span>
             <span className="task-meta">
-              {task.kind} · {task.attempts} of {task.max_attempts} attempts
+              {taskKindName(task.kind)} · {task.attempts} of {task.max_attempts} attempts
               {task.run_after && ` · next attempt ${when(task.run_after, new Date())}`}
             </span>
             <span className="task-actions">
@@ -212,6 +214,7 @@ function JobResult({ job }: { job: JobRow['job'] }) {
         <Stat label="Wanted" value={result.wanted} />
         <Stat label="Searched" value={result.searched} />
         <Stat label="Grabbed" value={result.grabbed} />
+        {result.held > 0 && <Stat label="Waiting" value={result.held} />}
         <Stat label="Not found" value={result.nothing_found} />
         <Stat label="Failed" value={result.failed} />
       </div>
@@ -277,7 +280,7 @@ export function JobPage() {
     <div className="list-page job-page job-detail">
       <div className="kow-page-title">
         <div className="title-stack">
-          <Link className="crumb" to="/jobs"><BackIcon />Jobs</Link>
+          <Crumb to="/jobs">Jobs</Crumb>
           <div className="job-heading">
             <h1>{title}</h1>
             {job && <JobPill job={job} />}
@@ -320,7 +323,7 @@ export function JobPage() {
       ) : !job ? null : (
         <div className="job-body">
           <div className="job-overview">
-            <Surface as="section" className="job-summary" aria-label={active ? 'Progress' : 'Result'}>
+            <Surface as="section" variant="data" className="job-summary" aria-label={active ? 'Progress' : 'Result'}>
               <h2>{active ? 'Progress' : 'Result'}</h2>
               {active ? (
                 job.progress ? (
@@ -338,7 +341,7 @@ export function JobPage() {
                 <Stat label="Left" value={Math.max(0, job.tasks.total - job.tasks.done - job.tasks.failed)} />
               </div>
             </Surface>
-            <Surface as="section" className="job-facts">
+            <Surface as="section" variant="data" className="job-facts">
               <h2>Job details</h2>
               <dl className="facts">
                 <div><dt>Kind</dt><dd>{KIND_WORD[job.kind]}</dd></div>
@@ -418,7 +421,7 @@ export function JobPage() {
               ) : runningTasks.length === 0 ? (
                 <p className="drawer-note">
                   {job.state === 'queued' ? 'Waiting for a free worker.' : 'No task of this job is running at this moment.'}
-                  {' '}<Link to="/queue">See the whole queue</Link>
+                  {' '}<Link to={ACTIVITY_PATH}>See all activity</Link>
                 </p>
               ) : (
                 <RunningTaskList tasks={runningTasks} selectedId={showStoredLog ? undefined : taskLog?.id} onLog={openTaskLog} />
@@ -426,7 +429,7 @@ export function JobPage() {
             </PageSection>
           )}
 
-          <div ref={logPanel} className="job-detail-log" data-material="panel">
+          <div ref={logPanel} className="job-detail-log" data-material="data">
             {active && (
               <button
                 type="button"
@@ -450,7 +453,7 @@ export function JobPage() {
                 title="Live task log"
                 target={logTarget}
                 scope={{
-                  label: taskLog ? `${taskLog.kind} · ${taskLog.key}` : 'All tasks in this job',
+                  label: taskLog ? runningWords(taskLog).title : 'All tasks in this job',
                   onShowAll: taskLog ? () => setTaskLog(undefined) : undefined,
                   showAllLabel: 'Show job task logs',
                 }}

@@ -64,7 +64,7 @@ export function WebDav() {
           {!isHttps(url) && (
             <p className="oa-warning" role="note">
               This address does not use HTTPS, so the secret goes over the network as plain text. Use it only on a network you trust, or set
-              an HTTPS public URL in <Link to={PUBLIC_URL_LINK}>Security → Sign-in</Link>.
+              an HTTPS public URL in <Link to={PUBLIC_URL_LINK}>Networking</Link>.
             </p>
           )}
         </Surface>

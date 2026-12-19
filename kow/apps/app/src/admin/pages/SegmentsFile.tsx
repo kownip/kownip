@@ -2,10 +2,11 @@
 // Reset; for the file, Resolve again and Detect now. A movie opens its file here through its own route.
 import { useId, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
-import { ApiError, BackIcon, Checkbox, Drawer, ErrorPanel, LockIcon, Surface, TextInput, useErrorToast, usePhoneLayout } from '@kow/shared'
+import { ApiError, Checkbox, Drawer, ErrorPanel, LockIcon, Surface, TextInput, useErrorToast, usePhoneLayout } from '@kow/shared'
 import { useChangeSegmentFile, useFileChanging, useItemFiles, useSegmentFile, type AdminSegment, type FileChange, type SegmentFile, type SegmentKind } from '../../queries/segments'
 import { FormNotice } from '../components/ModalForm'
 import { SEGMENTS_PATH } from '../components/navItems'
+import { Crumb } from '../components/Crumb'
 import { Link, Navigate } from '../router'
 import { KIND_LABEL, KIND_ORDER, SOURCE_LABEL, candidatesBySource, confidenceText, draftOf, filePath, formatTime, seriesPath, spanText, spansOf, type DraftSpan } from './segmentsModel'
 import { DetectNow, DetectionOffNote, Timeline, useDetectionOn } from './SegmentsParts'
@@ -40,8 +41,8 @@ export function SegmentsFile() {
     <div className="list-page job-page seg-page">
       <div className="kow-page-title">
         <div className="title-stack">
-          {series ? <Link className="crumb" to={seriesPath(series)}><BackIcon />Series</Link>
-            : <Link className="crumb" to={SEGMENTS_PATH}><BackIcon />Segments</Link>}
+          {series ? <Crumb to={seriesPath(series)}>Series</Crumb>
+            : <Crumb to={SEGMENTS_PATH}>Segments</Crumb>}
           <h1>{label ?? 'File'}</h1>
           {file.data && <p className="job-duration">{file.data.duration_ms === null ? 'Length not known' : `Length ${formatTime(file.data.duration_ms)}`}</p>}
         </div>
@@ -260,7 +261,7 @@ export function SegmentsItem() {
     <div className="list-page job-page seg-page">
       <div className="kow-page-title">
         <div className="title-stack">
-          <Link className="crumb" to={SEGMENTS_PATH}><BackIcon />Segments</Link>
+          <Crumb to={SEGMENTS_PATH}>Segments</Crumb>
           <h1>{title}</h1>
         </div>
         {movie && <div className="kow-page-actions"><DetectNow target={{ kind: 'movie', id: movie }} name={title} /></div>}

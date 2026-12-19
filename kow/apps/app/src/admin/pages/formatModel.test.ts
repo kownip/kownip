@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { ApiError, NetworkError } from '@kow/shared'
 import type { CustomFormat } from '../api/queries/formats'
 import {
-  cloneCondition, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, problemWith, refusalFor, ruleText, summary, toInput, 
+  choicesOf, cloneCondition, conditionValue, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, problemWith, refusalFor, ruleText, summary, toInput, 
   type Draft, type DraftCondition,
 } from './formatModel'
 
@@ -11,7 +11,7 @@ const draft = (conditions: DraftCondition[], name = 'F'): Draft => ({ name, cond
 
 test('a format on the wire reads into the editor and writes back the same', () => {
   const wire: CustomFormat = {
-    id: 'f1', name: 'Mixed', include_in_name: true, created_at: '', updated_at: '',
+    id: 'f1', name: 'Mixed', include_in_name: true, origin: null, created_at: '', updated_at: '',
     conditions: [
       { type: 'title', pattern: 'remux', required: true, negate: false },
       { type: 'group', pattern: '^grp$', negate: true, required: false },
@@ -97,8 +97,6 @@ test('conditions are changed, retyped and removed', () => {
   expect(removeCondition(added, 0).conditions).toEqual([added.conditions[1]])
 })
 
-const HDR = { id: 'f1', name: 'HDR', created_at: '', updated_at: '', conditions: [{ type: 'title', pattern: 'HDR10', required: true, negate: false }, { type: 'size', min_gb: 1, max_gb: 5, negate: false, required: false }] } as CustomFormat
-
 test('a condition is named by what it looks for', () => {
   expect(conditionValue(cond('title', { value: ' HDR10 ' }))).toBe('HDR10')
   expect(conditionValue(cond('source'))).toBe('WEB-DL')
@@ -122,18 +120,14 @@ test('a condition clones next to itself with its own key', () => {
   expect(new Set(copy.conditions.map((c) => c.key)).size).toBe(3)
 })
 
-test('a format exports as JSON that imports back to the same format', () => {
-  const text = exportJson(HDR)
-  expect(JSON.parse(text)).toEqual({ name: 'HDR', include_in_name: HDR.include_in_name ?? false, conditions: HDR.conditions })
-  const back = parseImport(text)
-  expect('draft' in back && toInput(back.draft)).toEqual(JSON.parse(text))
-})
-
-test('an import says why a text is not a format', () => {
-  expect(parseImport('nope')).toEqual({ error: 'This is not JSON.' })
-  expect(parseImport('[]')).toEqual({ error: 'Expected one custom format as a JSON object.' })
-  expect(parseImport('{"conditions":[]}')).toEqual({ error: 'The format has no name.' })
-  expect(parseImport('{"name":"x"}')).toEqual({ error: 'The format has no list of conditions.' })
-  expect(parseImport('{"name":"x","conditions":[{"type":"nope"}]}')).toEqual({ error: 'Condition 1 has an unknown type.' })
-  expect(parseImport('{"name":"x","conditions":[{"type":"resolution","value":0}]}')).toEqual({ error: 'Condition 1: Use a whole number above 0.' })
+test('a language is picked from a list, with the original language first, and an unknown one stays', () => {
+  expect(newCondition('language').value).toBe('Original')
+  const read = (value: string) => fromFormat({ name: 'F', conditions: [{ type: 'language', value }] }).conditions[0]!
+  // moss takes any case; the list has one way to write it.
+  expect(read('french').value).toBe('French')
+  expect(read('original').value).toBe('Original')
+  expect(choicesOf(read('French')).map((c) => c.value)).not.toContain('Klingon')
+  const odd = read('Klingon')
+  expect(choicesOf(odd).at(-1)).toEqual({ value: 'Klingon', label: 'Klingon' })
+  expect(toInput(draft([odd])).conditions[0]).toMatchObject({ type: 'language', value: 'Klingon' })
 })

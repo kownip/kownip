@@ -5,7 +5,7 @@ import { formatSize, parseSize } from './sizeModel'
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name.
     `diagnostics`, `api`, `apps` and `keys` hold no keys: they are tabs that draw their own body (`OWN_PANELS` in
     Settings.tsx). */
-export type SettingArea = 'general' | 'signin' | 'apps' | 'keys' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance' | 'diagnostics' | 'api'
+export type SettingArea = 'general' | 'network' | 'signin' | 'apps' | 'keys' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'downloads' | 'sharing' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance' | 'diagnostics' | 'api'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
@@ -14,17 +14,22 @@ export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
 /** The tabs of the Security page: how people sign in, the apps that sign in with kownip, and the access keys. */
 export const SECURITY_AREAS: readonly SettingArea[] = ['signin', 'apps', 'keys']
 
-/** Areas shown on another page, not under Settings: the request settings are on Requests. */
-export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests']
+/** The Networking page: the address people use, HTTPS and the proxies in front of the server. */
+export const NETWORK_AREAS: readonly SettingArea[] = ['network']
+
+/** Areas shown on another page, not under Settings: the request settings are on Requests, the release limits on Downloads. */
+export const OTHER_PAGE_AREAS: readonly SettingArea[] = ['requests', 'downloads']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
-  { id: 'general', title: 'General', about: 'How these pages behave in this browser, then the server\'s own name and where it keeps things.' },
-  { id: 'signin', title: 'Sign-in', about: 'How people sign in. Passkeys and signing in to other apps need a public URL with a host name: https, or localhost. A change applies at once.' },
+  { id: 'general', title: 'General', about: 'The server\'s own name, and where it keeps things.' },
+  { id: 'network', title: 'Networking', about: 'How people and other devices reach this server.' },
+  { id: 'signin', title: 'Sign-in', about: 'How people sign in. At least one of passkeys and passwords stays on. A change applies at once.' },
   { id: 'apps', title: 'Apps', about: 'The apps that people sign in to with their kownip account.' },
   { id: 'keys', title: 'Access keys', about: 'Keys that let another app read the library as one user.' },
   { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'requests', title: 'Requests', about: 'Whether a request waits for an administrator.' },
+  { id: 'downloads', title: 'Downloads', about: 'Which releases kownip downloads by itself, and how often it asks the indexers.' },
   { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
   { id: 'segments', title: 'Segments', about: 'How kownip finds intros, recaps and credits in the files themselves, so the player can skip them. It reads files in the quiet hours, and never while someone watches.' },
   { id: 'naming', title: 'Naming', about: 'How kownip names movie and episode files and their folders. A library is renamed from its menu on the Library page.' },
@@ -66,12 +71,17 @@ export function dotKeyOf(key: string): string {
   return ['admin.settings', page, rest.join('_')].filter(Boolean).join('.')
 }
 
-/** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
+/** How often the RSS sync runs: a number of minutes, not a schedule text. */
+export const RSS_INTERVAL = 'KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES'
+
+/** Which tab a moss key is shown in.`KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
 export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
-  if (name === 'SERVER_PUBLIC_URL' || name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
+  if (/^SERVER_(PUBLIC_URL$|TRUSTED_PROXIES$|TLS(_|$))/.test(name)) return 'network'
+  if (name === 'ACCOUNTS_SIGNIN_METHODS' || name.startsWith('SIGNIN_')) return 'signin'
   if (name.startsWith('LIBRARIES_') || name === 'MEDIA_DIR') return 'defaults'
   if (name === 'ACQUISITION_ENABLED') return 'general'
+  if (/^ACQUISITION_(MINIMUM_AGE_MINUTES|RETENTION_DAYS|MAXIMUM_SIZE_MB|RSS_INTERVAL_MINUTES)$/.test(name)) return 'downloads'
   if (name.startsWith('ACQUISITION_')) return 'requests'
   if (name.startsWith('EXPORT_')) return 'sharing'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name) || name === 'METRICS_TOKEN') return 'general'
@@ -95,7 +105,7 @@ const ACQUISITION_ONLY: ReadonlySet<string> = new Set([
 
 /** A setting that has an effect only with acquisition on. The switch itself is not one. */
 export const isAcquisitionOnly = (setting: Pick<ServerSetting, 'key'>): boolean =>
-  areaOf(setting) === 'requests' || ACQUISITION_ONLY.has(settingsKey(setting.key))
+  ['requests', 'downloads'].includes(areaOf(setting)) || ACQUISITION_ONLY.has(settingsKey(setting.key))
 
 /** Keys shown when the Advanced switch is off. Everything else, including an unknown key, is advanced. */
 export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDER', 'KOWNIP_METADATA_TMDB_API_KEY', 'KOWNIP_METADATA_TVDB_API_KEY', 'KOWNIP_TRANSCODE_WORK_DIR', 'KOWNIP_TRANSCODE_MAX_STREAMS'])
@@ -120,6 +130,10 @@ const LABELS: Record<string, string> = {
   KOWNIP_ACCOUNTS_SIGNIN_METHODS: 'Sign-in Methods',
   KOWNIP_SIGNIN_ARTWORK: 'Sign-in Artwork',
   KOWNIP_ACQUISITION_ENABLED: 'Find and Download Media',
+  KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES: 'Minimum Age (minutes)',
+  KOWNIP_ACQUISITION_RETENTION_DAYS: 'Retention (days)',
+  KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB: 'Maximum Size (MB)',
+  [RSS_INTERVAL]: 'RSS Sync Interval (minutes)',
   KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
   KOWNIP_SERVER_TIMEZONE: 'Time Zone',
   KOWNIP_SERVER_TLS: 'HTTPS',
@@ -148,6 +162,7 @@ const LABELS: Record<string, string> = {
   KOWNIP_METADATA_STILLS_MAX_SIZE: 'Episode Still Size Limit (GB)',
   KOWNIP_METADATA_STILLS_MAX_AGE: 'Episode Still Age Limit',
   KOWNIP_JOBS_PRUNE_SCHEDULE: 'Job History Prune Schedule',
+  KOWNIP_JOBS_SNAPSHOT_SCHEDULE: 'Database Snapshot Schedule',
   KOWNIP_METADATA_TMDB_RATE: 'TMDB Requests per Second',
   KOWNIP_METADATA_TMDB_BURST: 'TMDB Burst Size',
   KOWNIP_METADATA_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',
@@ -216,9 +231,13 @@ export function parseDraft(setting: ServerSetting, draft: string): Parsed {
 /** Text shown for an enum value that reads badly as it is stored. */
 export const OPTION_LABELS: Record<string, Record<string, string>> = {
   KOWNIP_METADATA_PROVIDER: { tmdb: 'TMDB', tvdb: 'TVDB', hybrid: 'Hybrid' },
-  KOWNIP_ACCOUNTS_SIGNIN_METHODS: { both: 'Passkey or password', password: 'Password only', passkey: 'Passkey only' },
   KOWNIP_SIGNIN_ARTWORK: { forest: 'Forest photo', posters: 'Library posters' },
 }
+
+/** The words for the choices of an enum: its own, or On and Off for one that is only true or false. */
+export const optionLabels = (setting: Pick<ServerSetting, 'key' | 'type' | 'options'>): Record<string, string> | undefined =>
+  OPTION_LABELS[settingsKey(setting.key)]
+  ?? (setting.type === 'enum' && setting.options?.every((option) => option === 'true' || option === 'false') ? { true: 'On', false: 'Off' } : undefined)
 
 /** Where a person gets their own key for a provider. */
 export const KEY_HELP: Record<string, { name: string; href: string }> = {

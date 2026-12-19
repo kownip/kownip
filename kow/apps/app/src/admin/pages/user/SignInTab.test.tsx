@@ -18,16 +18,19 @@ const key = (id: string, extra = {}) => ({ id, name: `Key ${id}`, created_at: '2
 let passkeys: unknown[]
 let links: unknown[]
 let calls: string[]
+let lastWayIn: boolean
 
 beforeEach(() => {
   passkeys = []
   links = []
   calls = []
+  lastWayIn = false
   vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
     const method = init?.method ?? 'GET'
     if (method !== 'GET') calls.push(`${method} ${url}`)
     if (url === '/api/v1/admin/users/u1/passkeys') return json(200, { items: passkeys })
     if (url.startsWith('/api/v1/admin/users/u1/passkeys/') && method === 'DELETE') {
+      if (lastWayIn) return json(409, { error: { code: 'last_sign_in_method', message: 'not for people' } })
       passkeys = passkeys.filter((p) => (p as { id: string }).id !== url.split('/').pop())
       return json(204)
     }
@@ -95,4 +98,15 @@ test('with no passkeys and no linked accounts each card says so', async () => {
   show(user())
   expect(await within(screen.getByRole('region', { name: 'Passkeys' })).findByText('This user has no passkeys.')).toBeInTheDocument()
   expect(await within(screen.getByRole('region', { name: 'Linked accounts' })).findByText('No outside accounts are linked.')).toBeInTheDocument()
+})
+
+test('a passkey the admins need to sign in stays, and the reason shows', async () => {
+  passkeys = [key('a')]
+  lastWayIn = true
+  show(user({ is_admin: true }))
+  const card = screen.getByRole('region', { name: 'Passkeys' })
+  fireEvent.click(await within(card).findByRole('button', { name: 'Remove passkey Key a' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
+  expect(await within(card).findByRole('alert')).toHaveTextContent('Set a password first. Without this, you or the last admin could not sign in.')
+  expect(within(card).getByText('Key a')).toBeInTheDocument()
 })

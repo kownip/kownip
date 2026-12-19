@@ -17,17 +17,21 @@ export function fitCount(widths: number[], room: number, gap: number, more: numb
 
 /** How many of the row's `[data-fit-item]` children fit on its one line, with its `[data-fit-more]` child after them.
     An item that does not fit stays in the row but is taken out of the flow (`data-fit-hidden`, see the CSS of the
-    row), so its width can still be measured. Counted again when the row's width or the items change. */
+    row), so its width can still be measured. While they are measured the row has
+    `data-fit-measure`: its CSS must then let no item shrink. Counted again when the row's width or the items change. */
 export function useFitCount(row: RefObject<HTMLElement | null>, items: number, key: string): number {
   const [shown, setShown] = useState(items)
   useLayoutEffect(() => {
     const el = row.current
     if (!el) return
     const measure = () => {
+      // An item that may shrink is measured at its full width, or a cut item would always count as one that fits.
+      el.setAttribute('data-fit-measure', '')
       const children = [...el.children] as HTMLElement[]
       const widths = children.filter((c) => c.dataset.fitItem != null).map((c) => c.getBoundingClientRect().width)
       const more = children.find((c) => c.dataset.fitMore != null)?.getBoundingClientRect().width ?? 0
       const gap = parseFloat(getComputedStyle(el).columnGap) || 0
+      el.removeAttribute('data-fit-measure')
       setShown(fitCount(widths, el.clientWidth, gap, more))
     }
     measure()

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Segmented, Tile } from '@kow/shared'
 import { useInsightsPlayback, type InsightsPlayback } from '../../api/queries/insights'
-import { ColumnChart, Heatmap, LineChart, durationTicks, type ChartSeries, type Column } from '../../components/charts'
+import { CHART_COLOR, ColumnChart, Heatmap, LineChart, durationTicks, type ChartSeries, type Column } from '../../components/charts'
 import { CARD_ABOUT, ViewingTimeBody } from './cardBodies'
 import { PLAY_METHOD_ABOUT } from './deliveryModel'
 import { Card, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
@@ -20,22 +20,22 @@ const SPLIT_LABEL: Record<Split, string> = { type: 'By type', method: 'By method
 const PEAK_VIEW_LABEL: Record<PeakView, string> = { lines: 'Lines', stacked: 'Stacked', total: 'Total' }
 
 const SERIES: Record<Split, ChartSeries[]> = {
-  type: [{ id: 'movies', name: 'Movies', color: '1' }, { id: 'episodes', name: 'Episodes', color: '2' }],
-  method: [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'direct-stream', name: 'Direct stream', color: '3' }, { id: 'transcode', name: 'Transcode', color: '2' }],
+  type: [{ id: 'movies', name: 'Movies', color: CHART_COLOR.movies }, { id: 'episodes', name: 'Episodes', color: CHART_COLOR.shows }],
+  method: [{ id: 'direct', name: 'Direct play', color: CHART_COLOR.direct }, { id: 'direct-stream', name: 'Direct stream', color: CHART_COLOR.directStream }, { id: 'transcode', name: 'Transcode', color: CHART_COLOR.transcode }],
 }
 
 type Bucket = InsightsPlayback['series'][number]
 
-/** The two numbers a column stacks, for the metric and the split chosen. */
+/** The numbers a column stacks, for the metric and the split chosen. */
 function split(b: Bucket, metric: Metric, by: Split): number[] {
   if (by === 'type') return metric === 'plays' ? [b.movie_plays, b.episode_plays] : [b.movie_watch_ms, b.episode_watch_ms]
   return metric === 'plays' ? [b.direct_plays, b.direct_stream_plays, b.transcode_plays] : [b.direct_watch_ms, b.direct_stream_watch_ms, b.transcode_watch_ms]
 }
 
 const PEAK_SERIES: Record<PeakView, ChartSeries[]> = {
-  lines: [{ id: 'streams', name: 'Streams', color: '1' }, { id: 'transcodes', name: 'Transcodes', color: '2' }],
-  stacked: [{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'transcodes', name: 'Transcodes', color: '2' }],
-  total: [{ id: 'streams', name: 'Streams', color: 'accent' }],
+  lines: [{ id: 'streams', name: 'Streams', color: CHART_COLOR.total }, { id: 'transcodes', name: 'Transcodes', color: CHART_COLOR.transcode }],
+  stacked: [{ id: 'direct', name: 'Direct play', color: CHART_COLOR.direct }, { id: 'transcodes', name: 'Transcodes', color: CHART_COLOR.transcode }],
+  total: [{ id: 'streams', name: 'Streams', color: CHART_COLOR.total }],
 }
 
 /** The 7 by 24 grid: which hours of the week plays start in. Only every sixth hour is labelled over the grid. */
@@ -89,7 +89,7 @@ export function PlaybackTab({ filters, all }: TabProps) {
               />
             </Card>
             <Pair>
-              <Card title="When people watch" about={`Plays by the hour of the week they started, in the ${zonePlace(range.tz)} time zone. A darker cell had more plays.`}>
+              <Card title="When people watch" about={`Plays by the hour of the week they started, in the ${zonePlace(range.tz)} time zone. A brighter cell had more plays.`}>
                 <Heatmap
                   label="Plays by hour of the week"
                   rows={[...WEEKDAYS_SHORT]}

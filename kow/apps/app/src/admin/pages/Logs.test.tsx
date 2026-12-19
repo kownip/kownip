@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
@@ -24,6 +24,7 @@ function fakeServer() {
       return json(200, {
         items: [{ id: 2, time: '2026-11-20T10:00:00Z', level: 'error', priority: 'high', target: 'moss::server', message: 'api: internal error', fields: { error: 'boom' }, request_id: 'req-1' }],
         next_cursor: null,
+        total: 60,
       })
     if (path === '/api/v1/admin/logs/files') return json(200, { items: [{ name: 'moss.log', size: 4096, modified: '2026-11-20T10:00:00Z' }] })
     if (path === '/api/v1/admin/logs/files/moss.log') return new Response('line one\nline two\n', { status: 200 })
@@ -60,4 +61,22 @@ test('the Files tab lists the files and shows the end of one', async () => {
   expect(await screen.findByText(/line two/)).toBeInTheDocument()
   // The side rail has a Download page too; the file's link is the one with a file address.
   expect(screen.getAllByRole('link', { name: 'Download' }).map((l) => l.getAttribute('href'))).toContain('/api/v1/admin/logs/files/moss.log?download=1')
+})
+
+test('the log has pages: their count, a page by its number, and the size of a page', async () => {
+  renderAt('/logs')
+  expect(await screen.findByText('60 rows')).toBeInTheDocument()
+  const pager = within(screen.getByRole('navigation', { name: 'Log pages' }))
+  const asked = () => new URL(calls.filter((c) => c.startsWith('/api/v1/admin/logs?')).at(-1)!, 'http://moss').searchParams
+  expect([asked().get('limit'), asked().get('offset')]).toEqual(['25', '0'])
+  fireEvent.click(pager.getByRole('button', { name: 'Page 1 of 3' }))
+  const field = pager.getByRole('spinbutton', { name: 'Page, 1 to 3' })
+  fireEvent.change(field, { target: { value: '3' } })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(asked().get('offset')).toBe('50'))
+  // Another size starts again at the newest page.
+  fireEvent.click(screen.getByRole('button', { name: /per page/ }))
+  fireEvent.click(await screen.findByRole('menuitemradio', { name: '50 per page' }))
+  await waitFor(() => expect([asked().get('limit'), asked().get('offset')]).toEqual(['50', '0']))
+  expect(await pager.findByRole('button', { name: 'Page 1 of 2' })).toBeInTheDocument()
 })

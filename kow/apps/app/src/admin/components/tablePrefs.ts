@@ -5,15 +5,19 @@
 
 import { useEffect, useRef, useState } from 'react'
 import { defineKey, readStored, writeStored } from '@kow/shared'
+import type { SavedWidth } from './columnWidths'
 
 export const TABLE_PREFS_VERSION = 1
 const MIN_WIDTH = 24
 const MAX_WIDTH = 2000
+const MAX_ROOM = 20_000
 
 export interface TablePrefs {
   v: typeof TABLE_PREFS_VERSION
   hidden: string[]
   widths: Record<string, number>
+  /** How wide the table's box was when each width was made, by column id. A width saved before this was kept has none. */
+  rooms: Record<string, number>
 }
 
 export interface TablePrefsStore {
@@ -21,7 +25,14 @@ export interface TablePrefsStore {
   write(prefs: TablePrefs): void
 }
 
-const empty = (hidden: readonly string[] = []): TablePrefs => ({ v: 1, hidden: [...hidden], widths: {} })
+const empty = (hidden: readonly string[] = []): TablePrefs => ({ v: 1, hidden: [...hidden], widths: {}, rooms: {} })
+
+/** The px values of a stored record that make sense; the rest are dropped. */
+function numbers(value: unknown, max: number): Record<string, number> {
+  if (typeof value !== 'object' || value === null) return {}
+  return Object.fromEntries(Object.entries(value as Record<string, unknown>).flatMap(([id, px]) => (
+    typeof px === 'number' && Number.isFinite(px) && px >= MIN_WIDTH && px <= max ? [[id, Math.round(px)]] : [])))
+}
 
 /** Keep only what this table can use; anything else falls back to the defaults. */
 function clean(value: unknown): TablePrefs | null {
@@ -31,15 +42,9 @@ function clean(value: unknown): TablePrefs | null {
   const hidden = Array.isArray(raw.hidden)
     ? raw.hidden.filter((id): id is string => typeof id === 'string' && id !== '')
     : []
-  const widths: Record<string, number> = {}
-  if (typeof raw.widths === 'object' && raw.widths !== null) {
-    for (const [id, width] of Object.entries(raw.widths as Record<string, unknown>)) {
-      if (typeof width === 'number' && Number.isFinite(width) && width >= MIN_WIDTH && width <= MAX_WIDTH) {
-        widths[id] = Math.round(width)
-      }
-    }
-  }
-  return { v: TABLE_PREFS_VERSION, hidden: [...new Set(hidden)], widths }
+  const widths = numbers(raw.widths, MAX_WIDTH)
+  const rooms = numbers(raw.rooms, MAX_ROOM)
+  return { v: TABLE_PREFS_VERSION, hidden: [...new Set(hidden)], widths, rooms }
 }
 
 /** The default store: one localStorage key per table. */
@@ -55,8 +60,9 @@ export interface TablePrefsController {
   isHidden(id: string): boolean
   toggle(id: string): void
   showAll(): void
-  widthOf(id: string): number | undefined
-  setWidth(id: string, width: number): void
+  widthOf(id: string): SavedWidth | undefined
+  /** `room` is how wide the table's box is now. */
+  setWidth(id: string, width: number, room: number): void
   resetWidth(id: string): void
 }
 
@@ -94,16 +100,20 @@ export function useTablePrefs(
       return { ...previous, hidden: [...hidden] }
     }),
     showAll: () => update((previous) => ({ ...previous, hidden: [] })),
-    widthOf: (id) => current.widths[id],
-    setWidth: (id, width) => {
+    widthOf: (id) => {
+      const width = current.widths[id]
+      return width === undefined ? undefined : { width, room: current.rooms[id] }
+    },
+    setWidth: (id, width, room) => {
       if (!Number.isFinite(width)) return
       const value = Math.min(MAX_WIDTH, Math.max(MIN_WIDTH, Math.round(width)))
-      update((previous) => ({ ...previous, widths: { ...previous.widths, [id]: value } }))
+      update((previous) => ({ ...previous, widths: { ...previous.widths, [id]: value }, rooms: { ...previous.rooms, [id]: Math.round(room) } }))
     },
     resetWidth: (id) => update((previous) => {
-      const widths = { ...previous.widths }
+      const [widths, rooms] = [{ ...previous.widths }, { ...previous.rooms }]
       delete widths[id]
-      return { ...previous, widths }
+      delete rooms[id]
+      return { ...previous, widths, rooms }
     }),
   }
 }

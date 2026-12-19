@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { BackIcon, DisclosureChevronIcon, DotsIcon, Hero, HeroTitle, Menu, SkeletonBar, useErrorToast, useToast, type MenuEntry } from '@kow/shared'
+import { BackIcon, DisclosureChevronIcon, DotsIcon, Hero, HeroTitle, Menu, PosterArt, SkeletonBar, getConfig, imageWidthFor, posterSrc, useErrorToast, useToast, type MenuEntry } from '@kow/shared'
+import { cardCssWidth, useWindowCardScale } from '../../cardSize'
 import { heroSrc, logoSrc } from '../titleImages'
 import { TopBar } from '../../home/page/TopBar'
 import { ChromeProvider } from '../../home/chrome'
@@ -44,6 +45,7 @@ export function MoreTitles({ libraryId, selfId, library }: { libraryId: string; 
   const toast = useToast()
   const showError = useErrorToast()
   const more = useQuery(moreTitlesQuery(libraryId))
+  const width = cardCssWidth('medium', false, usePhoneLayout(), useWindowCardScale())
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
   return (
@@ -63,7 +65,7 @@ export function MoreTitles({ libraryId, selfId, library }: { libraryId: string; 
                 } catch (err) { showError(err, "Couldn't start this") }
               })()
             }} onClick={() => navigate(`/title/${t.id}`)}>
-              <span className="hm-art" data-material="tile" style={{ background: t.art }}><b>{t.title}</b></span>
+              <PosterArt className="hm-art" style={t.poster ? { background: `url("${posterSrc(t.poster, getConfig().apiBase, imageWidthFor(width))}") center / cover` } : undefined}>{!t.poster && <b>{t.title}</b>}</PosterArt>
               <span className="hm-cap"><span className="hm-t">{t.title}</span><span className="hm-d">{t.year || ''}</span></span>
             </button>
           </div>
@@ -206,7 +208,7 @@ export function PhoneTitleHeader({ info, kind, onInfo, children }: { info: Movie
   const top = useRef<HTMLDivElement>(null)
   const inSheet = useInTitleSheet()
   useBackdropScroll(top, true)
-  const face = logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : info.title
+  const face = logo && !logoFailed ? <img src={logo} alt={info.title} onError={() => setLogoFailed(true)} /> : <span className="hero-title-text">{info.title}</span>
   const peekPoster = titlePeek(info.id)?.poster
   const backdropReady = useDecoded(peekPoster ? backdrop : undefined)
   const [peekDone, setPeekDone] = useState(false)

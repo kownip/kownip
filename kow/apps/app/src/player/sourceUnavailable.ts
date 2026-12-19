@@ -3,7 +3,7 @@ import { ApiError } from '@kow/shared'
 /** What the player is playing, for the words of a message. Unknown: "file". */
 export type ItemKind = 'movie' | 'episode' | undefined
 
-const nounOf = (kind: ItemKind) => (kind === 'episode' ? 'episode' : kind === 'movie' ? 'film' : 'file')
+const nounOf = (kind: ItemKind) => (kind === 'episode' ? 'episode' : kind === 'movie' ? 'movie' : 'file')
 
 /** The text for moss's 503 `source_unavailable` by `details.reason`. An unknown reason shows moss's own message.
     The player does not retry this answer by itself: the source stays away until someone acts (unlike `preparing`).

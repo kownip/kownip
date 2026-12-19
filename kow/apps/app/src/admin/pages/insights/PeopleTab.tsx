@@ -118,7 +118,7 @@ export function PeopleTab({ filters, all, view }: TabProps & { view: PeopleView 
                     {searching ? `${plural(total, 'person', 'people')} match "${q.trim()}"` : plural(total, 'person', 'people')}
                   </p>
                   <DataTable
-                    className="ins-table dt-flat"
+                    className="ins-table ins-people dt-flat"
                     label="People by plays and watch time"
                     rows={users}
                     columns={columns}
@@ -137,11 +137,8 @@ export function PeopleTab({ filters, all, view }: TabProps & { view: PeopleView 
                     label="People pages"
                     page={at}
                     pages={pages}
-                    hasPrev={at > 1}
-                    hasNext={at < pages}
                     busy={query.isPlaceholderData}
-                    onPrev={() => onPage(at - 1)}
-                    onNext={() => onPage(at + 1)}
+                    onPage={onPage}
                   />
                 </>
               )}

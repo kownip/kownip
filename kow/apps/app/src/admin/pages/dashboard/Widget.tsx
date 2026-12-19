@@ -1,47 +1,107 @@
-import { useId, type ReactNode } from 'react'
+import { useContext, useId, type ReactNode } from 'react'
 import type { UseQueryResult } from '@tanstack/react-query'
-import {
-  DriveIcon, ErrorPanel, GlobeIcon, MovieIcon, PlayIcon, SeriesIcon, SkeletonBar, Surface, Tile, UserIcon, useNow,
-} from '@kow/shared'
+import { ErrorPanel, SkeletonBar, Surface } from '@kow/shared'
 import { AppLink, Link } from '../../router'
-import type { Dashboard as DashboardData } from '../../api/queries/jobs'
-import { useInsightsPeople } from '../../api/queries/insights'
-import type { Library } from '../../api/queries/libraries'
-import { useMetrics } from '../../api/queries/metrics'
-import { formatBytes } from '../librariesModel'
-import { browserZone, plural } from '../insights/insightsModel'
-import { sum, uptime, type Attention } from './model'
-import { egressNow, formatRate } from './series'
+import { ChartKey, type ChartSeries } from '../../components/charts'
+import { CellSize } from './cell'
+import type { Attention } from './model'
 
-/** A widget of the grid: its title with the range in it ("Playback activity · last 24 h") at the left of the head, and at
-    the right its figures (`stats`), a link to Insights and the range picker. It is a region named by the title. `size`
-    is the widget's width on the 12-column grid (see Dashboard.css). */
-export function Widget({ title, range, stats, to, linkLabel = 'Insights', picker, size, children }: {
+/** A widget: its title with the range in it ("Playback activity · last 24 h") at the left of the head, and at the right its
+    figures (`stats`), a link to its page and the range picker. It is a region named by the title. On the Dashboard it
+    fills its cell. Elsewhere (a downloader's page) it is as high as its content, and `size` is its width there. */
+export function Widget({ title, range, keys, stats, to, linkLabel = 'Insights', picker, size, children }: {
   title: string
   /** The range in words, after the title: "last 24 h". */
   range?: string
+  /** The series of a compact chart in the widget: the head says what their colours mean. */
+  keys?: readonly ChartSeries[]
   stats?: ReactNode
   /** An Insights page the head links to. */
   to?: string
   linkLabel?: string
   picker?: ReactNode
-  size: 'half' | 'wide' | 'narrow' | 'full'
+  size?: 'half' | 'wide' | 'narrow' | 'full'
   children: ReactNode
 }) {
   const id = useId()
+  const cell = useContext(CellSize)
   return (
-    <Surface as="section" variant="panel" className="dash-w" data-size={size} aria-labelledby={id}>
+    <Surface as="section" variant="data" className="dash-w" data-size={cell ?? size} data-cell={cell && ''} aria-labelledby={id}>
       <header className="dash-w-head">
         <h2 id={id}>{title}{range && <>{' '}<span className="dash-w-range">· {range}</span></>}</h2>
+        {keys && keys.length > 0 && <ChartKeys series={keys} />}
         <div className="dash-w-tools">
           {stats && <span className="dash-w-stats">{stats}</span>}
           {to && <Link className="dash-w-link" to={to}>{linkLabel} <span aria-hidden="true">›</span></Link>}
-          {picker}
+          {picker && <div className="dash-w-picker">{picker}</div>}
         </div>
       </header>
-      {children}
+      {cell ? <div className="dash-w-fill">{children}</div> : children}
     </Surface>
   )
+}
+
+/** What the colours of a compact chart mean: beside the title in a low cell with room for it, else in a line over the
+    chart. The chart has the same list for screen readers. */
+function ChartKeys({ series }: { series: readonly ChartSeries[] }) {
+  return (
+    <p className="dash-keys" data-many={series.length > 3 || undefined} aria-hidden="true">
+      {series.map((s) => <span key={s.id}><ChartKey color={s.color} />{s.name}</span>)}
+    </p>
+  )
+}
+
+/** A Small widget: one figure with a line under it. The title links to the page with the rest, if there is one. `range` is in the name for
+    a screen reader; the note says it to the eye. `text` sets a value that is words, not a number, one size down. */
+export function Figure({ title, range, to, icon, value, note, tone, text, chart }: {
+  title: string
+  range?: string
+  to?: string
+  icon: ReactNode
+  value: ReactNode
+  note?: ReactNode
+  tone?: 'positive' | 'negative'
+  text?: boolean
+  /** The figure over time, when the widget has read that anyway. */
+  chart?: ReactNode
+}) {
+  const id = useId()
+  const name = <>{title}{range && <span className="dash-sr"> · {range}</span>}</>
+  return (
+    <Surface as="section" variant="data" className="dash-w dash-figure" data-size="small" data-cell="" data-tone={tone} aria-labelledby={id}>
+      <header className="dash-figure-head">
+        <h2 id={id}>{to ? <Link className="dash-link" to={to}>{name}</Link> : name}</h2>
+        <span className="dash-figure-icon" aria-hidden="true">{icon}</span>
+      </header>
+      {chart && <div className="dash-figure-chart">{chart}</div>}
+      <p className="dash-figure-value" data-text={text || undefined}>{value}</p>
+      {note && <div className="dash-figure-note">{note}</div>}
+    </Surface>
+  )
+}
+
+/** A Small widget that loads by itself: a flat bar before the first answer, then the figure, or what failed with Retry. */
+export function QueryFigure<T>({ query, what, children, ...head }: {
+  query: UseQueryResult<T>
+  /** What it loads: "the egress". */
+  what: string
+  title: string
+  range?: string
+  to: string
+  icon: ReactNode
+  children: (data: T) => Pick<Parameters<typeof Figure>[0], 'value' | 'note' | 'tone' | 'text' | 'chart'>
+}) {
+  if (query.isPending) return <Figure {...head} value={<span role="status" aria-label={`Loading ${what}`}><SkeletonBar className="dash-figure-sk" /></span>} />
+  if (query.isError) {
+    return (
+      <Figure
+        {...head}
+        value="—"
+        note={<span role="alert">Could not load {what}. <button type="button" className="dash-retry" onClick={() => void query.refetch()}>Retry</button></span>}
+      />
+    )
+  }
+  return <Figure {...head} {...children(query.data)} />
 }
 
 /** The body of a widget that loads by itself: flat bars before the first answer, the error with Retry, then the body. A
@@ -82,86 +142,6 @@ export function AttentionBand({ items }: { items: Attention[] }) {
           )
         })}
       </ul>
-    </Surface>
-  )
-}
-
-const kindOf = (libraries: Library[] | undefined, id: string) => libraries?.find((l) => l.id === id)?.kind
-
-/** The first row of the grid: six figures. The send speed comes from the newest metrics sample, the people from the
-    insights of the last 24 hours. */
-export function StatTiles({ data }: { data: DashboardData }) {
-  const now = useNow(60_000)
-  const speed = useMetrics('1m', '10s')
-  // The last 24 hours, cut at the quarter hour so the query keeps its key while the minutes pass.
-  const quarter = Math.floor(now.getTime() / 900_000) * 900_000
-  const people = useInsightsPeople({ from: new Date(quarter - 864e5).toISOString(), tz: browserZone() })
-  const counts = data.library_counts
-  const withKind = (kind: Library['kind'], key: 'movies' | 'series' | 'files') =>
-    counts ? counts.filter((c) => kindOf(data.libraries, c.library_id) === kind).reduce((n, c) => n + c[key], 0) : undefined
-  const num = (n: number | undefined) => (n === undefined ? '—' : n.toLocaleString())
-  const streams = data.streams
-  const sent = speed.data ? egressNow(speed.data) : undefined
-  return (
-    <div className="dash-stats">
-      <Tile
-        icon={<PlayIcon />}
-        label="Active streams"
-        value={num(streams?.active)}
-        note={streams ? `${plural(streams.active, 'session', 'sessions')}${streams.transcodes > 0 ? ` · ${streams.transcodes.toLocaleString()} transcoding` : ''}` : 'Streams unavailable'}
-      />
-      <Tile
-        icon={<GlobeIcon />}
-        label="Egress now"
-        value={sent === undefined ? '—' : formatRate(sent)}
-        note={sent === undefined ? (speed.isPending ? 'Reading the send speed' : 'Send speed unavailable') : 'sent to players'}
-      />
-      <Tile
-        icon={<UserIcon />}
-        label="People · 24 h"
-        value={people.data ? people.data.summary.active_users.toLocaleString() : '—'}
-        note={people.data ? 'watched on this server' : people.isPending ? 'Reading the history' : 'History unavailable'}
-      />
-      <Tile icon={<MovieIcon />} label="Total movies" value={num(withKind('movies', 'movies'))} note={counts ? `${plural(withKind('movies', 'files') ?? 0, 'file', 'files')}` : 'Counts unavailable'} />
-      <Tile icon={<SeriesIcon />} label="Total shows" value={num(withKind('shows', 'series'))} note={counts ? `${plural(withKind('shows', 'files') ?? 0, 'episode file', 'episode files')}` : 'Counts unavailable'} />
-      <Tile icon={<DriveIcon />} label="Storage" value={counts ? formatBytes(sum(counts, 'size_bytes')) : '—'} note={counts ? plural(sum(counts, 'files'), 'file', 'files') : 'Counts unavailable'} />
-    </div>
-  )
-}
-
-/** The second row: the build, how long it has run, and the state of what it depends on. moss reports no database latency,
-    so none is shown. */
-export function HealthStrip({ data, attention }: { data: DashboardData; attention: Attention[] }) {
-  const id = useId()
-  const errors = attention.filter((a) => a.tone === 'negative').length
-  const warnings = attention.length - errors
-  const disk = data.resources?.data_dir
-  const providers = data.metadata_providers
-  const healthy = data.health.status === 'ok'
-  return (
-    <Surface as="section" variant="panel" className="dash-health" aria-labelledby={id}>
-      <h2 id={id} className="dash-sr">Server health</h2>
-      <div className="dash-health-tiles">
-        <Tile label="Version" value={<span className="dash-mono">{data.server.version}</span>} note={`API spec ${data.server.spec_version}`} />
-        <Tile label="Uptime" value={uptime(data.server.uptime_s)} note="since the last start" />
-        <Tile label="Database" tone={healthy ? 'positive' : 'negative'} value={healthy ? 'OK' : 'Not answering'} note="answers" />
-        <Tile
-          label="Metadata providers"
-          value={providers ? `${providers.filter((p) => p.configured).length.toLocaleString()} of ${providers.length.toLocaleString()}` : '—'}
-          note={providers ? (providers.length === 0 ? 'none in this build' : 'configured') : 'Providers unavailable'}
-        />
-        <Tile
-          label="Data disk free"
-          value={disk ? formatBytes(disk.free_bytes) : '—'}
-          note={disk ? `of ${formatBytes(disk.total_bytes)}` : 'Disk unavailable'}
-        />
-        <Tile
-          label="Problems"
-          tone={errors > 0 ? 'negative' : attention.length === 0 ? 'positive' : undefined}
-          value={attention.length.toLocaleString()}
-          note={`${plural(errors, 'error', 'errors')} · ${plural(warnings, 'warning', 'warnings')}`}
-        />
-      </div>
     </Surface>
   )
 }

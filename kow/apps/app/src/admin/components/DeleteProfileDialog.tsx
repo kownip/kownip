@@ -9,7 +9,7 @@ export function usesOf(usage: ProfileUsage): string[] {
   return [
     ...(usage.server_default ? ['the server default'] : []),
     ...count(usage.libraries, 'library default', 'library defaults'),
-    ...count(usage.movies, 'film', 'films'),
+    ...count(usage.movies, 'movie', 'movies'),
     ...count(usage.series, 'series', 'series'),
     ...count(usage.requests, 'request', 'requests'),
   ]

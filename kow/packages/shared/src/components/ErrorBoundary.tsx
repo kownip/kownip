@@ -51,7 +51,7 @@ export function CrashPanel({ error }: { error: unknown }) {
       <ErrorPanel
         error={error}
         title="This screen stopped working"
-        message="kow cannot show this screen. Reload the page. If the problem continues, send the error to the admin."
+        message="kownip cannot show this screen. Reload the page. If the problem continues, send the error to the admin."
         onRetry={() => window.location.reload()}
         retryLabel="Reload"
       />

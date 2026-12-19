@@ -1,11 +1,12 @@
 import { useState } from 'react'
-import { ConfirmDialog, Pill, SkeletonBar, ErrorPanel, describeError, useToast } from '@kow/shared'
+import { ConfirmDialog, Pill, SkeletonBar, ErrorPanel, useToast } from '@kow/shared'
 import { useDeleteUserPasskey, useUserPasskeys, type Passkey, type User } from '../../api/queries/users'
 import { Rows } from '../../components/Rows'
 import { FormNotice } from '../../components/ModalForm'
 import { Card, CardEmpty, Item } from '../insights/InsightsParts'
 import { SignInLink } from '../SignInLink'
 import { UserSignInLinks } from '../UserSignInLinks'
+import { removalText } from '../signInProvidersModel'
 import { ResetPasswordDialog } from './ResetPasswordDialog'
 import type { UserTabProps } from './userTabs'
 import '../Users.css'
@@ -55,7 +56,7 @@ function PasskeysCard({ user }: { user: User }) {
     setError(undefined)
     remove.mutate(key.id, {
       onSuccess: () => { setAsking(null); toast(`Removed ${key.name}.`) },
-      onError: (e) => { setAsking(null); setError(describeError(e, '').message) },
+      onError: (e) => { setAsking(null); setError(removalText(e)) },
     })
   }
 

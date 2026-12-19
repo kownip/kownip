@@ -328,7 +328,7 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
               title="Qualities"
               columns={1}
               lead={sizing
-                ? 'Set the size limits of this profile for a quality. A quality you leave alone uses the default sizes from the Sizes tab.'
+                ? 'Set the size limits of this profile for a quality. A quality you leave alone uses the sizes from the Quality page.'
                 : grouping
                   ? 'Drag a quality by its handle. Drop it in a group to rank it the same as the others there.'
                   : 'A quality higher in the list is better. Qualities in one group rank the same. kownip accepts only the ticked qualities.'}

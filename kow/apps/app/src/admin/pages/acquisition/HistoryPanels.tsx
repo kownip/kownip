@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import '../AcquisitionDownloads.css'
-import { CloseIcon, ConfirmDialog, ErrorPanel, useErrorToast, useToast, EmptyState, InfoIcon, SelectAllIcon, SelectModeIcon, TrashIcon } from '@kow/shared'
+import { ConfirmDialog, ErrorPanel, useErrorToast, useToast, EmptyState, InfoIcon, TrashIcon } from '@kow/shared'
 import { GrabDetails } from './GrabDetails'
 import { useHistory, useBlocklist, useDeleteBlocked, useDeleteBlocklistEntries, type Grab } from '../../api/queries/downloads'
 import { useIndexers } from '../../api/queries/indexers'
 import { useRowSelection } from '../../hooks/useRowSelection'
-import { Tip, Toolbar, ToolDivider, ToolGroup } from '../../components/Toolbar'
+import { Tip, Toolbar } from '../../components/Toolbar'
+import { SelectTools } from '../../components/SelectTools'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { PageSizeMenu, rowsPerPage, usePageSize } from '../../components/PageSizeMenu'
@@ -164,48 +165,15 @@ export function BlocklistPanel() {
   // Every entry, not only the page on screen: a selection stays when the page changes.
   const select = useRowSelection(blocked.map((b) => b.id))
   const selectedCount = select.selection.size
-  const [selecting, setSelecting] = useState(false)
   const [removing, setRemoving] = useState<string[]>([])
   const selectButton = useRef<HTMLButtonElement>(null)
-  const allSelected = blocked.length > 0 && select.allVisibleSelected
-  const longPressRow = (id: string) => {
-    setSelecting(true)
-    select.selectRow(id, { shift: false, meta: false, ctrl: false })
-  }
-  const clearRows = select.clear
-  const clearSelection = useCallback(() => {
-    setSelecting(false)
-    clearRows()
-  }, [clearRows])
-
-  // Escape leaves select mode, as on Jobs: not while a menu or dialog is open, and not from a text field.
-  useEffect(() => {
-    if (!selecting) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], dialog[open]')) return
-      const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-      event.preventDefault()
-      clearSelection()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [selecting, clearSelection])
-
-  // Off, the button enters select mode with nothing selected. On, it selects every entry or clears that selection.
-  const toggleSelectMode = () => {
-    if (!selecting) setSelecting(true)
-    else select.toggleAllVisible()
-  }
-  const selectLabel = !selecting ? 'Select mode' : allSelected ? `Deselect all ${entryWord(blocked.length)}` : `Select all ${entryWord(blocked.length)}`
   const removeLabel = `Remove ${entryWord(selectedCount)} from the blocklist`
   const removingItems = removing.map((id) => blocked.find((b) => b.id === id)?.release_title ?? id)
   const confirmRemove = () => {
     unblockMany.mutate(removing, {
       onSuccess: ({ deleted }) => {
         setRemoving([])
-        clearSelection()
+        select.leave()
         toast(deleted.length === 1 ? 'The release can be grabbed again.' : `${deleted.length} releases can be grabbed again.`)
       },
       onError: (e) => showError(e, "Couldn't remove the entries"),
@@ -273,40 +241,15 @@ export function BlocklistPanel() {
         label="Blocklist actions"
         lead={blocked.length > 0 && <Summary><Part n={blocked.length}>{blocked.length === 1 ? ' release blocked' : ' releases blocked'}</Part></Summary>}
       >
-        {selecting && (
-          <>
-            <ToolGroup bulk float>
-              <span className="sel-count">{selectedCount} selected</span>
-              <button type="button" className="icon-btn" aria-label={removeLabel} disabled={selectedCount === 0} onClick={() => setRemoving(select.selectedIds())}>
-                <TrashIcon />
-                <Tip>{removeLabel}</Tip>
-              </button>
-              <button type="button" className="icon-btn bulk-clear" aria-label={selectedCount > 0 ? 'Clear selection' : 'Leave select mode'} onClick={clearSelection}>
-                <CloseIcon />
-                <Tip>{selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}</Tip>
-              </button>
-            </ToolGroup>
-            <ToolDivider />
-          </>
-        )}
-        <ToolGroup bulk>
-          <button
-            ref={selectButton}
-            type="button"
-            className="icon-btn bulk-select"
-            aria-label={selectLabel}
-            aria-pressed={selecting ? allSelected : false}
-            disabled={blocked.length === 0}
-            onClick={toggleSelectMode}
-          >
-            {selecting ? <SelectAllIcon /> : <SelectModeIcon />}
-            <Tip end>{selectLabel}</Tip>
+        <SelectTools select={select} count={entryWord} all="entries" buttonRef={selectButton} tipEnd>
+          <button type="button" className="icon-btn" aria-label={removeLabel} disabled={selectedCount === 0} onClick={() => setRemoving(select.selectedIds())}>
+            <TrashIcon />
+            <Tip>{removeLabel}</Tip>
           </button>
-          <span className="sr" aria-live="polite">{selectedCount > 0 ? `${entryWord(selectedCount)} selected` : 'Selection cleared'}</span>
-        </ToolGroup>
+        </SelectTools>
       </Toolbar>
       <DataTable className="dl-table dt-flat" rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs}
-        selectedIds={select.selection} onRowSelect={select.selectRow} onRowLongPress={longPressRow} selecting={selecting} plainClickOpens onOrderChange={select.rememberOrder}
+        selectedIds={select.selection} onRowSelect={select.selectRow} onRowLongPress={select.longPressRow} selecting={select.selecting} plainClickOpens onOrderChange={select.rememberOrder}
         pageSize={rowsPerPage(size)} pagerExtra={<PageSizeMenu noun="Entries" size={size} onChange={setSize} />} loading={blockedQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
       {removing.length > 0 && (
         <ConfirmDialog

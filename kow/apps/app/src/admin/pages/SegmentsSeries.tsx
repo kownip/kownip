@@ -1,9 +1,10 @@
 // One series' segments: every episode file by season, a bar each, "Detect now" per series and season, and whether
 // detection reads the series.
 import { useParams } from 'react-router'
-import { ApiError, BackIcon, ErrorPanel, Segmented, useErrorToast } from '@kow/shared'
+import { ApiError, ErrorPanel, Segmented, useErrorToast } from '@kow/shared'
 import { useSegmentScope, useSegmentSeries, useSeriesInfo, useSetSeriesScope } from '../../queries/segments'
 import { SEGMENTS_PATH } from '../components/navItems'
+import { Crumb } from '../components/Crumb'
 import { Link } from '../router'
 import { RULE_LABEL, filePath, groupBySeason, includeOf, ruleOf, type SeriesRule } from './segmentsModel'
 import { DetectNow, DetectionOffNote, KindChips, KindLegend, Timeline, useDetectionOn } from './SegmentsParts'
@@ -24,7 +25,7 @@ export function SegmentsSeries() {
     <div className="list-page job-page seg-page">
       <div className="kow-page-title">
         <div className="title-stack">
-          <Link className="crumb" to={SEGMENTS_PATH}><BackIcon />Segments</Link>
+          <Crumb to={SEGMENTS_PATH}>Segments</Crumb>
           <h1>{title}</h1>
         </div>
         <div className="kow-page-actions">

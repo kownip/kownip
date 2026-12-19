@@ -1,10 +1,10 @@
 import { useState } from 'react'
 import { Segmented, Tile } from '@kow/shared'
 import { useInsightsBandwidth } from '../../api/queries/insights'
-import { BarList, ColumnChart, niceTicks } from '../../components/charts'
+import { BarList, ColumnChart, byteTicks } from '../../components/charts'
 import { formatBytes } from '../librariesModel'
 import { AUDIO_LABEL, ENCODER_KIND_LABEL, SUBTITLE_LABEL, named } from './deliveryModel'
-import { Card, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
+import { Card, CardPart, Kpis, Pair, TabBody, type TabProps } from './InsightsParts'
 import { count, plural, shareOf, utcDay } from './insightsModel'
 
 type Measure = 'bytes' | 'speed'
@@ -12,12 +12,6 @@ const MEASURE_LABEL: Record<Measure, string> = { bytes: 'Data sent', speed: 'Pea
 
 const sessions = (n: number) => `${count(n)} ${n === 1 ? 'session' : 'sessions'}`
 const speed = (bytesPerS: number) => `${formatBytes(bytesPerS)}/s`
-
-/** Round axis values in powers of 1024 (1 GB, 2 GB, …), so the labels that formatBytes writes are round too. */
-function byteTicks(max: number): number[] {
-  const unit = 1024 ** Math.max(0, Math.floor(Math.log(Math.max(1, max)) / Math.log(1024)))
-  return niceTicks(max / unit).map((t) => t * unit)
-}
 
 /** What the server sent: media bytes per UTC day and the day's fastest moment, and who received the most. */
 export function BandwidthTab({ filters, all }: TabProps) {
@@ -62,18 +56,22 @@ export function BandwidthTab({ filters, all }: TabProps) {
               title="Video encoder"
               about={`How the video was re-encoded in the ${plural(transcodes.sessions, 'transcoded session', 'transcoded sessions')} of this range: on a hardware encoder or on the processor, and which encoder.`}
             >
-              <BarList
-                label="Transcoded sessions by kind of video encoder"
-                ordered
-                items={transcodes.encoder_kinds.map((k) => ({ key: k.name, name: named(ENCODER_KIND_LABEL, k), value: k.count, display: sessions(k.count) }))}
-                empty="No session re-encoded its video in this range."
-              />
-              <BarList
-                label="Transcoded sessions by video encoder"
-                ordered
-                items={transcodes.encoders.map((e) => ({ key: e.name, name: <span className="ins-mono">{e.name}</span>, value: e.count, display: sessions(e.count) }))}
-                empty="No encoder was recorded in this range."
-              />
+              <CardPart title="Hardware or processor">
+                <BarList
+                  label="Transcoded sessions by kind of video encoder"
+                  ordered
+                  items={transcodes.encoder_kinds.map((k) => ({ key: k.name, name: named(ENCODER_KIND_LABEL, k), value: k.count, display: sessions(k.count) }))}
+                  empty="No session re-encoded its video in this range."
+                />
+              </CardPart>
+              <CardPart title="Encoder">
+                <BarList
+                  label="Transcoded sessions by video encoder"
+                  ordered
+                  items={transcodes.encoders.map((e) => ({ key: e.name, name: <span className="ins-mono">{e.name}</span>, value: e.count, display: sessions(e.count) }))}
+                  empty="No encoder was recorded in this range."
+                />
+              </CardPart>
             </Card>
             <Card
               title="Tone mapping"
@@ -98,18 +96,22 @@ export function BandwidthTab({ filters, all }: TabProps) {
               title="Subtitle burn-ins"
               about="How subtitles reached the player in every session. A burned-in subtitle is drawn into the picture, which forces a transcode."
             >
-              <BarList
-                label="Sessions by how subtitles were delivered"
-                ordered
-                items={transcodes.subtitles.map((c) => ({ key: c.name, name: named(SUBTITLE_LABEL, c), value: c.count, display: sessions(c.count) }))}
-                empty="No subtitle delivery was recorded in this range."
-              />
-              <BarList
-                label="Sessions with a burned-in subtitle, by subtitle format"
-                ordered
-                items={transcodes.burned_formats.map((c) => ({ key: c.name, name: <span className="ins-mono">{c.name}</span>, value: c.count, display: sessions(c.count) }))}
-                empty="No session burned a subtitle into the picture in this range."
-              />
+              <CardPart title="Delivery">
+                <BarList
+                  label="Sessions by how subtitles were delivered"
+                  ordered
+                  items={transcodes.subtitles.map((c) => ({ key: c.name, name: named(SUBTITLE_LABEL, c), value: c.count, display: sessions(c.count) }))}
+                  empty="No subtitle delivery was recorded in this range."
+                />
+              </CardPart>
+              <CardPart title="Format of the burned-in subtitles">
+                <BarList
+                  label="Sessions with a burned-in subtitle, by subtitle format"
+                  ordered
+                  items={transcodes.burned_formats.map((c) => ({ key: c.name, name: <span className="ins-mono">{c.name}</span>, value: c.count, display: sessions(c.count) }))}
+                  empty="No session burned a subtitle into the picture in this range."
+                />
+              </CardPart>
             </Card>
             <Card title="Delivered resolution" about="The picture size the player received in the transcoded sessions, largest first. A size below the source means the server scaled the video down.">
               <BarList

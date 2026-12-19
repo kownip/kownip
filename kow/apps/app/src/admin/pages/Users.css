@@ -11,8 +11,6 @@
 
 /* The add-user modal (`AddUserModal.tsx`): narrower than the default 1240px sheet so two columns and the side rail read tightly together. */
 .user-modal { --modal-w: 920px; }
-.user-modal .mform-panel > .mform-group + .mform-group { margin-top: var(--space-lg); padding-top: var(--space-lg); border-top: 1px solid var(--surface-line); }
-.user-modal .mform-lead { margin-top: -12px; }
 .user-lib-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px var(--space-md); }
 .user-lib-count { color: var(--muted); font-size: var(--fs-sm); }
 .user-lib-actions { display: flex; gap: 8px; }

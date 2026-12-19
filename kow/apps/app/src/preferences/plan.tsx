@@ -51,14 +51,14 @@ export const LAYOUT: Tab[] = [
         rows: [
           toggle('col-recent', 'Just added', 'The newest titles across every library you can see.', true),
           toggle('col-top', 'Top rated', 'The highest rated movies and shows you can see.', false),
-          toggle('col-franchise', 'Franchises', 'Titles that belong together, such as a film series, as a row each.', true),
+          toggle('col-franchise', 'Franchises', 'Titles that belong together, such as a movie series, as a row each.', true),
           choice('col-max', 'Collections on Home', 'How many collection rows Home shows before the rest move behind “See all”.', ['3', '5', '8', 'All'], '5'),
         ],
       },
       {
         title: 'Style',
         rows: [
-          { id: 'poster-size', name: 'Poster size', desc: 'How large the posters on Home are.', control: <PosterSize /> },
+          { id: 'poster-size', name: 'Poster size', desc: 'How large the posters on Home and in a library are.', control: <PosterSize /> },
           toggle('hero', 'Hero banner', 'A large featured title at the top of Home.', true),
           choice('scroll', 'Row scrolling', 'Move a row a page at a time, or scroll it freely.', ['Paged', 'Free']),
           choice('row-length', 'Row length', 'How many titles a row holds before “See all”.', ['Short', 'Medium', 'Long'], 'Medium'),

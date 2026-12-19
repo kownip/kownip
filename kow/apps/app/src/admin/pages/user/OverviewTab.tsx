@@ -41,7 +41,7 @@ function ListSkeleton({ label }: { label: string }) {
 function Recent({ user }: { user: UserTabProps['user'] }) {
   const now = useNow(60_000)
   const filters = useMemo(() => filtersOf({ range: '30d' }, now, null, user.id), [now, user.id])
-  const history = useInsightsHistory(filters, undefined, RECENT)
+  const { query: history } = useInsightsHistory(filters, RECENT)
   return (
     <Card title="Recently watched" actions={<Link className="btn" to={userPath(user.id, 'activity')}><Arrow>All activity</Arrow></Link>}>
       {history.isPending ? (

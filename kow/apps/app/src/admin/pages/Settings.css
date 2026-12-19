@@ -9,6 +9,8 @@
 /* A key field: the pill and its button, or the password field with Save and Cancel. */
 .settings-page .set-secret { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .settings-page .set-secret .kow-input { width: 220px; text-align: left; }
+/* A folder or an address: wide enough to read it. */
+.settings-page .kow-set-control .set-long { width: 280px; text-align: left; }
 /* A list setting: one entry on each line, in the address font. */
 .settings-page .set-list { display: block; width: 280px; height: auto; padding: 8px 14px; border-radius: var(--radius-nested); text-align: left; font-family: var(--mono); font-size: var(--fs-sm); line-height: 21px; resize: vertical; }
 /* The Metadata Server row: what each server is good at is folded into the row. Folded, the first line half shows and
@@ -55,6 +57,7 @@
   .settings-page .set-secret { flex-wrap: wrap; justify-content: flex-start; }
   .settings-page .set-secret .kow-input { flex: 1 1 100%; width: auto; }
   .settings-page .set-list { width: 100%; }
+  .settings-page .kow-set-control .set-long { width: auto; }
   .settings-page .kow-set-control .set-select { flex: 1 1 100%; max-width: none; }
   .settings-page .kow-set-control:has(.set-reset) .kow-set-stamp { right: auto; left: 0; }
 }

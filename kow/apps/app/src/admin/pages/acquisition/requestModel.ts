@@ -40,7 +40,7 @@ export const requestTone = (r: TitleRequest): PillTone => STAGE_TONE[requestLabe
 /** What part of the title was asked for: `Film`, `Season 2`, `Season 2 · episodes 1, 2`, or `All seasons` for a series
     request with no season. */
 export function requestScope(r: TitleRequest): string {
-  if (r.kind === 'movie') return 'Film'
+  if (r.kind === 'movie') return 'Movie'
   const season = r.season != null ? `Season ${r.season}` : 'All seasons'
   return r.episodes.length ? `${season} · episodes ${r.episodes.join(', ')}` : season
 }

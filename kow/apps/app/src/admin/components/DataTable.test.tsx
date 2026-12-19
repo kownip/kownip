@@ -180,7 +180,7 @@ test('the remainder follows the wrapper when it resizes', () => {
   expect(table().style.width).toBe('800px')
 })
 
-test('widening a right-hand column moves the columns after it and keeps the auto column where it was', () => {
+test('widening a right-hand column moves the columns after it, and only its own width is saved', () => {
   container(640)
   render(<Toy />)
   const handle = screen.getByRole('separator', { name: 'Resize Score column' })
@@ -195,11 +195,31 @@ test('widening a right-hand column moves the columns after it and keeps the auto
   expect(savedWidths()?.score).toBeUndefined() // the drag in progress is not persisted
   fireEvent.pointerUp(handle, { pointerId: 1, clientX: 300 })
 
-  // Released: both widths are kept, so nothing snaps back and the wrapper scrolls the overflow.
-  expect(savedWidths()?.score).toBe(200)
-  expect(savedWidths()?.name).toBe(496)
-  expect(colWidth('name')).toBe('496px')
-  expect(table().style.width).toBe('740px')
+  // Released: the main column gives the width back, so nothing is pushed out of sight.
+  expect(savedWidths()).toEqual({ score: 200 })
+  expect(colWidth('name')).toBe('396px')
+  expect(table().style.width).toBe('640px')
+})
+
+test('a width of the main column that an older version saved by itself is not used', () => {
+  // What a drag of another column on a large screen left behind: no room beside it.
+  localStorage.setItem('test.table', JSON.stringify({ v: 1, hidden: ['note'], widths: { name: 1250, score: 200 } }))
+  container(640)
+  render(<Toy />)
+  expect(colWidth('name')).toBe('396px')
+  expect(colWidth('score')).toBe('200px')
+  expect(table().style.width).toBe('640px')
+})
+
+test('a width of the main column made on a large screen gives up the room a smaller one does not have', () => {
+  const wrapper = container(2000)
+  render(<Toy />)
+  const handle = screen.getByRole('separator', { name: 'Resize Name column' })
+  fireEvent.keyDown(handle, { key: 'ArrowLeft' })
+  expect(colWidth('name')).toBe('1848px')
+  act(() => wrapper.resize(900))
+  expect(colWidth('name')).toBe('748px')
+  expect(Number.parseInt(table().style.width, 10)).toBeLessThanOrEqual(900)
 })
 
 test('stored preferences cannot hide a required column', () => {
@@ -299,11 +319,15 @@ test('fit: below every minimum the table scrolls, and the pinned column keeps it
   expect(overflowing()).toBe(true)
 })
 
-test('without fit the columns keep their widths and the table scrolls', () => {
+test('default widths shrink without fit too, and a column someone made wider keeps its width and the table scrolls', () => {
   container(474)
   render(<FitToy fit={false} />)
-  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '200px', '150px', '44px'])
-  expect(table().style.width).toBe('534px')
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '160px', '130px', '44px'])
+  expect(overflowing()).toBe(false)
+  cleanup()
+  localStorage.setItem('test.table', JSON.stringify({ v: 1, hidden: [], widths: { wide: 300 }, rooms: { wide: 474 } }))
+  render(<FitToy fit={false} />)
+  expect(widthsOf('name', 'wide', 'narrow', 'act')).toEqual(['140px', '300px', '100px', '44px'])
   expect(overflowing()).toBe(true)
 })
 
@@ -328,4 +352,48 @@ test('fit: during a drag the other columns keep the width they had on screen', (
   // Released: only the dragged column is stored, and the fit runs again from the stored widths.
   expect(savedWidths()?.narrow).toBeUndefined()
   expect(table().style.width).toBe('474px')
+})
+
+/** jsdom has no AnimationEvent, so React listens for the prefixed name there. */
+const slideEnds = (el: Element) => fireEvent(el, new Event('webkitAnimationEnd', { bubbles: true }))
+
+test('the page number is a button: it takes a number and opens that page, the last one when the number is too high', () => {
+  render(<Toy pageSize={1} initialSort={{ id: 'name', dir: 'asc' }} />)
+  const type = (value: string, key = 'Enter') => {
+    fireEvent.click(screen.getByRole('button', { name: /^Page \d of 3$/ }))
+    const field = screen.getByRole('spinbutton', { name: 'Page, 1 to 3' })
+    fireEvent.change(field, { target: { value } })
+    fireEvent.keyDown(field, { key })
+  }
+  type('2')
+  // The keyboard goes on from the number.
+  expect(screen.getByRole('button', { name: 'Page 2 of 3' })).toHaveFocus()
+  expect(screen.getByText('Beta')).toBeInTheDocument()
+  type('99')
+  expect(screen.getByText('Gamma')).toBeInTheDocument()
+  type('1', 'Escape')
+  expect(screen.getByRole('button', { name: 'Page 3 of 3' })).toBeInTheDocument()
+  type('')
+  expect(screen.getByRole('button', { name: 'Page 3 of 3' })).toBeInTheDocument()
+})
+
+test('turning the page slides the new rows in from its side, and the mark goes when the slide ends', () => {
+  render(<Toy pageSize={2} initialSort={{ id: 'name', dir: 'asc' }} />)
+  const table = screen.getByRole('table')
+  const body = () => table.querySelector('tbody')!
+  expect(table).not.toHaveAttribute('data-turn')
+  const first = body()
+  fireEvent.click(screen.getByRole('button', { name: /Next/ }))
+  expect(table).toHaveAttribute('data-turn', 'forward')
+  // A new body starts the animation again, also when the button is pressed before the last slide ended.
+  expect(body()).not.toBe(first)
+  // An animation inside a row is not the end of the slide.
+  slideEnds(body().querySelector('tr')!)
+  expect(table).toHaveAttribute('data-turn', 'forward')
+  const second = body()
+  slideEnds(second)
+  expect(table).not.toHaveAttribute('data-turn')
+  expect(body()).toBe(second)
+  fireEvent.click(screen.getByRole('button', { name: /Previous/ }))
+  expect(table).toHaveAttribute('data-turn', 'backward')
 })

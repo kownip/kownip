@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
+  ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, ViewSwitch, getConfig,
   imageWidthFor, posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useAcquisition, useServerInfo, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
@@ -72,9 +72,6 @@ const ONLINE_KINDS = ['movie', 'series']
 const TITLE_KINDS: string[] = ['movie', 'series', 'episode']
 
 type ResultView = 'list' | 'cards'
-const VIEWS: ResultView[] = ['list', 'cards']
-const VIEW_LABELS: Record<ResultView, string> = { list: 'List', cards: 'Cards' }
-const VIEW_ICONS: Record<ResultView, ReactNode> = { list: <ViewListIcon />, cards: <ViewCardsIcon /> }
 
 /** `hits` without repeats (same kind and id), in order; the first copy stays. */
 function unique(hits: SearchHit[]): SearchHit[] {
@@ -196,7 +193,7 @@ export function SearchPage() {
           </button>
         ) : (
           <div className="sr-views">
-            <Segmented label="Show results as" options={VIEWS} labels={VIEW_LABELS} icons={VIEW_ICONS} value={view} onChange={(v) => setView(v as ResultView)} />
+            <ViewSwitch label="Show results as" views={['list', 'cards']} value={view} onChange={setView} />
           </div>
         )}
       </div>

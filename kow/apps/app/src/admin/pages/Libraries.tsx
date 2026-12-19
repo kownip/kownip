@@ -8,15 +8,11 @@ import {
   ConfirmDialog,
   Checkbox,
   AddIcon,
-  ChevronIcon,
-  CloseIcon,
   DotsIcon,
   ErrorIcon,
   FilterIcon,
   RefreshIcon,
   ScanIcon,
-  SelectAllIcon,
-  SelectModeIcon,
   TrashIcon,
   Menu,
   type MenuEntry,
@@ -24,7 +20,9 @@ import {
   useToast, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
-import { Pagination } from '../components/Pagination'
+import { SelectTools } from '../components/SelectTools'
+import { useRowSelection } from '../hooks/useRowSelection'
+import { LeadPager, Pagination } from '../components/Pagination'
 import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
@@ -95,7 +93,6 @@ export function Libraries() {
       setPage(0)
     },
   }))
-  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
   // The edit drawer (`?edit=<id>`) and the add wizard (`?add`) are in the URL, so a library's page and Home can link to them.
   const [params, setParams] = useSearchParams()
   const editId = params.get('edit')
@@ -122,10 +119,8 @@ export function Libraries() {
   const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
   const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])
   const [deleteFiles, setDeleteFiles] = useState(false)
-  /** The first card in a selection range. */
-  const anchor = useRef<string | undefined>(undefined)
   /** Where focus lands after a bulk remove, whose opener unmounts with the selection. */
-  const selectAll = useRef<HTMLButtonElement>(null)
+  const selectButton = useRef<HTMLButtonElement>(null)
 
   const counts = useMemo(
     () => new Map((dashQ.data?.library_counts ?? []).map((c) => [c.library_id, c])),
@@ -146,110 +141,12 @@ export function Libraries() {
   const editing = libs.find((lib) => lib.id === editId)
   const renaming = libs.find((lib) => lib.id === renameId)
 
-  // Filters remove hidden cards from the selection before the new view appears.
-  const visibleKey = shown.map((r) => r.lib.id).join('\u0001')
-  const [view, setView] = useState(visibleKey)
-  if (view !== visibleKey) {
-    const visible = new Set(visibleKey ? visibleKey.split('\u0001') : [])
-    setView(visibleKey)
-    setSelection((previous) => {
-      if ([...previous].every((id) => visible.has(id))) return previous
-      return new Set([...previous].filter((id) => visible.has(id)))
-    })
-  }
-
-  const selectedCount = selection.size
-  // Select mode is its own state, entered by the toolbar's select-mode button or a long press, and
-  // left only by the clear control (or Escape). Deselecting the last row does not leave it, and a
-  // selection never turns the mode on behind the user's back.
-  const [selecting, setSelecting] = useState(false)
-  const allVisibleSelected = shown.length > 0 && shown.every((r) => selection.has(r.lib.id))
-  const librariesWord = libraryCount(shown.length)
-  const selectButtonLabel = !selecting
-    ? 'Select mode'
-    : shown.length === 0
-      ? 'Select all libraries'
-      : allVisibleSelected
-        ? `Deselect all ${librariesWord}`
-        : `Select all ${librariesWord}`
-
-  const selectRow = (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => {
-    const from = modifiers.shift ? anchor.current : undefined
-    const start = from === undefined ? -1 : order.indexOf(from)
-    const end = order.indexOf(id)
-    const ranged = from !== undefined && start >= 0 && end >= 0
-    setSelection((previous) => {
-      const next = new Set(previous)
-      if (ranged) {
-        // A shift range follows the rows as they are shown and adds every row between the anchor
-        // and the clicked row, including the anchor itself: Shift-clicking the anchor must never
-        // remove it. A plain click is the toggle.
-        const [first, last] = start < end ? [start, end] : [end, start]
-        for (let index = first; index <= last; index += 1) {
-          const rowId = order[index]
-          if (rowId !== undefined) next.add(rowId)
-        }
-        return next
-      }
-      if (next.has(id)) next.delete(id)
-      else next.add(id)
-      return next
-    })
-    // Every other click starts a range where it landed, a shift-click with no anchor included:
-    // that one acts as a plain toggle, so a second shift-click extends from it.
-    if (!ranged) anchor.current = id
-  }
-
-  const longPressRow = (id: string) => {
-    setSelecting(true)
-    selectRow(id, { shift: false, meta: false, ctrl: true })
-  }
-
-  // The one button in the select-all slot: off, it enters select mode with nothing selected. On, it
-  // selects every visible row, or clears that selection, and stays in the mode either way.
-  const toggleAllVisible = () => {
-    setSelection((previous) => {
-      const next = new Set(previous)
-      if (allVisibleSelected) for (const row of shown) next.delete(row.lib.id)
-      else for (const row of shown) next.add(row.lib.id)
-      return next
-    })
-  }
-
-  const toggleSelectMode = () => {
-    if (!selecting) setSelecting(true)
-    else toggleAllVisible()
-  }
-
-  const clearSelection = useCallback(() => {
-    setSelecting(false)
-    anchor.current = undefined
-    setSelection(new Set<string>())
-  }, [])
-
-  // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
-  // belongs to a text field. Capture phase, and the press is marked handled, so the shell's
-  // Escape-to-leave does not also fire.
-  useEffect(() => {
-    if (!selecting) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], dialog[open]')) return
-      const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-      event.preventDefault()
-      clearSelection()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [selecting, clearSelection])
-
-  const selectedIds = () => {
-    // Put selected cards on this page first.
-    const ordered = order.filter((id) => selection.has(id))
-    const seen = new Set(ordered)
-    return [...ordered, ...shown.filter((r) => selection.has(r.lib.id) && !seen.has(r.lib.id)).map((r) => r.lib.id)]
-  }
+  const select = useRowSelection(shown.map((r) => r.lib.id))
+  const selectedCount = select.selection.size
+  // A shift range follows the cards as this page shows them.
+  const { rememberOrder } = select
+  const orderKey = order.join('\u0001')
+  useEffect(() => rememberOrder(orderKey ? orderKey.split('\u0001') : []), [orderKey, rememberOrder])
 
   // One bulk batch at a time. The buttons disable while either runs, and the ref stops a click or
   // key press that arrives before that disabled state has painted from starting a second batch.
@@ -257,7 +154,7 @@ export function Libraries() {
   const bulkStarted = useRef(false)
   const startBulk = (run: (ids: string[], done: () => void) => void) => {
     if (bulkStarted.current || bulkPending) return
-    const ids = selectedIds()
+    const ids = select.selectedIds()
     if (ids.length === 0) return
     bulkStarted.current = true
     run(ids, () => { bulkStarted.current = false })
@@ -284,17 +181,14 @@ export function Libraries() {
       onSuccess: (outcome) => {
         if (outcome.failed.length === 0) {
           closeRemove()
-          if (removeScope === 'many') clearSelection()
+          if (removeScope === 'many') select.leave()
           return
         }
         // Keep the dialog open on the libraries that failed, and keep only those selected.
         const failedIds = outcome.failed.map((failure) => failure.id)
         setRemoveFailures(outcome.failed)
         setRemoveTargets(failedIds)
-        if (removeScope === 'many') {
-          setSelection(new Set(failedIds))
-          anchor.current = undefined
-        }
+        if (removeScope === 'many') select.setSelected(failedIds)
       },
     })
   }
@@ -351,11 +245,11 @@ export function Libraries() {
       jobs={jobs}
       counts={counts}
       now={now}
-      selectedIds={selection}
+      selectedIds={select.selection}
       loading={loading}
-      onSelect={selectRow}
-      onLongPress={longPressRow}
-      selecting={selecting}
+      onSelect={select.selectRow}
+      onLongPress={select.longPressRow}
+      selecting={select.selecting}
       actions={{
         onOpen: (id) => openInApp(libraryPath(id)),
         onEdit: setEditId,
@@ -367,7 +261,7 @@ export function Libraries() {
       }}
       onScanSelected={scanSelection}
       onRefreshSelected={refreshSelection}
-      onRemoveSelected={() => openRemove(selectedIds(), 'many')}
+      onRemoveSelected={() => openRemove(select.selectedIds(), 'many')}
     />
   )
 
@@ -394,83 +288,44 @@ export function Libraries() {
         lead={
           <>
             <span className="count">{loading || failed ? '' : resultCount}</span>
-            {!loading && !failed && pages > 1 && (
-              <span className="lead-pager">
-                <button type="button" className="icon-btn lead-prev" aria-label="Previous page" disabled={here === 0} onClick={() => setPage(here - 1)}><ChevronIcon /></button>
-                <span className="lead-where" aria-live="polite">{here + 1} / {pages}</span>
-                <button type="button" className="icon-btn lead-next" aria-label="Next page" disabled={here >= pages - 1} onClick={() => setPage(here + 1)}><ChevronIcon /></button>
-              </span>
-            )}
+            {!loading && !failed && pages > 1 && <LeadPager page={here + 1} pages={pages} onPage={(next) => setPage(next - 1)} />}
           </>
         }
       >
-        {/* The tools: the selection's actions, the select-mode button, add, then the view tools and
-            the page actions. A divider stands between two groups that both have something in them,
-            so a closed select mode never leaves one on its own. */}
-        {selecting && (
-          <>
-            <ToolGroup bulk float>
-              <span className="sel-count">{selectedCount} selected</span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={bulkAction('Scan')}
-                disabled={bulkPending || selectedCount === 0}
-                onClick={scanSelection}
-              >
-                <ScanIcon />
-                <Tip>{bulkAction('Scan')}</Tip>
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`Refresh metadata for ${selectedWord}`}
-                disabled={bulkPending || selectedCount === 0}
-                onClick={refreshSelection}
-              >
-                <RefreshIcon />
-                <Tip>{`Refresh metadata for ${selectedWord}`}</Tip>
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={bulkAction('Remove')}
-                disabled={selectedCount === 0}
-                onClick={() => openRemove(selectedIds(), 'many')}
-              >
-                <TrashIcon />
-                <Tip>{bulkAction('Remove')}</Tip>
-              </button>
-              <button
-                type="button"
-                className="icon-btn bulk-clear"
-                aria-label={selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}
-                onClick={clearSelection}
-              >
-                <CloseIcon />
-                <Tip>{selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}</Tip>
-              </button>
-            </ToolGroup>
-            <ToolDivider />
-          </>
-        )}
-        <ToolGroup bulk>
+        {/* The tools: the selection's actions with the select-mode button, add, then the view tools and
+            the page actions. */}
+        <SelectTools select={select} count={libraryCount} all="libraries" buttonRef={selectButton}>
           <button
-            ref={selectAll}
             type="button"
-            className="icon-btn bulk-select"
-            aria-label={selectButtonLabel}
-            aria-pressed={selecting ? allVisibleSelected : false}
-            disabled={shown.length === 0}
-            onClick={toggleSelectMode}
+            className="icon-btn"
+            aria-label={bulkAction('Scan')}
+            disabled={bulkPending || selectedCount === 0}
+            onClick={scanSelection}
           >
-            {selecting ? <SelectAllIcon /> : <SelectModeIcon />}
-            <Tip>{selectButtonLabel}</Tip>
+            <ScanIcon />
+            <Tip>{bulkAction('Scan')}</Tip>
           </button>
-          <span className="sr" aria-live="polite">
-            {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
-          </span>
-        </ToolGroup>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={`Refresh metadata for ${selectedWord}`}
+            disabled={bulkPending || selectedCount === 0}
+            onClick={refreshSelection}
+          >
+            <RefreshIcon />
+            <Tip>{`Refresh metadata for ${selectedWord}`}</Tip>
+          </button>
+          <button
+            type="button"
+            className="icon-btn"
+            aria-label={bulkAction('Remove')}
+            disabled={selectedCount === 0}
+            onClick={() => openRemove(select.selectedIds(), 'many')}
+          >
+            <TrashIcon />
+            <Tip>{bulkAction('Remove')}</Tip>
+          </button>
+        </SelectTools>
         <ToolDivider />
         <ToolGroup>
           <button
@@ -528,9 +383,7 @@ export function Libraries() {
           {cards(pageRows)}
           <div className="pager-row">
             {pageSize !== 'all' && (
-              <Pagination label="Libraries pages" page={here + 1} pages={pages} hasPrev={here > 0} hasNext={here < pages - 1}
-                onPrev={() => setPage(here - 1)} onNext={() => setPage(here + 1)}
-              />
+              <Pagination label="Libraries pages" page={here + 1} pages={pages} onPage={(next) => setPage(next - 1)} />
             )}
             <Menu label="Libraries per page" triggerClassName="pager-size" triggerTitle="Libraries per page" selection="single" items={sizeItems}>
               {pageSize === 'all' ? 'Unlimited' : `${pageSize} per page`}
@@ -559,7 +412,7 @@ export function Libraries() {
           pending={removeSelected.isPending}
           onConfirm={confirmRemove}
           onCancel={closeRemove}
-          returnFocus={selectAll}
+          returnFocus={selectButton}
         >
           <ul className="confirm-names">
             {removeItems.map((item) => <li key={item.id}>{item.name}</li>)}

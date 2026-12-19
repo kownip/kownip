@@ -2,6 +2,7 @@
    SABnzbd apps. */
 import { ApiError, describeError } from '@kow/shared'
 import type { AccessKey } from '../api/queries/otherApps'
+import { settingLabel } from './settingsModel'
 
 export const PUBLIC_URL_KEY = 'KOWNIP_SERVER_PUBLIC_URL'
 export const STRM_KEYS = {
@@ -28,7 +29,8 @@ export const SABNZBD_KEYS = {
 } as const
 export const HTTP_ADDR_KEY = 'KOWNIP_SERVER_HTTP_ADDR'
 
-/** The words for a setting that a refusal from moss names. */
+/** The words for a setting that a refusal from moss names, where the page that shows it says it in its own way. Any other
+    setting goes by its label. */
 const NAMES: Record<string, string> = {
   [STRM_KEYS.enabled]: 'the export switch',
   [STRM_KEYS.dir]: 'the folder',
@@ -53,7 +55,7 @@ const NAMES: Record<string, string> = {
 export function plainReason(reason: string): string {
   const words = reason.trim()
     .replace(/\s*\(KOWNIP_[A-Z0-9_]+\)/g, '')
-    .replace(/\bKOWNIP_[A-Z0-9_]+\b/g, (name) => NAMES[name] ?? name)
+    .replace(/\bKOWNIP_[A-Z0-9_]+\b/g, (name) => NAMES[name] ?? settingLabel(name))
   if (!words) return 'kownip refused that value.'
   const sentence = words.charAt(0).toUpperCase() + words.slice(1)
   return /[.!?]$/.test(sentence) ? sentence : `${sentence}.`

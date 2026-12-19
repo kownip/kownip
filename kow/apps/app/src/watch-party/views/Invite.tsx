@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { AddIcon, Avatar, CheckIcon, CloneIcon, ConfirmDialog, LinkIcon, SearchIcon, TextInput } from '@kow/shared'
+import { AddIcon, Avatar, CheckIcon, CloneIcon, ConfirmDialog, LinkIcon, SearchIcon, TextInput, copyText } from '@kow/shared'
 import { useCurrentWatchPartyRoom, useInvitable, type WatchPartyInvitable } from '../../queries/watchParty'
 import { isHostLike, findMe } from '../roster'
 import { useWatchPartySession } from '../session'
@@ -91,7 +91,11 @@ export function CodeCard() {
   const copy = (what: 'link' | 'code') => {
     const text = what === 'link' ? link : code
     if (!text) return
-    void navigator.clipboard?.writeText(text).then(() => { setCopied(what); window.setTimeout(() => setCopied(null), 2000) })
+    void copyText(text).then((ok) => {
+      if (!ok) return
+      setCopied(what)
+      window.setTimeout(() => setCopied(null), 2000)
+    })
   }
   return (
     <div className="wp-code" data-material="well">

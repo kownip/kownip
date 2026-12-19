@@ -2,7 +2,7 @@
    value every few seconds; the painted width is animated with requestAnimationFrame using a
    time-based exponential approach, so the change looks continuous. The text and ARIA values stay
    true to the target: only the fill is smoothed, never the numbers. Key the component by job id
-   from the caller so a new job starts from zero. */
+   from the caller so a new job starts at its own value. */
 
 import { reducedMotion } from '@kow/shared'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
@@ -45,8 +45,9 @@ export function ProgressBar({
   const line = variant === 'line'
   const pct = clampPct(total > 0 ? (done / total) * 100 : 0)
   const reduced = reducedMotion()
-  const [shown, setShown] = useState(0)
-  const shownRef = useRef(0)
+  // The first paint shows the true value: only a change after it eases.
+  const [shown, setShown] = useState(pct)
+  const shownRef = useRef(pct)
 
   useEffect(() => {
     // Reduced motion paints the true value; the text and ARIA were always true.

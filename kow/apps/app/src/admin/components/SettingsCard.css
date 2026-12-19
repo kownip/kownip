@@ -12,11 +12,21 @@ li.settings-card:has(.settings-card-open:focus-visible:where([data-input-mode="k
 .settings-card-actions .icon-btn { width: 28px; height: 28px; color: var(--muted); }
 .settings-card-actions .icon-btn:hover { color: var(--text); }
 
+/* Select mode: the whole card is one target, with a check in the place of its actions. */
+.settings-card[data-selecting] .settings-card-open { -webkit-touch-callout: none; }
+.settings-card[data-selecting] .card-chips > * { pointer-events: none; }
+li.settings-card[data-selected] { border-color: var(--glass-edge); background: var(--active); }
+.settings-card-check { display: grid; place-items: center; flex: none; width: 20px; height: 20px; border: 1.5px solid var(--muted); border-radius: 50%; color: var(--ground); }
+.settings-card[data-selected] .settings-card-check { border-color: var(--accent); background: var(--accent); }
+.settings-card-check svg { width: 13px; height: 13px; }
+
 .settings-card-status { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .settings-card-dot { display: inline-block; width: 6px; height: 6px; margin-right: 6px; vertical-align: middle; border-radius: 50%; background: var(--faint); }
 .settings-card-dot[data-dot="active"] { background: var(--pill-positive-ink); }
 .settings-card-dot[data-dot="warning"] { background: var(--pill-warning-ink); }
-.settings-card-segment + .settings-card-segment::before { content: '·'; margin: 0 6px; color: var(--faint); }
+/* A segment keeps to one line when it fits on one. The dot ends it, so no line starts with a dot. */
+.settings-card-segment { display: inline-block; max-width: 100%; }
+.settings-card-segment:not(:last-child)::after { content: '·'; margin: 0 6px; color: var(--faint); }
 .settings-card-segment strong { color: var(--text); font-weight: 500; white-space: nowrap; }
 
 /* A list of cards outside the Acquisition pages (Settings → Sign-in providers): as many columns of 260px or more as fit. */

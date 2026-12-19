@@ -14,9 +14,9 @@ type UserColumnInfo = Omit<UserColumn, 'render' | 'sortValue'>
 export const USER_COLUMNS: readonly UserColumnInfo[] = [
   { id: 'name', header: 'User', hideable: false, label: false, cellClassName: 'name', minWidth: 160 },
   { id: 'access', header: 'Access', defaultWidth: 220, cellClassName: 'access' },
-  { id: 'status', header: 'Status', defaultWidth: 96, cellClassName: 'status' },
-  { id: 'last', header: 'Last seen', defaultWidth: 176, cellClassName: 'seen dim' },
-  { id: 'created', header: 'Created', numeric: true, defaultWidth: 124, cellClassName: 'created dim' },
+  { id: 'status', header: 'Status', defaultWidth: 96, minWidth: 92, cellClassName: 'status' },
+  { id: 'last', header: 'Last seen', defaultWidth: 176, minWidth: 140, cellClassName: 'seen dim' },
+  { id: 'created', header: 'Created', numeric: true, defaultWidth: 124, minWidth: 108, cellClassName: 'created dim' },
   {
     id: 'act',
     header: 'Actions',

@@ -110,7 +110,7 @@ does not open the title (check whether that is intended).
 - [ ] **Finish and verify the scheduler admin pages**: job priorities, progress and
   controls, failed-task inspection and retry, queue and live logs, library
   unprobed/failed files, automatic metadata, per-title refresh, scheduler settings.
-  The pages exist (`apps/app/src/admin/pages/Queue.tsx`, `JobPage.tsx`,
+  The pages exist (`apps/app/src/admin/pages/activity/Activity.tsx`, `pages/JobPage.tsx`,
   `SchedulerPages.test.tsx`); review and integrate the work in the tree, do not
   restart it. Gate: `npm run build && npm test && npm run lint && npm run typecheck`
   green, and a browser check at desktop and 390px of the job, queue, task detail
@@ -136,9 +136,6 @@ Decided 2026-12-09 (night question 7): the centred Edit library modal replaces t
 
 ## 4. Acquisition follow-ups
 
-- [ ] **Accept Sonarr and Radarr custom format JSON** in the format import dialog (`FormatTransfer.tsx`), as
-  pasted from guides: `specifications` with `fields`. Wait for moss importer I6 (mapping table in `docs/importer.md` at the repo root 5.4). Gate: converter
-  tests with real exports, a report of dropped conditions in the dialog, lint and typecheck.
 - [ ] **Release profiles screen.** After moss importer I3: a Release profiles tab on Acquisition, as cards and a dialog
   (required and ignored terms, indexers, tags and excluded tags, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
   typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.

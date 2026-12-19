@@ -1,14 +1,16 @@
 /* The Home page. Both skins share this file; a skin only changes how Bar, Pill, Pane and Round are
    drawn (see TokensChrome.tsx, GlassChrome.tsx). Tokens only. */
-.hm { --cs: 1; --gc: 2; --page-x: var(--pad); position: relative; z-index: 1; min-height: 100vh; padding: 0 var(--page-x) 96px; }
-/* --page-x is the page's side margin: what bleeds to the window's edges (the hero, a row of cards) bleeds by it. On an
-   ultrawide screen (21:9 and wider) it grows with the width, so the header, the text and the rows are not pressed
-   against the edges. */
+.hm { --cs: 1; --gc: 2; --page-edge: var(--pad); --page-x: max(var(--page-edge), (100vw - var(--page-w)) / 2); --row-bleed: var(--page-x); position: relative; z-index: 1; min-height: 100vh; padding: 0 var(--page-x) 96px; }
+/* --page-edge is the least side margin. --page-x is the side margin itself: it grows on a wide window, so the page's body
+   is at most --page-w wide and centred. What bleeds to the window's edges (the hero) bleeds by --page-x. It is a length
+   (100vw, not 100%), so it is the same length in every child; the client's pages show no scrollbar (styles.css).
+   On an ultrawide screen (21:9 and wider) the least margin grows too, so the text and the rows are not pressed against
+   the edges. */
 @media (min-width: 821px) and (min-aspect-ratio: 21 / 9) {
-  .hm { --page-x: var(--page-x-wide); }
-  /* The header bar keeps the usual --pad from the window's edges, so it is wider than the page under it. */
-  .hm-bar { margin-inline: calc(var(--pad) - var(--page-x)); }
+  .hm { --page-edge: var(--page-x-wide); }
 }
+/* The header bar keeps --pad from the window's edges at every width, so it can be wider than the page under it. */
+.hm-bar { margin-inline: calc(var(--pad) - var(--page-x)); }
 .hm--embedded { min-height: 0; padding: 0 0 24px; }
 .hm--embedded::before { display: none; }
 .hm[data-size='compact'] { --cs: 0.8; }
@@ -165,7 +167,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
   .hm:not(.hm--embedded) .hm-main > [aria-busy] > .hero {
     /* The text starts below the Previous chevron, which sits at the top: room for the chevron and its gap above the art. */
     --hero-copy-pad: calc(var(--gap) + var(--hero-btn-h) + var(--hero-arrow-gap));
-    --hero-copy-left: calc(var(--page-x) + var(--hero-inset) + 8px);
+    /* Where the body has its full width (--page-w) the text starts on the body's left edge, as the rows below do. */
+    --hero-copy-left: max(var(--page-x), var(--page-edge) + var(--hero-inset) + 8px);
     /* The art runs up behind the header bar to the window's top edge; the bottom stays where it was. */
     --hero-under-bar: calc(var(--bar-h) + var(--gap));
     height: calc(100vh - var(--gap));
@@ -190,8 +193,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
      (cardSize.ts sets it). Each child is zoomed, not the block, so the block's padding keeps its place. */
   .hm:not(.hm--embedded) .hm-main .hero-copy { gap: calc(10px * var(--hero-scale, 1)); }
   .hm:not(.hm--embedded) .hm-main .hero-copy > * { zoom: var(--hero-scale, 1); }
-  /* Next keeps its place from the right edge as the margin grows, and its middle below the header bar. */
-  .hm:not(.hm--embedded) .hm-main .hero-next:not(.hero-previous) { padding-top: var(--hero-under-bar); padding-right: calc(var(--page-x) + var(--hero-inset) - var(--pad)); }
+  /* Next keeps its place from the right edge as the margin grows, up to the body's right edge, and its middle below the header bar. */
+  .hm:not(.hm--embedded) .hm-main .hero-next:not(.hero-previous) { padding-top: var(--hero-under-bar); padding-right: max(var(--page-x), var(--page-edge) + var(--hero-inset) - var(--pad)); }
   /* The sharp art keeps to the right side, under two thirds of the width, and fades in from its left edge; the text side
      has only the soft blur. */
   .hm:not(.hm--embedded) .hm-main .hero-picture { left: auto; right: 0; max-width: 66%; margin: 0; background-position: right center !important; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
@@ -249,7 +252,17 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
 .hm-deferred-shelf { display: flow-root; }
 .hm-deferred-shelf:not([data-near]) { height: calc(252 * var(--card-px) * var(--cs) + 100px); }
 .hm-shelf h2 { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
-.hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168 * var(--card-px) * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 16px var(--page-x) 16px; margin: -16px calc(-1 * var(--page-x)) 0; scroll-padding: 0 var(--page-x); scrollbar-width: none; }
+.hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168 * var(--card-px) * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 16px var(--row-bleed) 16px; margin: -16px calc(-1 * var(--row-bleed)) 0; scroll-padding: 0 var(--row-bleed); scrollbar-width: none; }
+/* A row runs to the window's edges (--row-bleed is --page-x). Where the body is narrower than the window (wider than
+   --page-w, which a media query cannot read), the row ends --row-fade past the body on each side instead, and its cards
+   fade out over that. The first card, at rest on the body's edge, is clear of the fade. The fade grows from nothing with
+   the room beside the body. */
+@media (min-width: 2200px) {
+  .hm { --row-bleed: min(var(--page-x), var(--row-fade)); }
+  .hm-row { --fade: min(var(--row-bleed), var(--page-x) - var(--page-edge));
+    -webkit-mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent);
+    mask-image: linear-gradient(90deg, transparent, #000 var(--fade), #000 calc(100% - var(--fade)), transparent); }
+}
 .hm-row::-webkit-scrollbar { display: none; }
 .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(300 * var(--card-px) * var(--cs)); }
 .hm-card { position: relative; }

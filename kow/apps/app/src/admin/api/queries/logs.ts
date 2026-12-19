@@ -1,7 +1,8 @@
 /* The server log and its files. Admin only. */
 import { keepPreviousData, skipToken, useQuery } from '@tanstack/react-query'
-import { useState } from 'react'
 import { POLL, api, apiUrl, errorFromResponse, fetchOrNetworkError, getConfig, requestInfo, type ApiQuery, type components } from '@kow/shared'
+import { pagesFor } from '../../components/pageCount'
+import { usePageNumber } from './pageNumber'
 
 export type LogRow = components['schemas']['LogRow']
 export type LogStatus = components['schemas']['LogStatus']
@@ -22,7 +23,7 @@ const SINCE_MS: Record<Exclude<LogFilter['since'], ''>, number> = { '1h': 3_600_
 
 /** The query of `GET /api/v1/admin/logs`. A text search with no time range searches the last 24 hours, because the server
     needs a window for it. */
-export function logQuery(filter: LogFilter, cursor: string | undefined, limit: number, now: Date): ApiQuery<'get', '/api/v1/admin/logs'> {
+export function logQuery(filter: LogFilter, offset: number, limit: number, now: Date): ApiQuery<'get', '/api/v1/admin/logs'> {
   const since = filter.since || (filter.q.trim() ? '24h' : '')
   return {
     level: filter.level || undefined,
@@ -30,38 +31,28 @@ export function logQuery(filter: LogFilter, cursor: string | undefined, limit: n
     request_id: filter.requestId.trim() || undefined,
     job: filter.job.trim() || undefined,
     q: filter.q.trim() || undefined,
-    cursor,
+    offset,
     limit,
   }
 }
 
-export const LOG_PAGE_SIZE = 100
+/** The rows a page of the log can have (moss gives 500 at most). */
+export const LOG_PAGE_SIZES = [25, 50, 100, 500] as const
 
-/** One page of the stored log, newest first, with a pager that keeps the cursors it has visited. A new filter
-    starts again at the newest page. */
-export function useLogs(filter: LogFilter) {
-  const scope = JSON.stringify(filter)
-  const [state, setState] = useState<{ scope: string; cursors: (string | undefined)[] }>({ scope, cursors: [undefined] })
-  if (state.scope !== scope) setState({ scope, cursors: [undefined] })
-  const cursors = state.scope === scope ? state.cursors : [undefined]
-  const cursor = cursors[cursors.length - 1]
-  const first = cursors.length === 1
+/** One page of the stored log, newest first, by its number (from 1). A new filter or size starts again at the newest
+    page. The answer holds the number of the page its rows are from, which is the old one until the new rows arrive. */
+export function useLogs(filter: LogFilter, size: number) {
+  const { page, go, keepWithin } = usePageNumber(JSON.stringify([filter, size]))
   const query = useQuery({
-    queryKey: ['logs', scope, cursor],
-    queryFn: () => api.get('/api/v1/admin/logs', { query: logQuery(filter, cursor, LOG_PAGE_SIZE, new Date()) }),
+    queryKey: ['logs', filter, size, page],
+    queryFn: async () => ({ ...(await api.get('/api/v1/admin/logs', { query: logQuery(filter, (page - 1) * size, size, new Date()) })), page }),
     placeholderData: keepPreviousData,
-    // Only the newest page changes; older pages stay as they were.
-    refetchInterval: first ? POLL.active : false,
+    // New rows arrive on the newest page; an older page stays as it was read.
+    refetchInterval: page === 1 ? POLL.active : false,
   })
-  const next = query.data?.next_cursor ?? undefined
-  return {
-    query,
-    pageNumber: cursors.length,
-    hasOlder: next !== undefined,
-    hasNewer: !first,
-    older: () => { if (next) setState({ scope, cursors: [...cursors, next] }) },
-    newer: () => setState({ scope, cursors: cursors.slice(0, -1) }),
-  }
+  const pages = pagesFor(query.data?.total ?? 0, size)
+  if (query.data && !query.isPlaceholderData) keepWithin(pages)
+  return { query, page, pages, go }
 }
 
 export function useLogStatus() {

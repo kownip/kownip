@@ -207,7 +207,7 @@ test('size limits of a profile are read, kept through a save, set, and cleared',
     id: 'p1', name: 'HD', created_at: '2026-01-01T00:00:00Z', updated_at: '2026-01-01T00:00:00Z', cutoff: 1, upgrade_allowed: true,
     items: [{ qualities: ['b'], allowed: true }, { qualities: ['a'], allowed: true }],
     formats: { min: 0, cutoff: 0, min_upgrade: 1 }, scores: [],
-    sizes: [{ quality: 'a', min: 1, preferred: null, max: 9 }],
+    sizes: [{ quality: 'a', min: 1, preferred: null, max: 9 }], origin: null,
   }
   const d = fromProfile(wire)
   expect(d.sizes).toEqual({ a: { min: 1, preferred: null, max: 9 } })

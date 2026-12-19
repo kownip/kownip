@@ -68,7 +68,7 @@ test("moss's reason for refusing a value is shown on the row", async () => {
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '9' } })
   fireEvent.blur(input)
-  expect(await screen.findByText('too many for this disk')).toBeTruthy()
+  expect(await screen.findByText('Too many for this disk.')).toBeTruthy()
 })
 
 const proxies = (over: Record<string, unknown> = {}) => setting({
@@ -99,7 +99,7 @@ test('the metrics token is a write-only secret in the Server section', async () 
 test('an unchanged proxy list is not sent', async () => {
   items.push(proxies())
   const fetches = vi.fn()
-  mount((_url, init) => { if (init?.method === 'PATCH') fetches(); return json({ items }) })
+  mount((_url, init) => { if (init?.method === 'PATCH') fetches(); return json({ items }) }, '/networking')
   const field = await screen.findByRole('textbox', { name: 'Trusted Proxies' })
   fireEvent.change(field, { target: { value: '127.0.0.0/8, ::1' } })
   fireEvent.blur(field)

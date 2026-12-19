@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react'
+import { useId, useState } from 'react'
 import {
   ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhone, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
@@ -8,6 +8,7 @@ import { LibraryDetails, LibrarySheet } from './LibraryDetails'
 import { Dash, ProgressNote, StatusPill } from './LibraryStatus'
 import { libraryProgress, progressPercent, type LibraryRow } from './librariesModel'
 import { AppLink, libraryPath } from '../router'
+import { useLongPress } from '../hooks/useLongPress'
 import './LibraryCards.css'
 
 export interface LibraryCardActions {
@@ -56,13 +57,7 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
   const [visited, setVisited] = useState(open)
   if (open && !visited) setVisited(true)
 
-  const hold = useRef<{ timer: number; x: number; y: number } | null>(null)
-  const swallowClick = useRef(false)
-  const cancelHold = () => {
-    if (hold.current) window.clearTimeout(hold.current.timer)
-    hold.current = null
-  }
-  useEffect(() => () => window.clearTimeout(hold.current?.timer), [])
+  const press = useLongPress(() => onLongPress(lib.id))
 
   const selected = selectedIds.has(lib.id)
   const many = selectedIds.size > 1 && selectedIds.has(lib.id)
@@ -105,36 +100,9 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           aria-controls={phone ? undefined : panelId}
           aria-haspopup={phone ? 'dialog' : undefined}
           aria-pressed={selecting || selected ? selected : undefined}
-          onPointerDown={(event) => {
-            swallowClick.current = false
-            if (document.querySelector('[role="menu"]')) return
-            if (event.pointerType !== 'touch' && !(event.button === 0 && window.matchMedia?.('(max-width: 860px)').matches)) return
-            cancelHold()
-            hold.current = {
-              x: event.clientX,
-              y: event.clientY,
-              timer: window.setTimeout(() => {
-                hold.current = null
-                swallowClick.current = true
-                navigator.vibrate?.(10)
-                onLongPress(lib.id)
-              }, 450),
-            }
-          }}
-          onPointerMove={(event) => {
-            const press = hold.current
-            if (press && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 8) cancelHold()
-          }}
-          onPointerUp={cancelHold}
-          onPointerCancel={cancelHold}
-          onContextMenu={(event) => {
-            if (hold.current || swallowClick.current) event.preventDefault()
-          }}
+          {...press.handlers}
           onClick={(event) => {
-            if (swallowClick.current && event.detail > 0) {
-              swallowClick.current = false
-              return
-            }
+            if (press.swallowed(event)) return
             if (event.detail > 1) return
             if (selecting) onSelect(lib.id, { shift: event.shiftKey, meta: event.metaKey, ctrl: event.ctrlKey })
             else onToggle()
@@ -154,9 +122,11 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           {movies ? <MovieIcon /> : <SeriesIcon />}
         </span>
         <span className="library-card-identity">
-          {phone || selecting
-            ? <span className="nm" id={nameId}>{lib.name}</span>
-            : <AppLink className="nm" id={nameId} aria-describedby={factsId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
+          <span className="library-card-name">
+            {phone || selecting
+              ? <span className="nm" id={nameId}>{lib.name}</span>
+              : <AppLink className="nm" id={nameId} aria-describedby={factsId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
+          </span>
           {progress && <ProgressNote progress={progress} percent={phone} />}
         </span>
         <span id={factsId} className="library-card-facts">

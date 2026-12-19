@@ -1,13 +1,16 @@
 import { useParams } from 'react-router'
-import { ApiError, BackIcon, ErrorPanel, Surface, useNow } from '@kow/shared'
+import { ApiError, ErrorPanel, Surface, useNow } from '@kow/shared'
+import { Crumb } from '../components/Crumb'
 import { JobReportActions } from '../components/JobReportActions'
 import { CopyButton } from '../components/CopyButton'
 import { Link } from '../router'
 import { useJob, useRetryTask, useTask } from '../api/queries/jobs'
+import { useLibraries } from '../api/queries/libraries'
 import { LiveLogPanel } from '../components/LiveLog'
 import { StatePill } from './LibraryStatus'
 import { when } from './librariesModel'
 import { PRIORITY_LABEL, jobTitle } from './jobsModel'
+import { taskKindName } from './taskWords'
 import '../components/ListPage.css'
 import './pages.css'
 import './JobPage.css'
@@ -16,11 +19,8 @@ const STATE_WORD: Record<string, string> = { pending: 'Waiting', running: 'Runni
 /** A task state in the shapes a job uses: a waiting task is drawn like a queued job. */
 const STATE_SHAPE: Record<string, string> = { pending: 'queued' }
 
-/** `segments.extract_now` reads as "Segments extract now" where a task has no label. */
-const kindWords = (kind: string) => {
-  const words = kind.replace(/[._]+/g, ' ').trim()
-  return words.charAt(0).toUpperCase() + words.slice(1)
-}
+/** A task that works on a file has the whole path as its label. The title is the file's name; the path goes under it. */
+const pathOf = (label: string | undefined) => (label?.startsWith('/') ? label : undefined)
 
 /** A task error as moss joins it: `<what>: <detail>; <detail>; …`. ffmpeg's details carry the memory address of their
     context (`[vost#4:0/rawvideo @ 0x78facb0c00]`), noise to a reader, so the page drops it. The copy keeps the raw text. */
@@ -48,6 +48,10 @@ export function TaskPage() {
   const retry = useRetryTask()
   const task = query.data
   const job = useJob(task?.job_id).data
+  const libraries = useLibraries().data?.items
+  // Without the libraries a job cannot say which one it works on, so its link waits for them.
+  const jobName = job && libraries && jobTitle({ job, library: libraries.find((lib) => lib.id === job.key) })
+  const path = pathOf(task?.label)
   const notFound = query.error instanceof ApiError && query.error.status === 404
   const live = task?.state === 'pending' || task?.state === 'running'
   const error = task?.last_error ? errorParts(task.last_error) : undefined
@@ -56,17 +60,18 @@ export function TaskPage() {
     <div className="list-page job-page job-detail task-page">
       <div className="kow-page-title">
         <div className="title-stack">
-          <Link className="crumb" to={task?.job_id ? `/jobs/${task.job_id}` : '/jobs'}>
-            <BackIcon />{job ? jobTitle({ job, library: undefined }) : task?.job_id ? 'Job' : 'Jobs'}
-          </Link>
+          <Crumb to={task?.job_id ? `/jobs/${task.job_id}` : '/jobs'}>
+            {jobName ?? (task?.job_id ? 'Job' : 'Jobs')}
+          </Crumb>
           <div className="job-heading">
-            <h1>{task ? task.label ?? kindWords(task.kind) : 'Task'}</h1>
+            <h1>{task ? path?.split('/').at(-1) || task.label || taskKindName(task.kind) : 'Task'}</h1>
             {task && <StatePill state={STATE_SHAPE[task.state] ?? task.state} label={STATE_WORD[task.state]} />}
           </div>
           {task && (
-            <p className="job-duration">
-              <span className="mono">{task.kind}</span> · attempt {task.attempts} of {task.max_attempts}
-            </p>
+            <>
+              {path && <p className="job-about task-path">{path}</p>}
+              <p className="job-duration">{taskKindName(task.kind)} · attempt {task.attempts} of {task.max_attempts}</p>
+            </>
           )}
         </div>
         {task && (
@@ -93,7 +98,7 @@ export function TaskPage() {
         <div className="job-body">
           <div className={`job-overview${error ? '' : ' task-overview-single'}`}>
             {error && (
-              <Surface as="section" className="job-summary task-error" aria-label="Last error">
+              <Surface as="section" variant="data" className="job-summary task-error" aria-label="Last error">
                 <div className="task-error-head">
                   <h2>Last error</h2>
                   <CopyButton value={task.last_error ?? ''} label="Copy the error" />
@@ -115,17 +120,17 @@ export function TaskPage() {
                 )}
               </Surface>
             )}
-            <Surface as="section" className="job-facts" aria-label="Details">
+            <Surface as="section" variant="data" className="job-facts" aria-label="Details">
               <h2>Details</h2>
               <dl className="facts">
-                <div><dt>Kind</dt><dd className="task-mono">{task.kind}</dd></div>
+                <div><dt>Kind</dt><dd>{taskKindName(task.kind)}</dd></div>
                 <div><dt>Priority</dt><dd>{PRIORITY_LABEL[task.priority]}{task.aged ? ' (aged)' : ''}</dd></div>
                 <div><dt>Attempts</dt><dd>{task.attempts} of {task.max_attempts}</dd></div>
                 <div><dt>Created</dt><dd><Time iso={task.created_at} now={now} /></dd></div>
                 {task.started_at && <div><dt>Started</dt><dd><Time iso={task.started_at} now={now} /></dd></div>}
                 {task.finished_at && <div><dt>Finished</dt><dd><Time iso={task.finished_at} now={now} /></dd></div>}
                 {task.job_id && (
-                  <div><dt>Job</dt><dd><Link to={`/jobs/${task.job_id}`}>{job ? jobTitle({ job, library: undefined }) : 'Open the job'}</Link></dd></div>
+                  <div><dt>Job</dt><dd><Link to={`/jobs/${task.job_id}`}>{jobName ?? 'Open the job'}</Link></dd></div>
                 )}
                 <div>
                   <dt>Key</dt>
@@ -136,7 +141,7 @@ export function TaskPage() {
           </div>
 
           {live && (
-            <div className="job-detail-log" data-material="panel">
+            <div className="job-detail-log" data-material="data">
               <LiveLogPanel flat key={task.id} title="Live task log" target={{ type: 'task', id: task.id }} />
             </div>
           )}

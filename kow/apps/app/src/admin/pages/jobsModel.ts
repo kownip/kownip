@@ -1,7 +1,7 @@
 import type { Job } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import type { components } from '@kow/shared'
-import { isMetadataResult, isScanResult } from './librariesModel'
+import { isMetadataResult, isScanResult, timeSpan } from './librariesModel'
 
 /** One row of the jobs table: the job and the library it runs on, if that library still exists. */
 export interface JobRow {
@@ -21,7 +21,7 @@ export const KIND_WORD: Record<Job['kind'], string> = {
   'segments.community': 'Community segments',
   'tasks.prune': 'Job history cleanup', 'metadata.sweep': 'Title data cleanup', 'logs.purge': 'Log cleanup',
   'db.backup': 'Database snapshot', 'usenet.layouts': 'Usenet post list check', 'downloads.refresh': 'Download queue refresh',
-  'requests.sweep': 'Request search sweep',
+  'downloads.held': 'Waiting release check', 'requests.sweep': 'Request search sweep',
 }
 
 /** Every state a job presents as. */
@@ -87,6 +87,7 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
   'db.backup': 'Database snapshots',
   'usenet.layouts': 'Usenet post list checks',
   'downloads.refresh': 'Download queue refreshes',
+  'downloads.held': 'Waiting release checks',
   'requests.sweep': 'Request search sweeps',
   running: 'Running',
   queued: 'Queued',
@@ -124,11 +125,12 @@ const KIND_TARGET: Partial<Record<Job['kind'], string>> = {
   'db.backup': 'The database',
   'usenet.layouts': 'Usenet post lists',
   'downloads.refresh': 'Download clients',
+  'downloads.held': 'Releases that wait before a download',
   'requests.sweep': 'Wanted requests',
 }
 
 /** A detect-now job from a moss that sends no subject: what its key (`series:<id>`, `file:<id>`, …) names. */
-const NOW_TARGET: Record<string, string> = { series: 'A series', season: 'A season', movie: 'A film', file: 'A file' }
+const NOW_TARGET: Record<string, string> = { series: 'A series', season: 'A season', movie: 'A movie', file: 'A file' }
 
 /** What a job runs on: the subject moss names (a title or a request), its library, "TMDB changes" for a provider
     job, what a kind without a library works through ("Enabled indexers"), else a removed library. */
@@ -155,10 +157,7 @@ export function elapsedSeconds(job: Job, now: Date): number {
   return Math.max(0, Math.round((end - new Date(jobStart(job)).getTime()) / 1000))
 }
 
-export function formatElapsed(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  return m ? `${m} m ${String(seconds % 60).padStart(2, '0')} s` : `${seconds} s`
-}
+export const formatElapsed = timeSpan
 
 const num = (n: number) => n.toLocaleString('en-GB')
 
@@ -174,18 +173,19 @@ export const isSearchCounts = (r: Job['progress'] | Job['result']): r is SearchR
 export const isSearchResult = (r: Job['progress'] | Job['result']): r is SearchResult =>
   isSearchCounts(r) && 'searches' in r
 
-/** What one search was for: "Season 1 pack", "S01E04", or "Film". */
+/** What one search was for: "Season 1 pack", "S01E04", or "Movie". */
 export function searchLabel(s: SearchRecord): string {
   const pad = (n: number | undefined) => String(n ?? 0).padStart(2, '0')
   if (s.kind === 'season') return s.season === 0 ? 'Specials pack' : `Season ${s.season ?? 0} pack`
   if (s.kind === 'episode') return `S${pad(s.season)}E${pad(s.episode)}`
-  return 'Film'
+  return 'Movie'
 }
 
 /** How one search ended, in words. */
 export function searchOutcome(s: SearchRecord): string {
   switch (s.outcome) {
     case 'grabbed': return s.release_title ? `Grabbed: ${s.release_title}` : 'Grabbed'
+    case 'held': return s.release_title ? `Waits before the download: ${s.release_title}` : 'Found, waits before the download'
     case 'no_results': return 'Not found'
     case 'nothing_accepted': return 'Nothing accepted'
     case 'grab_failed': return s.message ? `Grab failed: ${s.message}` : 'Grab failed'
@@ -214,7 +214,7 @@ export const KIND_ABOUT: Record<Job['kind'], string> = {
   'usenet-health': 'Checks that the articles of Usenet streams are still there',
   'download-client-redownload': 'Removes the files of a gone download client and searches again',
   export_strm: 'Writes a .strm file for every title, for other players',
-  segments: 'Finds intros, recaps and credits in new or changed episodes and films',
+  segments: 'Finds intros, recaps and credits in new or changed episodes and movies',
   'segments.now': 'Finds intros, recaps and credits in this title now',
   'segments.community': 'Fetches intro and credits times from the community databases',
   'tasks.prune': 'Deletes the history of old finished jobs',
@@ -223,6 +223,7 @@ export const KIND_ABOUT: Record<Job['kind'], string> = {
   'db.backup': 'Saves the daily copy of the database',
   'usenet.layouts': 'Keeps the Usenet post lists in step with the library',
   'downloads.refresh': 'Reads the download clients\' queues and imports finished downloads',
+  'downloads.held': 'Downloads the best waiting release of each item when its delay is over',
   'requests.sweep': 'Searches again for wanted requests not searched recently',
 }
 
@@ -244,7 +245,7 @@ export function resultSummary(job: Job): string | undefined {
       r.skipped > 0 && `${num(r.skipped)} skipped`, r.failed > 0 && `${num(r.failed)} failed`)
   }
   if (isSearchCounts(r)) {
-    const found = parts(r.grabbed > 0 && `${num(r.grabbed)} grabbed`, r.nothing_found > 0 && `${num(r.nothing_found)} not found`,
+    const found = parts(r.grabbed > 0 && `${num(r.grabbed)} grabbed`, r.held > 0 && `${num(r.held)} waiting before the download`, r.nothing_found > 0 && `${num(r.nothing_found)} not found`,
       r.failed > 0 && `${num(r.failed)} failed`)
     return found || (r.wanted === 0 ? 'Nothing was wanted' : `${num(r.searched)} searched, nothing grabbed`)
   }
@@ -264,7 +265,7 @@ export function resultSummary(job: Job): string | undefined {
       const read = x.indexers.filter((i) => i.outcome === 'read').length
       return parts(`${num(read)} of ${num(x.indexers.length)} indexers read`, count(x.new_items, 'new release'),
         x.matched > 0 && `${num(x.matched)} for wanted items`, `${num(x.grabbed)} grabbed`,
-        x.nothing_accepted > 0 && `${num(x.nothing_accepted)} nothing accepted`, x.failed > 0 && `${num(x.failed)} failed`)
+        x.held > 0 && `${num(x.held)} waiting before the download`, x.nothing_accepted > 0 && `${num(x.nothing_accepted)} nothing accepted`, x.failed > 0 && `${num(x.failed)} failed`)
     }
     case 'usenet-health': {
       const u = r as Schemas['UsenetHealthJobResult']
@@ -282,6 +283,45 @@ export function resultSummary(job: Job): string | undefined {
       if (e.state === 'error') return e.message || 'The export failed'
       return parts(`${count(e.written, 'file')} written`, `${count(e.removed, 'old file')} removed`,
         e.errors.length > 0 && `${num(e.errors.length)} failed`)
+    }
+    case 'tasks.prune': {
+      const p = r as Schemas['PruneJobResult']
+      if (p.jobs + p.tasks + p.log_lines === 0) return 'Nothing to delete'
+      return `Deleted ${parts(`${count(p.jobs, 'job')}`, `${count(p.tasks, 'task')}`, `${count(p.log_lines, 'log line')}`)}`
+    }
+    case 'metadata.sweep': {
+      const w = r as Schemas['TitleSweepJobResult']
+      return parts(w.refreshed > 0 && `${count(w.refreshed, 'title')} refreshed`, w.deleted > 0 && `${count(w.deleted, 'title')} deleted`,
+        w.failed > 0 && `${num(w.failed)} failed`) || 'No stored title data was stale'
+    }
+    case 'logs.purge': {
+      const l = r as Schemas['LogPurgeJobResult']
+      return parts(l.by_age > 0 && `${count(l.by_age, 'log line')} deleted for age`, l.by_size > 0 && `${count(l.by_size, 'log line')} deleted for size`,
+        l.issues > 0 && `${count(l.issues, 'resolved issue')} deleted`) || 'Nothing to delete'
+    }
+    case 'db.backup': {
+      const b = r as Schemas['SnapshotJobResult']
+      return parts(`Wrote ${b.path.split(/[\\/]/).pop()}`, b.removed > 0 && `${count(b.removed, 'old snapshot')} deleted`)
+    }
+    case 'usenet.layouts': {
+      const u = r as Schemas['PostListsJobResult']
+      return parts(`${count(u.kept, 'post list')} kept`, u.removed > 0 && `${num(u.removed)} removed`, u.adopted > 0 && `${num(u.adopted)} taken over`,
+        u.waiting > 0 && `${num(u.waiting)} waiting for their library`, u.partials > 0 && `${num(u.partials)} half-written removed`,
+        u.failed > 0 && `${num(u.failed)} failed`)
+    }
+    case 'downloads.refresh': {
+      const d = r as Schemas['DownloadRefreshJobResult']
+      return parts(`${count(d.checked, 'open download')} checked`, d.imported > 0 && `${num(d.imported)} imported`,
+        d.failed > 0 && `${num(d.failed)} failed`, d.lost > 0 && `${num(d.lost)} gone from their client`)
+    }
+    case 'downloads.held': {
+      const h = r as Schemas['HeldReleasesJobResult']
+      return parts(h.grabbed > 0 && `${num(h.grabbed)} sent to a download client`, h.failed > 0 && `${num(h.failed)} did not start and will be tried again`,
+        h.dropped > 0 && `${num(h.dropped)} no longer needed`, h.waiting > 0 && `${num(h.waiting)} still waiting`) || 'No release waits'
+    }
+    case 'requests.sweep': {
+      const s = r as Schemas['RequestSweepJobResult']
+      return s.searched === 0 ? 'No wanted request was due for a search' : parts(`${count(s.searched, 'request')} searched again`, `${num(s.grabbed)} grabbed`)
     }
     case 'segments':
     case 'segments.now':
@@ -346,7 +386,7 @@ export function progressView(job: Job): ProgressView | undefined {
   if (p && 'done' in p) return p.total > 0 ? { text: `${num(p.done)} of ${num(p.total)} matched`, bar: { done: p.done, total: p.total } } : { text: 'Matching metadata' }
   if (job.kind === 'scan' && t.total > 0) {
     const failed = t.failed > 0 ? ` · ${num(t.failed)} failed` : ''
-    return { text: `Probing · ${num(t.done)} of ${num(t.total)} done${failed}`, bar: { done: t.done, total: t.total } }
+    return { text: `Reading files · ${num(t.done)} of ${num(t.total)}${failed}`, bar: { done: t.done, total: t.total } }
   }
   if (job.kind === 'metadata' && t.total > 0) {
     return { text: `Matching metadata · ${num(t.done)} of ${num(t.total)} done`, bar: { done: t.done, total: t.total } }
@@ -358,12 +398,10 @@ export function progressView(job: Job): ProgressView | undefined {
   return undefined
 }
 
-/** How a priority reads. `requested` is what an admin asked for. */
+/** How a priority reads: a person asked for it, kownip started it by itself, or it waits until nothing else runs. */
 export const PRIORITY_LABEL: Record<Job['priority'], string> = {
-  requested: 'Requested',
-  normal: 'Normal',
-  background: 'Background',
-  idle: 'Idle',
+  requested: 'Asked for',
+  normal: 'Automatic',
+  background: 'Automatic',
+  idle: 'When idle',
 }
-/** Highest first, the order the queue view lists them in. */
-export const PRIORITIES: Job['priority'][] = ['requested', 'normal', 'background', 'idle']

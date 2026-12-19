@@ -8,7 +8,7 @@ import { History } from './pages/insights/History'
 import { Insights } from './pages/insights/Insights'
 import { Jobs } from './pages/Jobs'
 import { JobPage } from './pages/JobPage'
-import { Queue } from './pages/Queue'
+import { Activity } from './pages/activity/Activity'
 import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
 import { More } from './pages/More'
@@ -22,12 +22,14 @@ import { ScheduledJobs } from './pages/ScheduledJobs'
 import { Issues } from './pages/Issues'
 import { Logs } from './pages/Logs'
 import { Download } from './pages/Download'
+import { DownloadSettings } from './pages/DownloadSettings'
 import { DownloaderPage } from './pages/downloader/DownloaderPage'
 import { Requests } from './pages/Requests'
 import { RequestSettings } from './pages/RequestSettings'
+import { ReleaseRules } from './pages/ReleaseRules'
 import { Placeholder } from './pages/Placeholder'
 import {
-  ACCESS_KEYS_PATH, ISSUES_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUEST_SETTINGS_TABS, REQUESTS_SETTINGS, SECURITY_APPS, SECURITY_SIGNIN, SEGMENTS_PATH,
+  ACCESS_KEYS_PATH, ACTIVITY_PATH, ISSUES_PATH, LIBRARY_SETTINGS, PLAYBACK_PATH, PLAYBACK_SETTINGS, REQUESTS_SETTINGS, RULE_VIEWS, SECURITY_APPS, SECURITY_SIGNIN, SEGMENTS_PATH,
 } from './components/navItems'
 import { Navigate, libraryPath } from './router'
 
@@ -53,14 +55,15 @@ function PlaybackPage() {
   return <History />
 }
 
-/** The first tab of the release rules, where a link to a page that is gone (the release search) lands. */
-const RELEASE_RULES = `${REQUESTS_SETTINGS}/profiles`
+/** The first page of the release rules, where a link to a page that is gone (the release search) lands. */
+const RELEASE_RULES = '/requests/profiles'
+
+/** Where each tab of the release rules lives now. They were tabs of the Requests settings, and of a page of their own. */
+const RULE_MOVES: Record<string, string> = { profiles: RELEASE_RULES, formats: '/requests/formats', sizes: '/requests/quality' }
 
 /** Where each tab of the old Acquisition page lives now. */
 const ACQUISITION_MOVES: Record<string, string> = {
-  profiles: RELEASE_RULES,
-  formats: `${REQUESTS_SETTINGS}/formats`,
-  sizes: `${REQUESTS_SETTINGS}/sizes`,
+  ...RULE_MOVES,
   naming: '/library/settings/naming',
   indexers: '/download/indexers',
   clients: '/download/clients',
@@ -76,11 +79,19 @@ function FromAcquisition() {
 }
 
 /** The old Releases page and its pages (`/releases`, `/releases/sizes`, `/releases/settings/sizes`): the release search
-    is gone, and Profiles, Formats and Sizes are tabs of the Requests settings now. */
+    is gone, and the rules are pages of Requests now. */
 function FromReleases() {
   const last = (useParams()['*'] ?? '').split('/').filter(Boolean).pop()
-  const tab = REQUEST_SETTINGS_TABS.find((t) => t.id === last && t.id !== 'general')
-  return <Navigate to={tab ? `${REQUESTS_SETTINGS}/${tab.id}` : RELEASE_RULES} replace />
+  return <Navigate to={RULE_MOVES[last ?? ''] ?? RELEASE_RULES} replace />
+}
+
+/** The old tabs of the Requests settings: the rules are pages of Requests now, and General is the settings page. What
+    follows the tab and the query stay. */
+function FromRequestSettings() {
+  const [tab = '', ...rest] = (useParams()['*'] ?? '').split('/').filter(Boolean)
+  const { search } = useLocation()
+  const page = RULE_MOVES[tab]
+  return <Navigate to={`${page ? [page, ...rest].join('/') : REQUESTS_SETTINGS}${search}`} replace />
 }
 
 /** The old settings view of Download (`/download/settings/<tab>`): its tabs are pages of their own now. */
@@ -133,8 +144,9 @@ function FromDeveloper() {
 const ACQUISITION_ROUTES = (
   <>
     <Route path="requests" element={<Requests />} />
-    <Route path="requests/settings" element={<Navigate to={`${REQUESTS_SETTINGS}/general`} replace />} />
-    <Route path="requests/settings/:area" element={<RequestSettings />} />
+    {RULE_VIEWS.map((view) => <Route key={view.id} path={`requests/${view.id}`} element={<ReleaseRules view={view.id} />} />)}
+    <Route path="requests/settings" element={<RequestSettings />} />
+    <Route path="requests/settings/*" element={<FromRequestSettings />} />
     <Route path="releases/*" element={<FromReleases />} />
     <Route path="download" element={<Download />} />
     <Route path="download/history" element={<Download view="history" />} />
@@ -144,7 +156,7 @@ const ACQUISITION_ROUTES = (
     <Route path="download/clients/:id" element={<DownloaderPage />} />
     {/* The old page of every built-in client: each downloader has its own page under Clients now. */}
     <Route path="download/downloader" element={<Navigate to="/download/clients" replace />} />
-    <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
+    <Route path="download/settings" element={<DownloadSettings />} />
     <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
     <Route path="acquisition" element={<FromAcquisition />} />
   </>
@@ -178,16 +190,19 @@ export function AdminPages() {
           {/* A library's page is the app's; an old portal link goes there. */}
           <Route path="libraries/:id" element={<ToLibrary />} />
           <Route path="jobs" element={<Jobs />} />
+          <Route path="jobs/activity" element={<Activity />} />
           <Route path="jobs/scheduled" element={<ScheduledJobs />} />
           <Route path="jobs/settings" element={<JobsSettings />} />
           <Route path="jobs/:id" element={<JobPage />} />
-          <Route path="queue" element={<Queue />} />
+          {/* The task queue is the Activity page of Jobs now. */}
+          <Route path="queue" element={<MovedTo to={ACTIVITY_PATH} />} />
           <Route path="tasks/:id" element={<TaskPage />} />
           <Route path="settings" element={<Settings />} />
           {/* Sign-in is a tab of Security now; `/settings?area=signin` goes there from the Settings page. */}
           <Route path="settings/signin" element={<MovedTo to={SECURITY_SIGNIN} />} />
           <Route path="security" element={<MovedTo to={SECURITY_SIGNIN} />} />
           <Route path="security/:area" element={<Settings scope="security" />} />
+          <Route path="networking" element={<Settings scope="network" />} />
           <Route path="playback" element={<PlaybackPage />} />
           <Route path="playback/settings" element={<Navigate to={`${PLAYBACK_SETTINGS}/playback`} replace />} />
           <Route path="playback/settings/:area" element={<PlaybackSettings />} />

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Pill, Segmented, Tile } from '@kow/shared'
 import { useInsightsProblems, type RefusalGroup } from '../../api/queries/insights'
-import { BarList, LineChart } from '../../components/charts'
+import { BarList, CHART_COLOR, LineChart } from '../../components/charts'
 import { Rows } from '../../components/Rows'
 import { ISSUES_PATH } from '../../components/navItems'
 import { Link } from '../../router'
@@ -39,7 +39,7 @@ export function ProblemsTab({ filters, all }: TabProps) {
               <LineChart
                 label={`Issues reported and failed starts per ${per}`}
                 category={BUCKET_WORD[range.bucket]}
-                series={[{ id: 'reported', name: 'Issues reported', color: '1' }, { id: 'failed', name: 'Failed starts', color: '2' }]}
+                series={[{ id: 'reported', name: 'Issues reported', color: CHART_COLOR.reported }, { id: 'failed', name: 'Failed starts', color: CHART_COLOR.failed }]}
                 points={buckets.map((b) => ({ key: b.start, label: names.short(b.start), long: names.long(b.start), values: [b.reported, b.failed_starts] }))}
                 format={count}
                 tick={countTick}

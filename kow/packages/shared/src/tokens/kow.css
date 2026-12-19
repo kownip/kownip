@@ -39,12 +39,24 @@
      player's own white time */
   --debug-room: #6cc7e8;
   --debug-delta: #c9a2ff;
-  /* charts (admin Insights): a chart of one series draws in --accent. A chart that splits a figure in two (movies and
-     episodes, direct play and transcode) uses these two hues, in this order; the pair passes the dataviz palette checks
-     on the content surface (colour-blind separation, contrast). Text never takes them: they colour marks only. */
-  --chart-1: #338ced;
-  --chart-2: #e76624;
-  --chart-3: #34b98a;       /* the third part of a split in three (direct play, direct stream, transcode) */
+  /* Charts. A chart of one series, and a total, draws in --accent. Kinds of things take these six hues: the hue families
+     of the colour palettes (schemes.css), one step darker, so they sit with every accent. Any two of them can touch: all
+     pairs pass the dataviz palette checks (colour blindness, contrast) on the `data` surface. They do not change with the
+     colour palette. They colour marks only, never text, and never say good or bad: that is --positive, --warning and
+     --negative. Which hue means what: `CHART_COLOR` in admin/components/charts/chartColors.ts. */
+  --chart-1: #09846f;       /* teal */
+  --chart-2: #ae6408;       /* canyon */
+  --chart-3: #16a1e9;       /* ocean */
+  --chart-4: #7268cd;       /* nebula */
+  --chart-5: #65ac4b;       /* moss */
+  --chart-6: #c678b0;       /* blossom */
+  /* How much (the heatmap): the accent from a low to its full strength. An empty cell is --chart-track. */
+  --chart-scale-1: color-mix(in oklab, var(--accent) 42%, #111);
+  --chart-scale-2: color-mix(in oklab, var(--accent) 56%, #111);
+  --chart-scale-3: color-mix(in oklab, var(--accent) 70%, #111);
+  --chart-scale-4: color-mix(in oklab, var(--accent) 85%, #111);
+  --chart-scale-5: var(--accent);
+  --chart-track: rgba(255, 255, 255, 0.06);  /* the unfilled part of a meter, an empty heatmap cell */
   --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
   --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
@@ -69,6 +81,7 @@
   --surface-line: rgba(255, 255, 255, 0.12);   /* hairline border and row rule */
   --surface-faint: rgba(255, 255, 255, 0.06);  /* ghost gridlines; quieter than a border */
   --surface-edge: rgba(255, 255, 255, 0.26);   /* crisp 1px specular top edge */
+  --surface-data: rgba(22, 22, 23, 0.9);       /* the fill behind figures and charts: nearly opaque, so the backdrop only tints it */
 
   /* glass: the navigation-layer material only (header, side rail, menus, drawers, toasts):
      translucent fill, bright top edge, soft outline, blur */
@@ -150,6 +163,7 @@
   --dur-stagger: 30ms; /* the delay between items of a row that unfolds one by one (the title actions) */
   --dur-base: 220ms;   /* small movement, tips, toggles */
   --dur-slow: 380ms;   /* travelling pills, layout shifts */
+  --dur-swing: 260ms;  /* half a swing of a widget that wiggles in edit mode (with --ease-drift) */
   --dur-drift: 40s;    /* one slow pass of the sign-in posters along their strip; they go back and forth */
   --dur-morph: 700ms;  /* a picture travelling between two layouts: a card growing into a hero and back */
   --dur-wash: 900ms;   /* a colour change across the whole screen: the backdrop moving to a new scheme */
@@ -169,7 +183,7 @@
   --set-page-w: 1200px;             /* a settings page (.kow-set-page): its widest, centred on a wide screen */
   --admin-page-w: 1560px;           /* an admin page's body (SystemShell.css): its widest, centred on a wide screen */
   --title-list-w: 1440px;           /* a title page's season chips and episode rows: their widest, centred on a wide screen */
-  --title-top-w: 2200px;            /* a title page's top section (Back, breadcrumbs, hero text and buttons): its widest, centred; wider than the list */
+  --page-w: 2200px;                 /* the body of a client page: its widest, centred on a wide screen (HomePage.css, Shell.css); a library's own grid has no limit */
   --modal-w-form: 680px;            /* a centred form panel (Drawer variant="modal"): two columns of fields where they fit */
   --modal-w-form-nav: 880px;        /* a form panel with section tabs (FormSections) at the left */
   --modal-h-form-nav: 940px;        /* its fixed height (up to the window), so a choice in it never resizes it */
@@ -198,13 +212,18 @@
   /* One pixel of a poster card, which grows with the window: 1px up to a 1600x900 window, then the smaller of
      width / 1600 and height / 900, at most 2px. A card's size is written as a count of it (cardSize.ts has the same rule). */
   --card-px: clamp(1px, min(100vw / 1600, 100vh / 900), 2px);
-  --page-x-wide: clamp(24px, 3vw, 96px); /* a page's side margin on an ultrawide screen (21:9 and wider; .hm's --page-x) */
+  --page-x-wide: clamp(24px, 3vw, 96px); /* a page's least side margin on an ultrawide screen (21:9 and wider; .hm's --page-edge) */
+  --row-fade: 96px;          /* a row of cards runs this far past a body narrower than the window, and fades out over it */
   --row-h: 64px;             /* table row */
   --row-h-dense: 48px;       /* a one-line table row (the Download page's queue, history and blocklist) */
   --head-h: 48px;            /* table header row */
-  --chart-h: 200px;          /* the plot of a chart (columns, lines) in an Insights panel */
-  --chart-bar-h: 8px;        /* a thin bar beside a figure (Insights' ranked lists) */
+  --chart-h: 200px;          /* the plot of a chart (columns, lines) on a page */
+  --chart-h-min: 72px;       /* the smallest plot of a compact chart, which fills the height it is given (a widget) */
+  --widget-row: 160px;       /* one row of the Dashboard: the height of a Small widget; a Large one is two rows and the gap */
+  --chart-bar-h: 6px;        /* a thin bar: a ranked list's, a meter's, a job's progress */
+  --chart-bar-h-dense: 4px;  /* the same in a dense row (the phone's Downloads sheet) */
   --chart-tip-w: 240px;      /* the widest a chart's tooltip grows */
+  --chart-line-w: 2px;       /* the line of a line chart, and its key in a legend or tooltip */
   --chart-gap: 2px;          /* the gap between two touching marks (stacked parts, heatmap cells): the surface shows through */
   --chart-key: 10px;         /* a series swatch in a legend, a line key in a tooltip */
   --radius-mark: 4px;        /* the rounded end of a data mark (a column's top, a heatmap cell, a swatch) */

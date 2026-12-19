@@ -5,7 +5,7 @@ import {
 import { isProviderOff, useDeleteClient, useOidcClients, useProviderOn, useRotateKey, type OIDCClient } from '../api/queries/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
-import { SECURITY_SIGNIN } from '../components/navItems'
+import { PUBLIC_URL_LINK } from './signInProvidersModel'
 import { Link } from '../router'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { AppDrawer } from './AppDrawer'
@@ -29,7 +29,7 @@ function ProviderOff() {
     <Panel title="Signing in to other apps is off" className="apps-off">
       <p>kownip can sign people in to other apps only when the public URL of this server uses https, or is localhost.</p>
       <p>
-        Set the public URL on the <Link to={SECURITY_SIGNIN}>Sign-in</Link> tab. The change applies at once, and this tab
+        Set the public URL on the <Link to={PUBLIC_URL_LINK}>Networking</Link> page. The change applies at once, and this tab
         then lists your apps.
       </p>
     </Panel>

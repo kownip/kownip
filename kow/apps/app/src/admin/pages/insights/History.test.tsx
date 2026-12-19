@@ -70,7 +70,7 @@ const play = (id: string, over: Partial<S['InsightsHistory']['items'][number]> =
   started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T21:00:00Z', ended_at: '2026-12-13T22:00:00Z', watch_ms: 5_400_000, completed: true, bytes: 1000, ...over,
 })
 
-const historyBody = (items: S['InsightsHistory']['items'], next: string | null = null): S['InsightsHistory'] => ({ range: range(), items, next_cursor: next })
+const historyBody = (items: S['InsightsHistory']['items'], total = items.length): S['InsightsHistory'] => ({ range: range(), items, next_cursor: null, total })
 
 const table = () => screen.findByRole('table', { name: 'Playback sessions, newest first' })
 
@@ -137,9 +137,9 @@ test('an episode links to its show page in the app, and the client shows its bra
   expect(within(rows[2]!).queryByRole('link', { name: /S01E03/ })).toBeNull()
 })
 
-test('a filter goes into the request and the cursor pages forward and back', async () => {
+test('a filter goes into the request and the pages go forward and back', async () => {
   const asked = stub({
-    '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('cursor') === 'c1' ? historyBody([play('z', { user_name: 'Zed' })]) : historyBody([play('a')], 'c1')),
+    '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('offset') === '50' ? historyBody([play('z', { user_name: 'Zed' })], 51) : historyBody([play('a')], 51)),
   })
   renderAt('/playback?method=transcode&result=failed&client=Safari&user=u1&library=l1')
   await table()
@@ -150,15 +150,16 @@ test('a filter goes into the request and the cursor pages forward and back', asy
   expect(first.searchParams.get('client_name')).toBe('Safari')
   expect(first.searchParams.get('user_id')).toBe('u1')
   expect(first.searchParams.get('library_id')).toBe('l1')
-  expect(first.searchParams.get('cursor')).toBeNull()
-  expect(screen.getByText('Page 1')).toBeInTheDocument()
+  expect(first.searchParams.get('offset')).toBe('0')
+  expect(screen.getByText('51 sessions')).toBeInTheDocument()
+  expect(screen.getByText('Page 1 of 2')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: /Next/ }))
   expect(await screen.findByText('Zed')).toBeInTheDocument()
-  expect(screen.getByText('Page 2')).toBeInTheDocument()
-  expect(asked.filter((u) => u.pathname.endsWith('/history')).at(-1)!.searchParams.get('cursor')).toBe('c1')
+  expect(screen.getByText('Page 2 of 2')).toBeInTheDocument()
+  expect(asked.filter((u) => u.pathname.endsWith('/history')).at(-1)!.searchParams.get('offset')).toBe('50')
   fireEvent.click(screen.getByRole('button', { name: /Previous/ }))
-  await waitFor(() => expect(screen.getByText('Page 1')).toBeInTheDocument())
-  expect(await screen.findByRole('link', { name: 'Ada' })).toBeInTheDocument()
+  await waitFor(() => expect(screen.getByText('Page 1 of 2')).toBeInTheDocument())
+  expect(await screen.findAllByRole('link', { name: 'Ada' })).toHaveLength(2)
 })
 
 test('Reset clears the range and the history filters, and an empty answer says why', async () => {

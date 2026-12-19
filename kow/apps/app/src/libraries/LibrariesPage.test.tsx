@@ -33,4 +33,6 @@ test.each(['/library', '/library?scope=local'])('%s opens with every shelf folde
   expect(await screen.findByRole('button', { name: 'Show Films' })).toHaveAttribute('aria-expanded', 'false')
   expect(screen.getByRole('button', { name: 'Show Anime' })).toHaveAttribute('aria-expanded', 'false')
   expect(screen.queryByRole('button', { name: /^Hide / })).toBeNull()
+  // The list of libraries keeps the page's widest body; only one library's grid is wider.
+  expect(document.querySelector('.canvas > .page')).not.toHaveAttribute('data-wide')
 })

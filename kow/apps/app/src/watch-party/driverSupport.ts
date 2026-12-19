@@ -39,7 +39,13 @@ export class Average {
 export const EVENTS = [
   'play', 'pause', 'seeking', 'seeked', 'canplay', 'playing', 'waiting',
   'loadeddata', 'loadstart', 'emptied', 'error', 'progress',
+  'webkitendfullscreen', // Safari's own full-screen player (iPhone) closed
 ] as const
+
+/** True while the element is in Safari's own full-screen player (iPhone: `webkitEnterFullscreen`), where the person has
+    only Apple's controls. */
+export const nativeFullscreen = (el: HTMLVideoElement): boolean =>
+  (el as HTMLVideoElement & { webkitDisplayingFullscreen?: boolean }).webkitDisplayingFullscreen === true
 
 // Some players (TV browsers) keep their own playback rate. Tried once per element, before the rate is needed.
 export function takesRate(el: HTMLVideoElement): boolean {

@@ -11,9 +11,10 @@ export const rowsPerPage = (size: PageSize) => (size === 'all' ? undefined : siz
 /** The page size a table starts with, and a setter. Kept while the page is open, like the other tables' sizes. */
 export const usePageSize = (initial: PageSize) => useState<PageSize>(initial)
 
-/** The "50 per page" menu beside a pager: `noun` names the rows (`Downloads per page`). */
-export function PageSizeMenu({ noun, size, onChange }: { noun: string; size: PageSize; onChange: (size: PageSize) => void }) {
-  const items: MenuEntry[] = PAGE_SIZES.map((each) => ({
+/** The "50 per page" menu beside a pager: `noun` names the rows (`Downloads per page`), `sizes` the choices (a list the
+    server pages has no Unlimited). */
+export function PageSizeMenu<S extends number | 'all' = PageSize>({ noun, size, sizes, onChange }: { noun: string; size: S; sizes?: readonly S[]; onChange: (size: S) => void }) {
+  const items: MenuEntry[] = (sizes ?? PAGE_SIZES as readonly (number | 'all')[] as readonly S[]).map((each) => ({
     label: each === 'all' ? 'Unlimited' : `${each} per page`,
     checked: each === size,
     onSelect: () => onChange(each),

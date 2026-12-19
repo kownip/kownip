@@ -111,7 +111,7 @@ export interface EpisodeLabel { main: string; absolute?: number; sub?: string }
 
 export function episodeLabel(target: Grab['target']): EpisodeLabel | null {
   if (!target) return null
-  if (target.kind === 'movie') return { main: 'Film' }
+  if (target.kind === 'movie') return { main: 'Movie' }
   const episodes = [...(target.episodes ?? [])].sort((a, b) => a.number - b.number)
   const season = target.season
   if (episodes.length === 0) return season != null ? { main: `Season ${season}` } : null

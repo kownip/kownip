@@ -14,7 +14,8 @@ export const readSize = (): CardSize => readStored(CARD_SIZE)
 export const useCardSize = (): CardSize => useStored(CARD_SIZE)[0]
 export const saveSize = (size: CardSize) => writeStored(CARD_SIZE, size)
 
-const SCALE: Record<CardSize, number> = { compact: 0.8, medium: 1, large: 1.4, 'x-large': 1.8 }
+/** How much the chosen size enlarges a poster: `--cs` in CSS (HomePage.css, LibraryPage.css). */
+export const SIZE_SCALE: Record<CardSize, number> = { compact: 0.8, medium: 1, large: 1.4, 'x-large': 1.8 }
 
 /** How much the window enlarges a card: 1 up to a 1600x900 window, then the smaller of width / 1600 and height / 900,
     at most 2. It is `--card-px` in kow.css, as a number. */
@@ -43,6 +44,7 @@ export function installHeroScale() {
   window.addEventListener('resize', set)
 }
 
-/** How wide a Home card is drawn, in CSS pixels (the `grid-auto-columns` of `.hm-row` in HomePage.css). The phone layout
+/** How wide a Home card or a library's poster is drawn, in CSS pixels (the `grid-auto-columns` of `.hm-row` in
+    HomePage.css, the columns of `.lp-grid` in LibraryPage.css). The phone layout
     is narrower than 1600px, so its scale is always 1. */
-export const cardCssWidth = (size: CardSize, wide: boolean, phone: boolean, scale = 1) => (wide ? (phone ? 252 : 300) : phone ? 138 : 168) * SCALE[size] * scale
+export const cardCssWidth = (size: CardSize, wide: boolean, phone: boolean, scale = 1) => (wide ? (phone ? 252 : 300) : phone ? 138 : 168) * SIZE_SCALE[size] * scale

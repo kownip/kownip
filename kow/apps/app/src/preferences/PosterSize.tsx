@@ -3,7 +3,7 @@ import { CARD_SIZE, CARD_SIZES, type CardSize } from '../cardSize'
 
 const LABELS: Record<CardSize, string> = { compact: 'Compact', medium: 'Medium', large: 'Large', 'x-large': 'X-Large' }
 
-/** The poster size on Home. It follows the user to other devices. */
+/** The poster size on Home and in a library. It follows the user to other devices. */
 export function PosterSize() {
   const [size, setSize] = useStored(CARD_SIZE)
   return (

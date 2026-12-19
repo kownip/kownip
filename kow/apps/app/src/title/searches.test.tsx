@@ -2,7 +2,7 @@ import { type ReactNode } from 'react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { searchTiming, useTitleSearch } from './searches'
+import { episodeOutcome, jobOutcome, searchTiming, useTitleSearch } from './searches'
 import { acquisitionClient } from '../testAcquisition'
 
 const toast = vi.fn()
@@ -57,4 +57,14 @@ test('a search started again after its reads failed follows the same job to its 
   await act(() => result.current('movie', 'm1'))
   await waitFor(() => expect(outcomes()).toHaveLength(1))
   expect(showError).toHaveBeenCalledTimes(1)
+})
+
+test('a release that waits before its download is said so, with its name and its time', () => {
+  const until = '2026-12-18T14:05:00Z'
+  const time = new Date(until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+  const result = { ...done, grabbed: 0, held: 1, searches: [{ kind: 'movie', id: 'm1', outcome: 'held', release_title: 'Dune.2021', held_until: until }] }
+  const ended = (over: object) => job('completed', { result: { ...result, ...over } }) as unknown as Parameters<typeof jobOutcome>[0]
+  expect(jobOutcome(ended({}), 'movie')).toBe(`Search done: found Dune.2021. It waits until ${time} before it is downloaded.`)
+  expect(jobOutcome(ended({ grabbed: 2 }), 'series')).toBe('Search done: 2 grabbed, 0 with nothing found, 1 waiting before the download')
+  expect(episodeOutcome({ outcome: 'held', held_until: until, reasons: [], releases_found: 1, indexers_asked: 1 })).toBe(`Found a release. It waits until ${time} before it is downloaded.`)
 })

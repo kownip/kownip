@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { ApiError, NetworkError, recentFailures, requestInfo, requestWithStatus } from './request'
-import { describeError, tooManyAttemptsText, waitText } from './errors'
+import { copyText, describeError, tooManyAttemptsText, waitText } from './errors'
 import { readEventStream } from './sse'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -86,4 +86,18 @@ test('tooManyAttemptsText reads Retry-After, or says shortly without it', () => 
   expect(tooManyAttemptsText(30)).toBe('Too many attempts. Try again in 30 seconds.')
   expect(tooManyAttemptsText(900)).toBe('Too many attempts. Try again in 15 minutes.')
   expect(tooManyAttemptsText()).toBe('Too many attempts. Try again shortly.')
+})
+
+test('without the clipboard of a secure page the text is copied inside the open dialog, and the focus comes back', async () => {
+  document.body.innerHTML = '<dialog open><button>Copy</button></dialog>'
+  const button = document.querySelector('button')!
+  button.focus()
+  // outside the dialog it would be inert, and the browser would copy nothing
+  const copy = vi.fn(() => document.querySelector<HTMLTextAreaElement>('dialog textarea')?.value === 'the text')
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: copy })
+  expect(await copyText('the text')).toBe(true)
+  expect(button).toHaveFocus()
+  expect(document.querySelector('textarea')).toBeNull()
+  Reflect.deleteProperty(document, 'execCommand')
+  document.body.innerHTML = ''
 })

@@ -47,6 +47,7 @@ vi.mock('../queries/titleCalls', () => ({
   loadSeries: vi.fn(async () => ({ title: 'Show' })),
   loadEpisode: vi.fn(async () => ({ id: 'e1', series_id: 's1', season_id: 'z1', season_number: 1, number: 1, title: 'One', files: [] })),
   loadSeriesEpisodes: vi.fn(async () => ({ seasons: [], items: [] })),
+  loadTitle: vi.fn(async () => ({ kind: 'movie', movie: { id: 'm1', title: 'Film', files: [] } })),
 }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
@@ -762,13 +763,23 @@ describe('PlayerHost', () => {
     Object.defineProperty(navigator, 'mediaSession', { configurable: true, value: session })
     vi.stubGlobal('MediaMetadata', class { constructor(init: object) { Object.assign(this, init) } })
     try {
+      vi.mocked(loadFiles).mockResolvedValue({ kind: 'episode', files: [] } as never)
+      vi.mocked(loadEpisode).mockResolvedValueOnce({ id: 'e1', series_id: 's1', season_id: 'z1', season_number: 1, number: 1, title: 'Pilot', files: [], thumb_url: '/images/episodes/e1/thumb', still_url: '/images/series/s1/episodes/1/1/still' } as never)
       await open('/watch/e1?title=Pilot&sub=Show%20%C2%B7%20S1%20E1')
       expect(session.metadata).toMatchObject({ title: 'Pilot', artist: 'Show · S1 E1' })
       expect(document.title).toBe('Pilot · Show · S1 E1')
+      // The AirPlay picker and the lock screen show the episode's still, not the site's icon.
+      await advance(0)
+      expect((session.metadata as { artwork: { src: string }[] }).artwork.map((a) => a.src.replace(/[?&]w=\d+$/, ''))).toEqual([
+        expect.stringMatching(/\/images\/series\/s1\/episodes\/1\/1\/still$/), expect.stringMatching(/\/images\/series\/s1\/backdrop$/), expect.stringMatching(/\/images\/series\/s1\/poster$/),
+      ])
       cleanup()
       expect(session.metadata).toBeNull()
       expect(document.title).toBe('kownip')
-    } finally { delete (navigator as unknown as { mediaSession?: unknown }).mediaSession }
+    } finally {
+      delete (navigator as unknown as { mediaSession?: unknown }).mediaSession
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+    }
   })
 
   describe('the cast button', () => {
@@ -784,6 +795,21 @@ describe('PlayerHost', () => {
       await opened()
       expect(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: 'Cast' })).toBeInTheDocument()
       expect(within(root().querySelector<HTMLElement>('.pl-foot')!).queryByRole('button', { name: /^Cast/ })).toBeNull()
+    })
+
+    it('opens the Watch Party panel of a room with suggestions, and adding one says so', async () => {
+      const watchParty = makeWatchParty({
+        room: makeRoom({ item_id: 'm1', suggested: [{ item_id: 's1', reason: 'next_episode' }] }),
+        memberId: 'u1:d1',
+        members: [makeMember()],
+      })
+      watchParty.send = vi.fn()
+      await opened('/watch/m1?title=Movie', watchParty)
+      fireEvent.click(within(root().querySelector<HTMLElement>('.pl-head')!).getByRole('button', { name: /^Watch Party/ }))
+      await advance(400)
+      fireEvent.click(screen.getByRole('button', { name: /^Add .* to the queue$/ }))
+      expect(watchParty.send).toHaveBeenCalledWith({ t: 'queue_add', item_id: 's1', at: 'end' })
+      expect(screen.getByText('Added to the queue')).toBeInTheDocument()
     })
 
     it('on desktop stays in the top row to the right of the Watch Party pill', async () => {
@@ -1232,7 +1258,7 @@ describe('a file whose source is not available', () => {
   it('names no download client or engine on a server without acquisition', async () => {
     vi.mocked(requestPlayback).mockRejectedValue(unavailable('provider_removed'))
     await open(undefined, null, null, [], false)
-    expect(screen.getByText('This film streams on demand, which is turned off on this server.')).toBeInTheDocument()
+    expect(screen.getByText('This movie streams on demand, which is turned off on this server.')).toBeInTheDocument()
   })
   it("shows moss's message for a reason it does not know", async () => {
     vi.mocked(requestPlayback).mockRejectedValue(unavailable('disk_on_fire', 'The source disk is on fire.'))

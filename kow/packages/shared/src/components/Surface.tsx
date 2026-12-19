@@ -2,14 +2,14 @@ import type { ElementType, HTMLAttributes, ReactNode } from 'react'
 import type { ContentRole } from '../materials/materials'
 import './Surface.css'
 
-/** The content roles Surface accepts: `panel` and `tile` are the quiet surfaces, `pending` is the
-    dashed "not available yet" look, and `well` is a nested row one step darker than its parent. */
+/** The content roles Surface accepts: `panel` and `tile` are the quiet surfaces, `data` is the calm
+    one behind figures and charts, `pending` is the dashed "not available yet" look, and `well` is a nested row one step darker than its parent. */
 export type SurfaceVariant = ContentRole
 
 export interface SurfaceProps extends HTMLAttributes<HTMLElement> {
   /** Element to render. Defaults to a div. */
   as?: ElementType
-  /** The content material role: `panel` (16px radius), `tile` (12px), `pending` (dashed) or `well`. */
+  /** The content material role: `panel` (16px radius), `tile` (12px), `data`, `pending` (dashed) or `well`. */
   variant?: SurfaceVariant
   children?: ReactNode
 }

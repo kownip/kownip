@@ -340,7 +340,7 @@ test('the toolbar has one live region for the selection and announces clearing i
   // The visible count is a label, not a second announcement of the same change.
   expect(within(toolbar).getByText('3 selected')).not.toHaveAttribute('aria-live')
 
-  fireEvent.click(within(toolbar).getByRole('button', { name: 'Clear selection' }))
+  fireEvent.click(within(toolbar).getByRole('button', { name: 'Leave select mode' }))
   expect(toolbar.querySelectorAll('[aria-live]')).toHaveLength(1)
   expect(toolbar.querySelector('[aria-live]')).toHaveTextContent('Selection cleared')
   expect(within(toolbar).queryByText('3 selected')).toBeNull()

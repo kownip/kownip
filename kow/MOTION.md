@@ -17,7 +17,8 @@ Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow
    `top`, `left`, except where a component already does (grid columns in `AppShell`, pill width in
    `Tabs` and the Watch Party header pill; the Home search panel eases its width, result height and poster size through registered custom properties).
 5. Motion marks change: something arriving, leaving, moving or being toggled. Nothing animates at
-   rest, except the swipe preview in Preferences (`SwipeDemo`): it repeats in view, and has a pause button. Hover must not restyle, only expand (see `Magnifier`).
+   rest, except in two places. The swipe preview in Preferences (`SwipeDemo`) repeats in view, and has a pause button. The
+   widgets of the Dashboard wiggle in edit mode, which says that they can be moved (see Wiggle). Hover must not restyle, only expand (see `Magnifier`).
 
 ## Tokens
 
@@ -37,6 +38,7 @@ Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow
 | `--dur-base` | 220ms | Small movement, tooltips, toggles |
 | `--dur-slow` | 380ms | Pills and layout shifts that travel a distance |
 | `--dur-morph` | 700ms | A picture travelling between two layouts (a card growing into the title hero, and back), with `--ease-in-out` |
+| `--dur-swing` | 260ms | Half a swing of a widget that wiggles in edit mode, with `--ease-drift` |
 | `--dur-loop` | 1100ms | One turn of a loading indicator that repeats while something is awaited, with `--ease-in-out` so it surges and settles instead of spinning at one speed |
 | `--dur-loop-slow` | 1800ms | One pass of a slow sweep across a progress bar (the highlight on a running job), with `--ease-in-out` |
 | `--dur-instant` | 70ms | A hover box clearing before something else moves (the side rail, after a click on the tab under the pointer) |
@@ -57,9 +59,36 @@ put a Bézier fallback on the line before it.
 - Scaling in response to the pointer → `--ease-elastic`.
 - Colour and opacity only → `--ease-soft` at `--dur-fast`. No overshoot on colour: it can't
   overshoot visibly and looks like a flicker.
+- A chart that arrives (`Charts.css`): the columns grow from the baseline (`--dur-slow`, `--ease-out`), lines, bars and cells fade
+  in. It runs once, when the chart appears; new figures in a chart on screen do not move. The column under the pointer gets a
+  wash behind it and keeps its colour.
+- Turning a page of a table (`DataTable`): the new rows slide in from the side the page lies on; the pressed arrow is
+  squeezed and its chevron pushed that way, and both spring back (`Pagination.css`).
 - Keep overshoot to roughly 10% past the target (scale 1 → 1.1 at most for UI). More reads as a toy.
 - Pointer-tracking motion (scrub, drag) has no transition while the pointer is down; the
   transition returns on release.
+
+## Wiggle
+
+Only the edit mode of the Dashboard has it (`Dashboard.css`, `useWiggle.ts`). The corner of every widget moves 1.3px to each side, so
+the angle gets smaller as the widget gets larger: 0.5 degrees for one cell, much less for a full row. Each widget has its own phase
+and pace. Only `rotate` moves, on the content and the veil over it; the buttons stay still. It is paused while a widget is
+dragged or resized, while a menu or a dialog is open, and for widgets off the screen. A held widget is straight. Done and Cancel end it,
+and under reduced motion there is none. Do not use it anywhere else.
+
+## Springs in a script
+
+A thing that is pushed or let go while it moves needs its speed, and a CSS curve has none. `packages/shared/src/motion/spring.ts`
+makes those movements. It writes a `translate` (or a `clip-path`) with the Web Animations API, so the browser runs it without a
+layout. Do not write another spring, and do not add a library for one.
+
+| `SPRING` | Response, damping | Use for |
+|---|---|---|
+| `travel` | 0.42 s, 0.88 | A thing that makes room for another one (the widgets of the Dashboard) |
+| `settle` | 0.36 s, 0.8 | A thing that was let go |
+
+`glide(el, { from, speed, spring, frame })` lets an element glide to its place. To interrupt it, give what `glideAt(el)` says to the
+next `glide`: it goes on from where it is, as fast as it moves. Under reduced motion the element is in its place at once.
 
 ## Reduced motion
 

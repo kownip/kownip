@@ -7,6 +7,10 @@ const emptyDashboard: components['schemas']['Dashboard'] = {
   libraries: [], library_counts: [], jobs: { running: 0, queued: 0, paused: 0, recent: [] }, activity: { dropped: 0, recent: [] },
 }
 
+const emptyQueue: components['schemas']['Queue'] = {
+  work: [], lanes: [], pending: { idle: 0, background: 0, normal: 0, requested: 0 }, running: 0, running_tasks: [], next: [], finished: [],
+}
+
 /** What a fake moss answers when a test does not care about the data. A page draws what arrives, so an answer that is
     not a list (the dashboard, the job queue, the naming settings) has its own empty shape. */
 export function emptyAnswer(url: string): unknown {
@@ -22,7 +26,7 @@ export function emptyAnswer(url: string): unknown {
     if (url.includes('/insights/playback')) return { range, summary: { plays: 0, movie_plays: 0, episode_plays: 0, watch_ms: 0, completed: 0, peak_streams: 0, peak_at: null }, series: [], hours: Array(168).fill(0), peaks: [] }
     if (url.includes('/insights/bandwidth')) return { range, summary: { bytes: 0, daily_avg_bytes: 0, peak_bytes_per_s: 0, peak_day: null }, days: [], users: [] }
   }
-  if (url.includes('/api/v1/admin/queue')) return { lanes: [], pending: {}, running: 0 }
+  if (url.includes('/api/v1/admin/queue')) return emptyQueue
   if (url.includes('/api/v1/admin/naming')) return { tokens: { movie_file: [], movie_folder: [], episode_file: [], series_folder: [], season_folder: [] } }
   // A request list counts every match, past its limit.
   if (url.includes('/api/v1/requests')) return { items: [], total: 0 }

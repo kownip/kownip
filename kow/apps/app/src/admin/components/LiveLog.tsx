@@ -1,13 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
-import { CloseIcon, Panel } from '@kow/shared'
+import { CloseIcon, Panel, Select } from '@kow/shared'
 import { useLogStream, type LogStreamStatus, type LogTarget, type LiveLine } from '../api/queries/logStream'
 import { hms } from '../pages/librariesModel'
+import { taskKindName } from '../pages/taskWords'
 import './LiveLog.css'
 
 const LEVEL_WORD: Record<string, string> = { debug: 'Debug', info: 'Info', warn: 'Warn', error: 'Error' }
 const RANK: Record<string, number> = { debug: 0, info: 1, warn: 2, error: 3 }
 const LEVELS = ['debug', 'info', 'warn', 'error'] as const
 export type LogLevel = (typeof LEVELS)[number]
+
+/** The lowest level the log shows, as its filter says it. */
+const andUp = (level: LogLevel) => `${LEVEL_WORD[level]} and up`
 
 const fieldText = (v: unknown): string => (typeof v === 'string' ? v : JSON.stringify(v))
 
@@ -26,7 +30,7 @@ function Line({ line, showTask }: { line: LiveLine; showTask: boolean }) {
       <time dateTime={line.time}>{line.time ? hms(new Date(line.time)) : ''}</time>
       <span className="lvl">{LEVEL_WORD[line.level] ?? line.level}</span>
       <span className="msg">
-        {showTask && line.kind && <span className="task">{line.kind} {line.key}</span>}
+        {showTask && line.kind && <><span className="task">{taskKindName(line.kind)}</span>{' '}</>}
         {line.message}
         {fields.length > 0 && (
           <span className="fields">
@@ -50,10 +54,13 @@ export function LiveLogPanel({
   retryMs,
   scope,
   flat = false,
+  bare = false,
 }: {
   title: string
   /** A plain titled section instead of a panel, for pages that keep their content off cards. */
   flat?: boolean
+  /** The log alone, for a place that has its own heading and box. */
+  bare?: boolean
   target: LogTarget
   onClose?: () => void
   retryMs?: readonly number[]
@@ -79,12 +86,12 @@ export function LiveLogPanel({
       <div className="live-log-bar">
         {scope ? <strong className="live-log-scope" aria-live="polite">{scope.label}</strong> : statusLabel}
         {scope?.onShowAll && <button type="button" className="btn" onClick={scope.onShowAll}>{scope.showAllLabel ?? 'Show all task logs'}</button>}
-        <label>
-          <span className="sr">Lowest level</span>
-          <select aria-label="Lowest level" value={level} onChange={(e) => setLevel(e.target.value as LogLevel)}>
-            {LEVELS.map((l) => <option key={l} value={l}>{LEVEL_WORD[l]} and up</option>)}
-          </select>
-        </label>
+        <Select
+          name="Lowest level"
+          hideName
+          value={andUp(level)}
+          items={LEVELS.map((l) => ({ label: andUp(l), checked: l === level, onSelect: () => setLevel(l) }))}
+        />
         <button type="button" className="btn" onClick={() => setCleared(stream.lines.at(-1)?.n ?? -1)}>Clear</button>
         {onClose && (
           <button type="button" className="icon-btn" aria-label="Close live log" onClick={onClose}><CloseIcon /></button>
@@ -108,6 +115,7 @@ export function LiveLogPanel({
       )}
     </>
   )
+  if (bare) return <div className="live-log">{body}</div>
   return flat ? (
     <section className="live-log job-section" aria-label={title}>
       {scope ? <div className="live-log-heading"><h2>{title}</h2>{statusLabel}</div> : <h2>{title}</h2>}

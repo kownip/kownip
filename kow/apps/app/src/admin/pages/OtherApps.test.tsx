@@ -96,15 +96,13 @@ beforeEach(() => {
       settings = settings.map((s) => (s.key in body ? { ...s, value: body[s.key] ?? undefined, source: body[s.key] === null ? 'default' : 'stored' } : s))
       return json(200, { items: settings })
     }
+    // The schedule list holds only timed work. The NFS export, the mount and the Jellyfin listener are services.
     if (path === '/api/v1/admin/schedules') {
-      const manual = { scope: 'server', schedule: 'manual', cadence_s: null, last_run: null, next_run: null, runs_as_task: false }
       return json(200, { items: [
         { id: 'export.strm', label: '.strm export', scope: 'server', schedule: '1h0m0s', cadence_s: 3600, last_run: new Date(Date.now() - 2 * 60_000).toISOString(), next_run: null, runs_as_task: false, status: strmStatus },
-        { id: 'export.nfs', label: 'NFS export', ...manual, listener: nfsListener },
-        { id: 'export.mount', label: 'Library mount', ...manual, mount: mountStatus },
-        { id: 'export.jellyfin', label: 'Jellyfin apps', ...manual, listener: jellyfinListener },
       ] })
     }
+    if (path === '/api/v1/admin/services') return json(200, { nfs: nfsListener, mount: mountStatus, jellyfin: jellyfinListener })
     if (path === '/api/v1/admin/exports/strm/rebuild' && method === 'POST') return rebuildAnswer()
     return json(404, {})
   }))
@@ -319,4 +317,16 @@ test('a taken Jellyfin port shows why, and a server on 127.0.0.1 says other devi
   expect(await within(rowNamed('Jellyfin apps')).findByText('Not listening')).toBeTruthy()
   expect(within(rowNamed('Jellyfin apps')).getByText('Cannot listen on 127.0.0.1:8096: address in use.')).toBeTruthy()
   expect(screen.getByText(/listens only on this computer/)).toBeTruthy()
+})
+
+/* Services */
+
+test('the mount, NFS and Jellyfin states come from the services route, not the schedule list', async () => {
+  withSetting('KOWNIP_EXPORT_NFS_ENABLED', 'true')
+  nfsListener = { listening: true, port: 11111, error: null }
+  mountStatus = { state: 'mounted', path: '/mnt/kownip', since: new Date(Date.now() - 60_000).toISOString(), error: null, note: null, last_error: null, last_error_at: null }
+  renderAt('/library/settings/sharing')
+  expect(await screen.findByText('Mounted')).toBeTruthy()
+  expect(await within(rowNamed('NFS export')).findByText('Listening on port 11111')).toBeTruthy()
+  expect(sent('GET /api/v1/admin/services').length).toBeGreaterThan(0)
 })

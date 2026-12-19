@@ -5,12 +5,12 @@
 .logs-page .logs-status dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px 28px; margin: 0; }
 .logs-page .logs-status dt { color: var(--faint); font-size: var(--fs-sm); }
 .logs-page .logs-status dd { margin: 2px 0 0; color: var(--text); font-size: var(--fs-md); overflow-wrap: anywhere; }
-.logs-page .logs-find { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 4px 0 16px; }
+.logs-page .logs-find { display: flex; flex-wrap: wrap; align-items: end; gap: 12px; margin: 16px 0; }
 .logs-page .logs-find label { display: grid; gap: 4px; flex: 1 1 200px; min-width: 0; color: var(--faint); font-size: var(--fs-sm); }
 .logs-page .logs-find-actions { display: flex; gap: 10px; }
 .logs-page .logs-hint { margin: -6px 0 16px; color: var(--faint); font-size: var(--fs-sm); }
 .logs-page .mono, .log-row-drawer .mono { font-family: var(--mono); font-size: var(--fs-xs); }
-.logs-table td.name .nm { overflow-wrap: anywhere; }
+.logs-table td.name .nm { overflow: hidden; overflow-wrap: anywhere; text-overflow: ellipsis; }
 .logs-table td.name .sub { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); }
 .logs-page .logs-files { list-style: none; margin: 0 0 16px; padding: 0; }
 .logs-page .logs-files li { display: grid; grid-template-columns: minmax(0, 1fr) 96px 200px auto; align-items: center; gap: 16px; padding: 10px 0; border-top: 1px solid var(--surface-line); }

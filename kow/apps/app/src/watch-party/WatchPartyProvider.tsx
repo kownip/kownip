@@ -79,6 +79,7 @@ export function WatchPartyProvider({ url, deviceId, passOnly: passOnlyProp, onUn
       onPrompt: setDrift,
       onMutedFallback: () => setMutedFallback(true),
       onCannotSync: () => setCannotSync(true),
+      onCanSync: () => setCannotSync(false),
       onInPlace: setInPlace,
       onMessage: (msg) => {
         if (msg.t === 'welcome') { joined.current = true; setPending(false); setMemberId(msg.member_id); last = { ...last, me: msg.member_id }; seeRoom(msg.room) }

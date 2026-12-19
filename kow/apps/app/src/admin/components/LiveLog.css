@@ -1,12 +1,24 @@
 :where(html[data-app="admin"]) {
-/* The live log panel: a status line and filters above the same one-line-per-entry list the job page uses. */
+/* The live log: a status line and filters above one line per entry. Every page that shows a log gets all of its look from here. */
 .live-log-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
 .live-log-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .live-log-heading .live-log-status { margin-inline-end: 0; }
 .live-log-scope { margin-inline-end: auto; overflow-wrap: anywhere; font-size: var(--fs-sm); }
-.live-log-status { margin-right: auto; color: var(--muted); font-size: var(--fs-sm); }
+.live-log-status { margin-right: auto; color: var(--muted); font-size: var(--fs-xs); }
 .live-log-status[data-status='live'] { color: var(--text); }
 .live-log-status[data-status='failed'] { color: var(--pill-negative-ink); }
-.live-log-bar select { font: inherit; font-size: var(--fs-sm); color: var(--text); }
-.live-log .job-log .task { display: inline-block; margin-right: 8px; color: var(--faint); font-family: var(--mono); }
+
+/* The lines share their columns, so a time or a level is never cut or out of line. The level is a word: colour is never
+   the only signal. */
+.job-log { list-style: none; align-content: start; display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 2px var(--gap); margin: 0; padding: 8px 12px; max-height: 320px; overflow: auto; border-radius: var(--radius-nested); background: var(--well); }
+.job-log > li { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: baseline; padding-block: 2px; font-size: var(--fs-sm); line-height: var(--lh-base); }
+.job-log time { color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.job-log .lvl { color: var(--faint); }
+.job-log .msg { min-width: 0; overflow-wrap: anywhere; }
+.job-log .task { margin-inline-end: 4px; color: var(--faint); }
+.job-log li[data-level='warn'] .lvl { color: var(--warning); }
+.job-log li[data-level='error'] :is(.lvl, .msg) { color: var(--pill-negative-ink); }
+/* what a line carries beside its text: quiet key=value runs under it */
+.job-log .fields { display: flex; flex-wrap: wrap; gap: 0 var(--gap); color: var(--faint); font-family: var(--mono); font-size: var(--fs-xs); }
+.job-log .k { color: var(--muted); }
 }

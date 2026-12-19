@@ -1,19 +1,19 @@
 :where(html[data-app="admin"]) {
-/* The page of one downloader (DownloaderPage.tsx): a crumb back to Clients, its name and kind, a status strip over its
-   tabs. The tables are the Download page's (`dl-table`); this file adds what is new. */
-.dlr-page .crumb { display: inline-flex; align-items: center; justify-self: start; gap: 2px; margin-left: -4px; color: var(--faint); font-size: var(--fs-sm); text-decoration: none; }
-.dlr-page .crumb:hover { color: var(--text); }
-.dlr-page .crumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
-.dlr-page .crumb svg { width: 16px; height: 16px; }
-.dlr-page .title-stack { display: grid; gap: 2px; min-width: 0; }
-.dlr-page .title-stack h1 { overflow-wrap: anywhere; }
+/* The page of one downloader (DownloaderPage.tsx): a crumb back to Clients, its name and kind, a status strip over
+   its widgets (the Dashboard's, dashboard/Widget.tsx). The tables are the Download page's (`dl-table`); this file adds what is new. */
 .dlr-kind { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 
 .kow-empty.dlr-empty .kow-empty-text { max-width: 60ch; }
 .dlr-note { margin: 0 0 var(--gap); color: var(--pill-warning-ink); font-size: var(--fs-sm); }
 .dlr-faint { color: var(--faint); }
 .dlr-loading { display: grid; gap: var(--gap); }
-.dlr-part { display: grid; gap: var(--gap); min-width: 0; }
+/* The widgets: one column, and from 1100px the speed and the cache side by side (7 and 5 of 12). */
+.dlr-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--space-md); min-width: 0; }
+.dlr-grid > * { grid-column: span 12; min-width: 0; }
+@media (min-width: 1100px) {
+  .dlr-grid > [data-size='wide'] { grid-column: span 7; }
+  .dlr-grid > [data-size='narrow'] { grid-column: span 5; }
+}
 
 /* --- the status strip: the facts of the downloader on one line. A fact is a small caption over its value, with no box of
    its own; the controls (pause, the limit) are the buttons they are. --- */
@@ -21,15 +21,10 @@
 .dlr-stat { display: grid; gap: 2px; min-width: 0; }
 .dlr-cap { color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
 .dlr-val { display: flex; align-items: center; gap: 8px; min-width: 0; min-height: var(--control-height); color: var(--text); font-size: var(--fs-md); font-weight: 500; line-height: 24px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.dlr-val svg:not(.sparkline) { flex: none; width: 16px; height: 16px; }
+.dlr-val svg { flex: none; width: 16px; height: 16px; }
 .dlr-val[data-tone="faint"] { color: var(--faint); font-weight: 400; }
 .dlr-val[data-tone="warning"], .dlr-stat[data-tone="warning"] .dlr-val { color: var(--pill-warning-ink); }
-.dlr-now { gap: var(--space-md); }
-.dlr-now > span:first-child { min-width: 7ch; }
-.dlr-speed { min-width: 13rem; }
-.dlr-end { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-.dlr-end .btn { gap: 8px; }
-.dlr-end svg { width: 18px; height: 18px; }
+.dlr-speed { min-width: 9rem; }
 /* The pause control is one pill of two buttons: the pause (or resume) and the menu of lengths. */
 .dlr-pause { display: inline-flex; }
 .dlr-pause .btn { height: var(--control-height); }
@@ -42,13 +37,11 @@
 .dlr-limit .kow-select-v { max-width: none; }
 @media (max-width: 760px) {
   .dlr-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap) var(--space-md); padding: var(--gap); }
-  .dlr-pause, .dlr-speed, .dlr-end { grid-column: 1 / -1; }
+  .dlr-pause, .dlr-speed { grid-column: 1 / -1; }
   .dlr-pause { display: flex; }
   .dlr-pause-main { flex: 1; }
   .dlr-speed { min-width: 0; }
   .dlr-val { white-space: normal; }
-  .dlr-end { margin-left: 0; order: 9; }
-  .dlr-end .btn { flex: 1; }
   .dlr-limit { grid-column: 1 / -1; order: 5; }
   .dlr-limit-select { margin-left: 0; }
 }
@@ -66,7 +59,7 @@
 .dlr-readers { color: var(--muted); font-weight: 400; }
 .dlr-warn { color: var(--tone); font-weight: 500; }
 .dlr-prog { display: flex; align-items: center; gap: 10px; min-width: 0; }
-.dlr-prog .dl-bar { flex: 1; min-width: 0; height: 4px; margin-top: 0; }
+.dlr-prog .dl-bar { flex: 1; min-width: 0; margin-top: 0; }
 /* The state is never cut: `Checking · Verify 42%` wraps before the percent when the column is narrow. */
 .dt.dl-table.dlr-table td.dlr-state { overflow: visible; white-space: normal; }
 .dt.dl-table.dlr-table .dlr-state .dl-st { flex-wrap: wrap; row-gap: 0; }
@@ -107,11 +100,9 @@
   .dlr-detail dl { grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: var(--gap); }
 }
 
-/* --- the checks under the streams of an on-demand downloader --- */
-.dlr-checks { display: grid; gap: var(--space-2xs); min-width: 0; margin-top: var(--space-md); }
-.dlr-checks .kow-set-group-title { margin: 0; }
-
 /* --- the accounts: a card each, in as many columns as fit --- */
+.dlr-accounts { display: grid; gap: var(--gap); padding-top: var(--gap); }
+.dlr-accounts h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .dlr-servers { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: var(--gap); align-items: start; margin: 0; padding: 0; list-style: none; }
 .dlr-server { display: grid; align-content: start; gap: 10px; min-width: 0; padding: var(--gap) 18px; border: 1px solid var(--surface-line); border-radius: var(--radius-item); background: var(--surface); }
 .dlr-server[data-state="error"] { border-color: color-mix(in srgb, var(--pill-negative-ink) 45%, var(--surface-line)); }
@@ -143,12 +134,14 @@
 .dlr-server-error .btn { height: var(--control-height-sm); padding: 0 14px; font-size: var(--fs-sm); }
 
 /* --- the warnings --- */
-.dlr-warns { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--surface-line); }
+/* A long list scrolls in its widget, so it does not push the rest of the page out of view. */
+.dlr-warns { max-height: 260px; margin: 0; padding: 0; overflow-y: auto; list-style: none; }
 .dlr-warn-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: start; gap: var(--gap); padding: 12px var(--space-2xs); border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
 .dlr-warn-text { margin: 0; font-size: var(--fs-sm); overflow-wrap: anywhere; }
 .dlr-warn-source { margin: 2px 0 0; color: var(--faint); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 .dlr-warn-meta { display: flex; align-items: baseline; gap: 10px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .dlr-repeats { color: var(--muted); font-weight: 600; }
+.dlr-warn-row:last-child { border-bottom: 0; }
 @media (max-width: 760px) {
   .dlr-warn-row { grid-template-columns: auto minmax(0, 1fr); grid-template-areas: "level meta" "body body"; row-gap: var(--space-2xs); }
   .dlr-warn-row > :nth-child(1) { grid-area: level; justify-self: start; }
@@ -156,14 +149,15 @@
   .dlr-warn-row > :nth-child(3) { grid-area: meta; justify-self: end; }
 }
 
-/* --- the status: panels of read-only rows, at a reading width --- */
-.dlr-status { display: grid; gap: var(--space-lg); max-width: 760px; }
-.dlr-value { font-variant-numeric: tabular-nums; font-weight: 500; }
-.dlr-cache { display: grid; gap: 8px; justify-items: end; }
-.dlr-cache .dlr-meter { width: 180px; }
-.dlr-hits { display: grid; justify-items: end; }
-.dlr-hits .dlr-faint { font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
-.dlr-path { max-width: 36ch; color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; text-align: right; }
+/* --- the article cache and the working folder --- */
+.dlr-storage { display: grid; gap: var(--space-md); }
+.dlr-facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap) var(--space-lg); margin: 0; }
+.dlr-fact-wide { grid-column: 1 / -1; }
+.dlr-facts dt { color: var(--faint); font-size: var(--fs-2xs); line-height: 14px; }
+.dlr-facts dd { margin: 2px 0 0; font-size: var(--fs-md); font-weight: 500; font-variant-numeric: tabular-nums; }
+.dlr-facts .dlr-sub { font-weight: 400; }
+.dlr-about { margin: 0; color: var(--faint); font-size: var(--fs-xs); line-height: var(--lh-base); }
+.dlr-path { color: var(--muted); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
 
 /* --- the custom number dialog --- */
 .dlr-dialog { --modal-w: 440px; }

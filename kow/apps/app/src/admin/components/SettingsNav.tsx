@@ -11,7 +11,7 @@ interface SettingsNavProps {
   page: string
   /** The page's other pages, one route each (`<page>/<id>`). The page itself is what the side rail item opens. */
   views?: SubTab[]
-  /** The settings view (`/requests/settings`). Without it, the page has no Settings item. */
+  /** The settings view (`/library/settings`). Without it, the page has no Settings item. */
   settings?: string
   /** The settings tabs, one route each (`<settings>/<id>`). With none, Settings is a plain link. */
   tabs?: SubTab[]
@@ -27,7 +27,7 @@ function picked(event: MouseEvent<HTMLAnchorElement>) {
 
 /** What a page lists under its side rail item while you are on it: its other pages, then Settings. Settings opens the settings view, and its tabs unfold under it while the view is open. Settings pressed in the settings view
     goes back to the page, as the settings button in the title row does. Library,
-    Requests, Playback, Downloads, Security and Jobs use it. Downloads has no settings yet; Security's tabs are its pages. */
+    Requests, Playback, Downloads, Security and Jobs use it. Security's tabs are its pages. */
 export function SettingsNav({ page, views = [], settings, tabs = [] }: SettingsNavProps) {
   const { pathname } = useLocation()
   const inSettings = settings !== undefined && (pathname === settings || pathname.startsWith(`${settings}/`))

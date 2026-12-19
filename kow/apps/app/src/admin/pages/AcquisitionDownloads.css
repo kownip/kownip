@@ -85,7 +85,7 @@
          even it does not fit beside the `+N`. */
       .dl-chips { position: relative; display: flex; gap: 4px; min-width: 0; overflow: hidden; }
       .dl-chip { display: flex; flex: none; min-width: 0; }
-      .dl-chip:first-child { flex: 0 1 auto; }
+      .dl-chips:not([data-fit-measure]) > .dl-chip:first-child { flex: 0 1 auto; }
       .dl-chip > * { flex: 0 1 auto; min-width: 0; }
       .dl-chips > [data-fit-hidden] { position: absolute; top: 0; left: 0; visibility: hidden; pointer-events: none; }
       .dl-more { font-variant-numeric: tabular-nums; }
@@ -102,7 +102,7 @@
       /* A History result's message stays on one line, cut short, so the row keeps its height; the hover text has it whole. */
       .dl-result .dl-t3 { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .dl-pct { flex: none; margin-left: auto; color: var(--muted); font-variant-numeric: tabular-nums; }
-      .dl-bar { display: block; height: 3px; margin-top: 4px; overflow: hidden; border-radius: var(--radius-control); background: var(--surface-line); }
+      .dl-bar { display: block; height: var(--chart-bar-h-dense); margin-top: 4px; overflow: hidden; border-radius: var(--radius-control); background: var(--chart-track); }
       .dl-bar > span { display: block; height: 100%; border-radius: inherit; background: var(--tone); transition: width var(--dur-base) var(--ease-soft); }
       .dl-t3 { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
       .dl-t3.dl-error { color: color-mix(in srgb, var(--pill-negative-ink) 80%, transparent); }

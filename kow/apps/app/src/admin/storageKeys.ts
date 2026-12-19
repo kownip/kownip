@@ -1,3 +1,4 @@
+import { defineKey } from '@kow/shared'
 import { PREFS } from '../portalPrefs'
 
 export { SETTINGS_ADVANCED } from '../portalPrefs'
@@ -17,12 +18,20 @@ export const ADMIN_TABLES = {
   logs: 'kow.logs.table',
   accessKeys: 'kow.access-keys.table',
   downloadQueue: 'kow.admin.download.queue.table',
-  downloadHistory: 'kow.admin.download.history.table',
+  heldReleases: 'kow.admin.download.held.table',
+  downloadHistory:'kow.admin.download.history.table',
   downloaderQueue: 'kow.admin.downloader.queue.table',
   downloaderTorrents: 'kow.admin.downloader.torrents.table',
   downloaderStreams: 'kow.admin.downloader.streams.table',
   acquisitionBlocklist: 'kow.admin.acquisition.blocklist.table',
   requestsWaiting: 'kow.admin.requests.waiting.table',
   requestsAll: 'kow.admin.requests.all.table',
+  profiles: 'kow.admin.profiles.table',
+  formats: 'kow.admin.formats.table',
 } as const
+
+const ruleView = (key: string) => defineKey<'cards' | 'table'>(key, 'cards', (raw) => (raw === 'cards' || raw === 'table' ? raw : undefined))
+
+/** How the Profiles page and the Formats page show their items: cards, as Sonarr and Radarr do, or a table. */
+export const RULE_PAGE_VIEW = { profiles: ruleView('kow.admin.profiles.view'), formats: ruleView('kow.admin.formats.view') } as const
 

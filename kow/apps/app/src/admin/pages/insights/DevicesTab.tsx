@@ -2,7 +2,7 @@ import { Tile, useNow } from '@kow/shared'
 import { useInsightsDevices } from '../../api/queries/insights'
 import { BarList } from '../../components/charts'
 import { when } from '../librariesModel'
-import { PLAY_METHOD_ABOUT, directShare, methodSplit } from './deliveryModel'
+import { PLAY_METHOD_ABOUT, directShare, methodSplit, transcodeReasonText } from './deliveryModel'
 import { Card, Kpis, MiniTable, Pair, TabBody, type TabProps } from './InsightsParts'
 import { count, shareOf } from './insightsModel'
 
@@ -77,7 +77,7 @@ export function DevicesTab({ filters, all }: TabProps) {
               <BarList
                 label="Transcode reasons by sessions"
                 ordered
-                items={data.reasons.map((r) => ({ key: r.name, name: r.name, value: r.count, display: sessions(r.count) }))}
+                items={data.reasons.map((r) => ({ key: r.name, name: transcodeReasonText(r.name), value: r.count, display: sessions(r.count) }))}
                 empty="No session transcoded in this range."
               />
             </Card>

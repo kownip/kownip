@@ -1,4 +1,6 @@
 /* Insights (`/api/v1/admin/insights/*`): playback history, the library's growth, delivery and problems over a range. */
+import { pagesFor } from '../../components/pageCount'
+import { usePageNumber } from './pageNumber'
 import { keepPreviousData, queryOptions, useIsFetching, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, type ApiQuery, type components } from '@kow/shared'
 
@@ -67,11 +69,11 @@ export const insightsProblemsQuery = (query: InsightsProblemFilters) =>
 /** What the History page narrows the list by, besides the range filters. */
 export type InsightsHistoryFilters = InsightsFilters & Pick<ApiQuery<'get', '/api/v1/admin/insights/history'>, 'title_kind' | 'title_id' | 'client_name' | 'play_method' | 'failed_start'>
 
-/** One page of the play history; `cursor` is the `next_cursor` of the page before it. */
-export const insightsHistoryQuery = (query: InsightsHistoryFilters, cursor: string | undefined, limit: number) =>
+/** One page of the play history by its number (from 1). The answer holds the number of the page its rows are from. */
+export const insightsHistoryQuery = (query: InsightsHistoryFilters, page: number, limit: number) =>
   queryOptions({
-    queryKey: insightsKeys.tab('history', query, `${limit}:${cursor ?? ''}`),
-    queryFn: () => api.get('/api/v1/admin/insights/history', { query: { ...query, limit, ...(cursor ? { cursor } : {}) } }),
+    queryKey: insightsKeys.tab('history', query, `${limit}:${page}`),
+    queryFn: async () => ({ ...(await api.get('/api/v1/admin/insights/history', { query: { ...query, limit, offset: (page - 1) * limit } })), page }),
   })
 
 export type InsightsTitleKind = InsightsTitleRef['kind']
@@ -106,8 +108,14 @@ export const useInsightsDevices = (query: InsightsSessionFilters) => useQuery({ 
 export const useInsightsBandwidth = (query: InsightsSessionFilters) => useQuery({ ...insightsBandwidthQuery(query), ...keep })
 export const useInsightsProblems = (query: InsightsProblemFilters) => useQuery({ ...insightsProblemsQuery(query), ...keep })
 
-export const useInsightsHistory = (query: InsightsHistoryFilters, cursor: string | undefined, limit: number) =>
-  useQuery({ ...insightsHistoryQuery(query, cursor, limit), ...keep })
+/** The play history a page at a time. Another filter starts again at page 1. */
+export function useInsightsHistory(filters: InsightsHistoryFilters, limit: number) {
+  const { page, go, keepWithin } = usePageNumber(JSON.stringify(filters))
+  const query = useQuery({ ...insightsHistoryQuery(filters, page, limit), ...keep })
+  const pages = pagesFor(query.data?.total ?? 0, limit)
+  if (query.data && !query.isPlaceholderData) keepWithin(pages)
+  return { query, page, pages, go }
+}
 export const useInsightsTitle = (kind: InsightsTitleKind, id: string, query: InsightsFilters) => useQuery({ ...insightsTitleQuery(kind, id, query), staleTime: 60_000 })
 export const useInsightsPerson = (userId: string, query: InsightsFilters) => useQuery({ ...insightsPersonQuery(userId, query), staleTime: 60_000 })
 

@@ -3,7 +3,9 @@ import { ADMIN_TABLES } from '../../storageKeys'
 
 export const QUEUE_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloadQueue)
 
-export const HISTORY_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloadHistory)
+export const HELD_TABLE = localStorageTablePrefs(ADMIN_TABLES.heldReleases)
+
+export const HISTORY_TABLE= localStorageTablePrefs(ADMIN_TABLES.downloadHistory)
 
 export const BLOCKED_TABLE = localStorageTablePrefs(ADMIN_TABLES.acquisitionBlocklist)
 

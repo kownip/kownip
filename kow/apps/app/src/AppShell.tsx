@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react'
-import { Outlet, useLocation, useNavigate } from 'react-router'
+import { Outlet, matchPath, useLocation, useNavigate } from 'react-router'
 import { AccountMenu, BrowseIcon, SearchIcon, SettingsIcon, Shell, UserIcon, slideTo, useAuth } from '@kow/shared'
 import { loadAdmin } from './adminChunk'
 import { ChromeProvider } from './home/chrome'
@@ -63,6 +63,7 @@ function AppFrame({ children }: { children: ReactNode }) {
         ]}
         exit={{ href: '#/', label: 'Back to Home', onSelect: () => void navigate('/') }}
         exitOnEscape
+        wide={!!matchPath('/library/:id', pathname)}
         brandHref="#/"
         brandLabel="Back to Home"
         middle={<TopNav current={current} />}

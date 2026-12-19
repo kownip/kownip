@@ -39,6 +39,11 @@
 body.dt-resizing { user-select: none; -webkit-user-select: none; }
 body.dt-resizing * { cursor: col-resize !important; }
 
+/* The rows of a page that was just turned to slide in from the side it lies on. The containment keeps the slide from
+   giving the scroll box a scrollbar. */
+.dt[data-turn] { contain: paint; --turn-from: 20px; }
+.dt[data-turn="backward"] { --turn-from: -20px; }
+.dt[data-turn] tbody { animation: dt-turn var(--dur-slow) var(--ease-out); --reduced-animation: var(--reduced-fade); }
 .dt tbody tr[data-interactive] { cursor: pointer; }
 .dt tbody tr[tabindex]:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: -2px; --focus-ring-start: -8px; }
 .dt tbody tr[data-selected] td { background: var(--active); }
@@ -167,3 +172,5 @@ body.dt-resizing * { cursor: col-resize !important; }
   .dt-scroll[data-overflow] .dt.dt-flat tbody tr:last-child { border-bottom: 0; }
 }
 }
+
+@keyframes dt-turn { from { opacity: 0; transform: translateX(var(--turn-from)); } }

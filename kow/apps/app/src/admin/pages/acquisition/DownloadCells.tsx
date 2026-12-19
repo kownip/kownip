@@ -229,11 +229,11 @@ export const Summary = ({ children }: { children: ReactNode }) => <p className="
 // them (the narrowest wide layout is 1321 px with the side menu open, 990 px) the columns give up width down to their
 // minimums: Episode still holds `3x12 (60)`, Quality and Formats the start of a pill and a chip, Status its first line
 // and each part of its detail; each cell's hover text has the rest.
-export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 160, cellClassName: 'dl-title', label: false } as const
+export const TITLE_COLUMN = { id: 'title', header: 'Title', hideable: false, minWidth: 180, cellClassName: 'dl-title', label: false } as const
 
-export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 112, minWidth: 100, cellClassName: 'dl-episode', label: false } as const
+export const EPISODE_COLUMN = { id: 'episode', header: 'Episode', defaultWidth: 160, minWidth: 100, cellClassName: 'dl-episode', label: false } as const
 
-export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 168, minWidth: 120, cellClassName: 'dl-quality', label: false } as const
+export const QUALITY_COLUMN = { id: 'quality', header: 'Quality', defaultWidth: 168, minWidth: 132, cellClassName: 'dl-quality', label: false } as const
 
 export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 200, minWidth: 120, cellClassName: 'dl-formats', label: false } as const
 
@@ -244,5 +244,8 @@ export const FORMATS_COLUMN = { id: 'formats', header: 'Formats', defaultWidth: 
     line. */
 export const STATUS_COLUMN = { id: 'status', header: 'Status', defaultWidth: 236, minWidth: 226, cellClassName: 'dl-status', label: false } as const
 
-/** The Actions column. Each table sets its width: `actionsWidth` of the rows for queue entries. */
+/** The Actions column's width for `n` icon buttons on every row. */
+export const iconActionsWidth = (n: number) => ACT_PADDING + n * ICON_BUTTON + (n - 1) * BUTTON_GAP
+
+/** The Actions column. Each table sets its width:`actionsWidth` of the rows for queue entries. */
 export const ACT_COLUMN = { id: 'act', header: 'Actions', headerHidden: true, hideable: false, resizable: false, label: false, cellClassName: 'act dl-act', pinned: 'right' } as const

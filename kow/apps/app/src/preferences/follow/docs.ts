@@ -1,6 +1,6 @@
 import { SCHEME, applyScheme, clearStored, normalizeLayers, normalizeOverrides, readStored, writeStored, RECENT_MAX, RECENT_SEARCHES, SUBTITLE_STYLE, type components } from '@kow/shared'
 import { CARD_SIZE } from '../../cardSize'
-import { PREFS, SETTINGS_ADVANCED, isRefresh } from '../../portalPrefs'
+import { DASHBOARD, PREFS, SETTINGS_ADVANCED, isRefresh, parseDashboard } from '../../portalPrefs'
 import { PINS, SEARCH_VIEW } from '../../storageKeys'
 import { SWIPES, SWIPE_ACTIONS, type SwipeSlot } from '../../title/swipeActions'
 import { followDoc, isStored, scalar, type FollowedDoc, type Part } from './followDoc'
@@ -90,6 +90,7 @@ const subtitleStyle = followDoc<Schemas['SubtitleStylePreference']>('subtitle-st
 const adminPortal = followDoc<Schemas['AdminPortalPreference']>('admin-portal', { version: 1 }, [
   scalar('refreshSeconds', PREFS, (prefs) => prefs.refreshSeconds, (stored) => (isRefresh(stored) ? { refreshSeconds: stored } : undefined)),
   scalar('showAdvancedSettings', SETTINGS_ADVANCED, (on) => on, (stored) => (typeof stored === 'boolean' ? stored : undefined)),
+  scalar('dashboard', DASHBOARD, (widgets) => widgets ?? undefined, parseDashboard),
 ])
 
 /** Every document whose settings live in localStorage too. The documents that the client reads from moss on demand

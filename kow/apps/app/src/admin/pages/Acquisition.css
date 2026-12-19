@@ -1,12 +1,9 @@
 :where(html[data-app="admin"]) {
 /* Acquisition: the page's own pieces, laid out like Sonarr and Radarr. Profiles and formats are a grid of cards
-   (one card for each, then an Add card); sizes are a table. The editors are ProfileModal and FormatModal; a size row is SizeRow. */
+   (one card for each, then an Add card) or a table (RuleList); the qualities are a table. The editors are ProfileModal and FormatModal; a size row is SizeRow. */
 /* Keep title controls alongside the title so they share the same header row. */
 .acquisition-page > .kow-page-title { flex-direction: row; }
 .acquisition-page .acq-title-tools { display: inline-flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
-/* Sizes' Reset all sits in the tab's intro, under its text. */
-.acquisition-page .acq-reset-all { display: inline-flex; align-items: center; gap: 8px; margin-top: 14px; }
-.acquisition-page .acq-reset-all svg { width: 14px; height: 14px; }
 .acquisition-page .acq-sizes-help { margin: 12px 4px 0; color: var(--faint); font-size: var(--fs-sm); }
 .acquisition-page .acq-sizes-help + .acq-sizes-help { margin-top: 6px; }
 
@@ -14,8 +11,7 @@
 .acquisition-page ul.acq-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: stretch; }
 .acquisition-page ul.acq-cards > li { display: grid; }
 
-/* Sizes: a header row, then one row for each quality, with the same columns. The table sits beside the tab's intro, so
-   it follows its own width, not the window's (SizeRow.css uses the same container). */
+/* Quality: a header row, then one row for each quality, with the same columns. The table follows its own width, not the window's (SizeRow.css uses the same container). */
 .acquisition-page .acq-sizes-panel { container: sizes / inline-size; }
 .acquisition-page .size-head { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr) 7rem 7rem 7rem 28px; gap: 10px; padding: 12px 22px; border-bottom: 1px solid var(--surface-line); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 .acquisition-page .size-head span:nth-child(n + 3):nth-child(-n + 5) { text-align: right; padding-right: 12px; }
@@ -28,6 +24,9 @@
 @container sizes (max-width: 720px) {
   .acquisition-page .size-head { display: none; }
 }
+
+/* The table of profiles or formats: a long list stays on one line, whole in the cell's tip. */
+.acquisition-page .rule-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* Phone: the cards take the full width. */
 @media (max-width: 860px) {

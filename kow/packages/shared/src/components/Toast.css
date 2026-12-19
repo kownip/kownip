@@ -1,5 +1,7 @@
 .toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; display: flex; align-items: center; gap: 12px; max-width: min(420px, calc(100vw - 32px)); padding: 12px 16px; color: var(--text); font-size: var(--fs-md); line-height: 18px; }
 .toast[hidden] { display: none; }
+/* inside a dialog it lies over the sheet (Drawer.css), which covers the whole screen on a phone */
+dialog > .toast { z-index: 52; }
 .toast-text { min-width: 0; overflow-wrap: anywhere; }
 /* The one action of a toast ("Details"): a text button, so the toast stays one quiet line. */
 .toast-action { flex: none; padding: 4px 8px; margin: -4px -8px -4px 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--accent); font: inherit; font-weight: 600; cursor: pointer; }

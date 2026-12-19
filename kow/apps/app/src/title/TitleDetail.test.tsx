@@ -8,7 +8,7 @@ import { SessionContext, type WatchPartySession } from '../watch-party/session'
 import { WatchPartyContext, type WatchParty } from '../watch-party/useWatchParty'
 import { expectWire, makeWatchParty, makeMember, makeRoom } from '../watch-party/testing'
 import { TitleDetail } from './TitleDetail'
-import { type LoadedTitle, loadEpisode, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
+import { type LoadedTitle, loadEpisode, loadMore, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { acquisitionClient } from '../testAcquisition'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
@@ -626,6 +626,36 @@ test('wide: the table view lists the episodes with check boxes that mark them, a
   expect(itemLabels(menu)).not.toContain('Play from beginning')
 })
 
+test('wide: a wheel over the episodes moves the page first after each change of view', async () => {
+  signedInAs(true)
+  const page = document.documentElement
+  const scrollBy = vi.fn()
+  // A page with 500px left to scroll.
+  Object.defineProperty(page, 'scrollHeight', { configurable: true, value: 1500 })
+  Object.defineProperty(page, 'clientHeight', { configurable: true, value: 1000 })
+  Object.defineProperty(page, 'scrollBy', { configurable: true, value: scrollBy })
+  onTestFinished(() => {
+    localStorage.removeItem('kow.episodes.view')
+    for (const name of ['scrollHeight', 'clientHeight', 'scrollBy']) Reflect.deleteProperty(page, name)
+  })
+  threeEpisodes()
+  mount(series, null)
+  await screen.findByRole('button', { name: 'Part 3' })
+  const wheelMovesPage = () => {
+    scrollBy.mockClear()
+    // fireEvent answers false when the event's default (the browser scrolls the list) was prevented.
+    expect(fireEvent.wheel(document.querySelector('.td-scroll')!, { deltaY: 100 })).toBe(false)
+    expect(scrollBy).toHaveBeenCalledWith({ top: 100, behavior: 'instant' })
+  }
+  wheelMovesPage()
+  fireEvent.click(await screen.findByRole('radio', { name: 'Table' }))
+  await screen.findByRole('table')
+  wheelMovesPage()
+  fireEvent.click(screen.getByRole('radio', { name: 'List' }))
+  await waitFor(() => expect(screen.queryByRole('table')).toBeNull())
+  wheelMovesPage()
+})
+
 test('wide: the table view is an administrator\'s: a viewer gets no switch and the list, whatever was kept', async () => {
   signedInAs(false)
   onTestFinished(() => localStorage.removeItem('kow.episodes.view'))
@@ -653,6 +683,19 @@ test('wide: the collapsed header shows clear art beside the facts and falls back
   fireEvent.error(img)
   expect(within(header).queryByRole('img', { name: 'Ashfall' })).toBeNull()
   expect(within(header).getByRole('heading', { name: 'Ashfall', level: 1 })).toHaveTextContent('Ashfall')
+})
+
+test("the other titles of a film's library show their posters, in Home's poster frame; one without a poster shows its name", async () => {
+  vi.mocked(loadMore).mockResolvedValueOnce([
+    { id: 'm2', title: 'Heat', year: 1995, kind: 'movie', poster: '/api/v1/images/m2.jpg' },
+    { id: 'm3', title: 'Ran', year: 1985, kind: 'movie' },
+  ])
+  mount(movie, null)
+  const more = await screen.findByRole('region', { name: 'More from the library' })
+  const [heat, ran] = [...more.querySelectorAll<HTMLElement>('.poster-art')]
+  expect(heat!.style.background).toContain('/api/v1/images/m2.jpg')
+  expect(heat).toBeEmptyDOMElement()
+  expect(ran).toHaveTextContent('Ran')
 })
 
 /* ---- a film with two audio tracks in one language ---- */

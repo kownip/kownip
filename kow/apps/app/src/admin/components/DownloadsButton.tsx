@@ -1,11 +1,13 @@
 // The admin phone top bar's Downloads chip, drawn like the Watch Party chip: a glass pill. With nothing downloading it is the
 // round icon; while something downloads it widens to a progress ring round the icon and "2 · 38%"; a download that needs
-// a look gives it the amber edge. A tap opens the queue in a bottom sheet, with the Download page's own Remove action and a
-// way to the full page.
+// a look gives it the amber edge. A tap opens the queue in a bottom sheet, with the releases that wait before their download
+// under it, the Download page's own actions and a way to the full page.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { ChevronIcon, DotsIcon, DownloadIcon, Drawer, Menu, TrashIcon } from '@kow/shared'
-import { useDownloadQueue } from '../api/queries/downloads'
+import { useDownloadQueue, type HeldRelease } from '../api/queries/downloads'
+import { heldStatus } from '../pages/acquisition/heldModel'
 import { progress, providerWait, queueEta, queueStatus, turnWait } from '../pages/acquisition/queueModel'
+import { useDownloadNow, useHeldRemove } from '../pages/acquisition/useHeld'
 import { useQueueRemove } from '../pages/acquisition/useQueueRemove'
 import { DOWNLOAD_PATH } from './navItems'
 import { useNavigate } from '../router'
@@ -56,10 +58,29 @@ function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
         <b>{e.release_title}</b>
         <span>{[e.quality_name ?? e.quality, e.client_name].filter(Boolean).join(' · ')}</span>
         {done !== undefined && <i className="dl-bar" aria-hidden="true"><i style={{ width: `${Math.floor(done * 100)}%` }} /></i>}
-        <span className="dl-facts">{facts}</span>
+        <span className="dl-about">{facts}</span>
       </div>
       <Menu label={`Actions for ${e.release_title}`} triggerLabel={`Actions for ${e.release_title}`} triggerClassName="icon-btn" alignStart={false}
         items={[{ label: 'Remove…', icon: <TrashIcon />, onSelect: onRemove }]}><DotsIcon /></Menu>
+    </li>
+  )
+}
+
+function HeldRow({ h, onRemove }: { h: HeldRelease; onRemove: () => void }) {
+  const now = useDownloadNow()
+  const status = heldStatus(h)
+  return (
+    <li className="dl-row" data-look={status.tone === 'warning' || undefined}>
+      <div className="dl-text">
+        <b>{h.release_title}</b>
+        <span>{[h.quality_name ?? h.quality, h.indexer_name].filter(Boolean).join(' · ')}</span>
+        <span className="dl-about">{status.word} · {status.detail}</span>
+      </div>
+      <Menu label={`Actions for ${h.release_title}`} triggerLabel={`Actions for ${h.release_title}`} triggerClassName="icon-btn" alignStart={false}
+        items={[
+          { label: 'Download now', icon: <DownloadIcon />, onSelect: () => now.download(h) },
+          { label: 'Remove…', icon: <TrashIcon />, onSelect: onRemove },
+        ]}><DotsIcon /></Menu>
     </li>
   )
 }
@@ -68,8 +89,10 @@ export function DownloadsButton() {
   const queueQ = useDownloadQueue()
   const navigate = useNavigate()
   const removal = useQueueRemove()
+  const heldRemoval = useHeldRemove()
   const [open, setOpen] = useState(false)
   const items = queueQ.data?.items ?? []
+  const held = queueQ.data?.held ?? []
   const active = items.filter(downloading).length
   const look = items.some(needsLook)
   const busy = items.filter(downloading)
@@ -95,8 +118,15 @@ export function DownloadsButton() {
           {queueQ.isPending ? <p className="dl-note" role="status">Loading…</p>
             : items.length === 0 ? <p className="dl-note">Nothing is downloading.</p>
             : <ul className="dl-list" aria-label="Queue" data-material="panel">{items.map((e) => <QueueRow key={e.id} e={e} onRemove={() => removal.ask(e)} />)}</ul>}
+          {held.length > 0 && (
+            <>
+              <h2 className="dl-head">Waiting</h2>
+              <ul className="dl-list" aria-label="Waiting releases" data-material="panel">{held.map((h) => <HeldRow key={h.id} h={h} onRemove={() => heldRemoval.ask(h)} />)}</ul>
+            </>
+          )}
           <button type="button" className="dl-all" onClick={() => { setOpen(false); navigate(DOWNLOAD_PATH) }}><span>See all</span><ChevronIcon /></button>
           {removal.dialog}
+          {heldRemoval.dialog}
         </Drawer>
       )}
     </>

@@ -42,3 +42,10 @@ export const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the ele
 export const PROBE_VOLUME = 0.001
 export const PROBE_PLAY = 0.4 // seconds of media the probe plays: the decoder is warm after some frames, not the first
 export const PROBE_SETTLE = 500 // without frame callbacks (hidden tab), pause this long after 'playing'
+// Safari's own full-screen player (iPhone): the person's pause, play and seeks there become room commands once they
+// have settled this long, so the pause of Done, which ends full screen a moment after, is none.
+export const PERSON_SETTLE = 250
+// A pause together with a seek (Safari's skip and scrub pause the element) waits this long for the play that ends it.
+export const PERSON_SEEK_WAIT = 1000
+// A settle that ends this much after its time: the page was frozen (the phone slept), and the system paused it.
+export const PERSON_FROZEN = 1000

@@ -98,6 +98,17 @@
   --mat-tile-radius: var(--radius-tile);
   --mat-tile-fallback: var(--surface);
 
+  /* data: the card behind figures and charts. Nearly opaque, with one quiet hairline: no lit edge and no glow, so the
+     numbers and the chart colours look the same on every backdrop. */
+  --mat-data-fill: var(--surface-data);
+  --mat-data-base: transparent;
+  --mat-data-blur: none;
+  --mat-data-line: var(--surface-line);
+  --mat-data-edge: transparent;
+  --mat-data-shadow: none;
+  --mat-data-radius: var(--radius-panel);
+  --mat-data-fallback: var(--surface);
+
   /* pending: "not available yet". Dashed, transparent and deliberately unlit. */
   --mat-pending-fill: transparent;
   --mat-pending-base: transparent;
