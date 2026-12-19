@@ -48,7 +48,8 @@ export function ProfileCard({ name, line, note }: { name: string; line?: string;
   )
 }
 
-/** A grouped inset list: a heading, then rows with an icon, a label and a chevron, divided by hairlines. */
+/** A grouped inset list: a heading, then rows with an icon, a label and a chevron, divided by hairlines. A row's `data-key` is
+    its item's key, so a caller can focus the row that the person came back to. */
 export function MoreGroup({ group }: { group: MoreGroupData }) {
   return (
     <section className="kow-more-group" aria-label={group.label}>
@@ -56,7 +57,7 @@ export function MoreGroup({ group }: { group: MoreGroupData }) {
       <Surface as="ul" variant="panel" className="kow-more-list">
         {group.items.map((item) => (
           <li key={item.key}>
-            <button type="button" className="kow-more-row" data-tone={item.tone} disabled={item.disabled} onClick={item.onSelect}>
+            <button type="button" className="kow-more-row" data-key={item.key} data-tone={item.tone} disabled={item.disabled} onClick={item.onSelect}>
               <span className="kow-more-icon" aria-hidden="true">{item.icon}</span>
               <span className="kow-more-label">{item.label}</span>
               {item.navigates && <ChevronIcon className="kow-more-chevron" />}

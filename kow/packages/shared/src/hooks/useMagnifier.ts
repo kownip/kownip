@@ -10,6 +10,10 @@ import { reducedMotion } from '../motion/reducedMotion'
     scrubbing), `--p-on`, `data-scrub` on the bar, `data-pick` on the item under the lens and `--mag` (0 to 1)
     on every item. Position the capsule with the `translate` property, never `transform: translate`: the
     scrub rule scales it, and a transform would multiply the translation and make the lens drift. */
+/** The lens at the moment it is let go, so that the bar can carry its movement on: its place and length along the axis
+    (px), its speed (px per second) and how much longer it is drawn (0.05 is 5%). */
+export interface LensAt { pos: number; size: number; speed: number; stretch: number }
+
 export interface MagnifierOptions {
   /** The items the lens can land on, in order, hidden ones left out. */
   items: (bar: HTMLElement) => HTMLElement[]
@@ -26,15 +30,18 @@ export interface MagnifierOptions {
       the gesture ends, just before `onPick` or `onCancel`. */
   onPreview?: (item: HTMLElement | undefined) => void
   /** The pointer was released over an item. */
-  onPick: (item: HTMLElement) => void
+  onPick: (item: HTMLElement, lens: LensAt) => void
   /** The gesture ended without a pick. */
-  onCancel: () => void
+  onCancel: (lens: LensAt) => void
 }
 
 const SPRING_K = 420
 const SPRING_C = 25
 const STRETCH_PER_PX_S = 1 / 8000
 const SWALLOW_MS = 350
+
+/** How much longer the lens is drawn at a speed. */
+const stretchAt = (speed: number, max: number) => Math.min(Math.abs(speed) * STRETCH_PER_PX_S, max)
 
 /** An item's box in the bar, from layout rather than from the screen: a magnified item is scaled, and
     measuring that would feed the magnification back into where the capsule goes. */
@@ -157,7 +164,7 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
       state.size += (state.targetSize - state.size) * Math.min(1, dt * 18)
     }
     const v = state.vertical
-    const stretch = still ? 0 : Math.min(Math.abs(state.v) * STRETCH_PER_PX_S, stretchMax)
+    const stretch = still ? 0 : stretchAt(state.v, stretchMax)
     bar.style.setProperty(`--${prefix}-${v ? 'y' : 'x'}`, `${state.pos.toFixed(1)}px`)
     bar.style.setProperty(`--${prefix}-${v ? 'h' : 'w'}`, `${state.size.toFixed(1)}px`)
     bar.style.setProperty(`--${prefix}-${v ? 'sy' : 'sx'}`, (1 + stretch).toFixed(3))
@@ -199,7 +206,8 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     window.clearTimeout(state.timer)
     cancelAnimationFrame(state.raf)
     if (!state.active) return
-    const { prefix, items, onPick, onCancel, onPreview } = latest.current
+    const { prefix, stretchMax, items, onPick, onCancel, onPreview } = latest.current
+    const lens: LensAt = { pos: state.pos, size: state.size, speed: state.v, stretch: stretchAt(state.v, stretchMax) }
     onPreview?.(undefined)
     bar.removeAttribute('data-scrub')
     for (const name of ['sx', 'sy']) bar.style.removeProperty(`--${prefix}-${name}`)
@@ -207,9 +215,9 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     state.pick?.removeAttribute('data-pick')
     if (commit && state.pick) {
       placeOn(bar, prefix, state.pick)
-      onPick(state.pick) // may click the item itself (a menu trigger), so this runs before the swallow below
+      onPick(state.pick, lens) // may click the item itself (a menu trigger), so this runs before the swallow below
     } else {
-      onCancel()
+      onCancel(lens)
     }
     // The click that follows the release belongs to the gesture, not to an item.
     swallowClick.current = true

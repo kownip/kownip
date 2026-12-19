@@ -10,8 +10,8 @@ import { KownipMark } from '../icons/KownipMark'
 import { SearchIcon } from '../icons/SearchIcon'
 import './PhoneTopBar.css'
 
-/** The buttons at the right of the phone top bar when a page gives none: the app puts them here once, so every page that
-    uses the bar shows the same buttons. */
+/** The buttons at the right of the phone top bar: the app puts them here once, so every page that uses the bar shows the
+    same buttons. */
 export const PhoneBarActions = createContext<ReactNode>(null)
 
 /** Router state that tells the Search page's top bar field to take the focus. */
@@ -73,7 +73,7 @@ function LiveSearch({ open, onOpen, onClose }: { open: boolean; onOpen: () => vo
 /** The flush top bar. `hidden` tucks it away while the page scrolls down; it stays while something in it has focus.
     `onBack` (a title page) puts a Back button where the mark is. On the Search page, while the field is open, the mark
     and the buttons at the right step aside; the field's X closes it again and goes back. */
-export function PhoneTopBar({ hidden, onBack, backLabel = 'Back', actions }: { hidden: boolean; onBack?: () => void; backLabel?: string; actions?: ReactNode }) {
+export function PhoneTopBar({ hidden, onBack, backLabel = 'Back' }: { hidden: boolean; onBack?: () => void; backLabel?: string }) {
   const navigate = useNavigate()
   const slot = useContext(PhoneBarActions)
   const { pathname } = useLocation()
@@ -98,7 +98,7 @@ export function PhoneTopBar({ hidden, onBack, backLabel = 'Back', actions }: { h
             <span>Search</span>
           </button>
         )}
-      <div className="ph-tools" inert={searching}><div className="ph-tools-in">{actions ?? slot}</div></div>
+      <div className="ph-tools" inert={searching}><div className="ph-tools-in">{slot}</div></div>
     </header>
   )
 }

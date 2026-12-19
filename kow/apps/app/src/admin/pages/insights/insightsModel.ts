@@ -28,6 +28,18 @@ export const RANGE_MENU_LABEL: Record<RangeId, string> = {
   custom: 'Custom range',
 }
 
+const DAY_MS = 86_400_000
+
+/** The range in two to four characters, for the phone's range button: "24h", "30d", "1y", "All". A Custom range says how
+    many days it holds ("12d"), or the nearest number of years from 1,000 days ("3y"); its dates are in the fields under
+    the header. */
+export function rangeShort(range: RangeId, fromDay: string, toDay: string): string {
+  if (range === 'all') return 'All'
+  if (range !== 'custom') return range
+  const days = Math.abs(Date.parse(toDay) - Date.parse(fromDay)) / DAY_MS + 1
+  return days < 1000 ? `${days}d` : `${Math.round(days / 365)}y`
+}
+
 /** Days back from today, today included. "All time" asks for ten years: moss refuses a range longer than 3660 days,
     and the API has no way to ask for the whole history. */
 const RANGE_DAYS: Record<Exclude<RangeId, 'custom' | '24h'>, number> = { '7d': 7, '30d': 30, '90d': 90, '1y': 365, all: 3650 }

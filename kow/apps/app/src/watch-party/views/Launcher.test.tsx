@@ -69,7 +69,7 @@ test('the header menu in a room: who is here, the host, what plays and who needs
   expect(screen.getByRole('img', { name: '2 in the room' })).toBeTruthy()
   expect(screen.getByText('Jo is catching up')).toBeTruthy()
   // No room work in the menu: the page has Play and Pause, Invite and Leave.
-  for (const name of ['Pause', 'Play', 'Leave', 'Leave room', 'Copy invite link', 'Watch']) expect(screen.queryByRole('button', { name })).toBeNull()
+  for (const name of ['Pause', 'Play', 'Leave', 'Leave Room', 'Copy invite link', 'Watch']) expect(screen.queryByRole('button', { name })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: /^Open room/ }))
   expect(screen.getByTestId('where').textContent).toBe('/watch-party')
 })

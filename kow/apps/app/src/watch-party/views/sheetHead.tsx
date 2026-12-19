@@ -4,8 +4,9 @@ import { joinErrorText } from '../roster'
 import { useWatchPartySession } from '../session'
 import { useWatchParty } from '../useWatchParty'
 
-/** What a view puts in the phone drawer's header: its title, a Back arrow for a sub-view, and Settings for the host. */
-export interface SheetHead { title: string; back?: () => void; settings?: () => void }
+/** What a view puts in the phone drawer's header: its title, a Back arrow for a sub-view, and Settings.
+    `focusSettings`: the person came back from Settings, so its button takes the focus. */
+export interface SheetHead { title: string; back?: () => void; settings?: () => void; focusSettings?: boolean }
 
 /** Set by the phone drawer (WatchPartyWidget): a view then hands its header to the drawer instead of drawing its own. */
 export const SheetHeadContext = createContext<((head: SheetHead) => void) | null>(null)
@@ -17,7 +18,7 @@ export function useSheetHead(head: SheetHead): boolean {
   // title or the set of buttons changes.
   const latest = useRef(head)
   useLayoutEffect(() => { latest.current = head })
-  const { title } = head
+  const { title, focusSettings } = head
   const hasBack = !!head.back
   const hasSettings = !!head.settings
   useLayoutEffect(() => {
@@ -25,8 +26,9 @@ export function useSheetHead(head: SheetHead): boolean {
       title,
       back: hasBack ? () => latest.current.back?.() : undefined,
       settings: hasSettings ? () => latest.current.settings?.() : undefined,
+      focusSettings,
     })
-  }, [set, title, hasBack, hasSettings])
+  }, [set, title, hasBack, hasSettings, focusSettings])
   return !!set
 }
 

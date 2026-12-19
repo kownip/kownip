@@ -62,6 +62,8 @@ put a Bézier fallback on the line before it.
 - A chart that arrives (`Charts.css`): the columns grow from the baseline (`--dur-slow`, `--ease-out`), lines, bars and cells fade
   in. It runs once, when the chart appears; new figures in a chart on screen do not move. The column under the pointer gets a
   wash behind it and keeps its colour.
+- A choice that makes the page render a lot (`ViewSwitch`): show the choice first and tell the page after that frame is
+  painted. The glide uses `transform` and `opacity` only, so the browser goes on with it while the page renders.
 - Turning a page of a table (`DataTable`): the new rows slide in from the side the page lies on; the pressed arrow is
   squeezed and its chevron pushed that way, and both spring back (`Pagination.css`).
 - Keep overshoot to roughly 10% past the target (scale 1 → 1.1 at most for UI). More reads as a toy.
@@ -86,6 +88,7 @@ layout. Do not write another spring, and do not add a library for one.
 |---|---|---|
 | `travel` | 0.42 s, 0.88 | A thing that makes room for another one (the widgets of the Dashboard) |
 | `settle` | 0.36 s, 0.8 | A thing that was let go |
+| `lens` | 0.46 s, 0.8 | The lens of a `Segmented`: it stretches toward the next option, then settles. A second tap or the end of a drag goes on from its place and speed |
 
 `glide(el, { from, speed, spring, frame })` lets an element glide to its place. To interrupt it, give what `glideAt(el)` says to the
 next `glide`: it goes on from where it is, as fast as it moves. Under reduced motion the element is in its place at once.

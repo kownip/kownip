@@ -215,7 +215,7 @@ test('when a grab goes away the episodes are read again, and the imported row sa
   expect(row('e2').querySelector('.td-m')).toHaveTextContent('Added just now')
 })
 
-test('phone: the row says how far the download is, and the sheet shows the progress button and the labelled actions', async () => {
+test('phone: the row says how far the download is, and the sheet shows the status pill and the labelled actions, Pause among them', async () => {
   phoneWidth()
   const moss = server(true, downloading)
   mount()
@@ -232,8 +232,7 @@ test('phone: the row says how far the download is, and the sheet shows the progr
   fireEvent.click(within(item).getByRole('button', { name: /Second/ }))
   const sheet = await screen.findByRole('dialog')
   const actions = within(sheet).getByRole('group', { name: 'Download actions' })
-  expect(within(actions).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Cancel download…', 'Open in Downloads'])
-  expect(sheet.querySelector('.acq-card.is-compact')).toBeInTheDocument()
+  expect(within(actions).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Pause download', 'Cancel download…', 'Open in Downloads'])
   fireEvent.click(within(sheet).getByRole('button', { name: 'Pause download' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
 })
@@ -350,6 +349,83 @@ test('phone film: the status replaces the Play row', async () => {
     expect(el).toBeInTheDocument()
     return el!
   })
-  expect(main).toHaveTextContent('Importing')
-  expect(document.querySelector('.acq-card.is-compact')).toHaveTextContent('Adding the file to your library')
+  fireEvent.click(within(main).getByRole('button', { name: 'Status: Importing' }))
+  const drawer = await screen.findByRole('dialog', { name: 'Status' })
+  expect(drawer.querySelector('.drawer-bottom')).toBeInTheDocument()
+  expect(drawer).toHaveTextContent('Dune')
+  expect(drawer).toHaveTextContent('Adding the file to your library')
+})
+
+/** The phone's episode sheet of episode 2, open. */
+async function openSheet() {
+  fireEvent.click(await waitFor(() => {
+    const el = document.querySelector<HTMLElement>('.td-pep[data-ep="1-2"] .acq-pstatus')
+    expect(el).toBeInTheDocument()
+    return el!.closest('button')!
+  }))
+  return screen.findByRole('dialog', { name: 'S1 · E2' })
+}
+
+test('phone: the status pill opens the status in a bottom sheet at every stage of a download, and closing it returns to the episode', async () => {
+  for (const [status, name] of [['queued', 'Sent to SABnzbd'], ['downloading', 'Downloading 42%, 4 min left'], ['paused', 'Paused · 42%'], ['checking', 'Verifying, 4 min left'], ['failed', 'Download failed']] as const) {
+    cleanup()
+    phoneWidth()
+    const moss = server(true, at({ grab: grab({ live: { ...live, status } }) as never }))
+    mount()
+    const sheet = await openSheet()
+    const pill = within(sheet).getByRole('button', { name: `Status: ${name}` })
+    expect(pill).toHaveAttribute('aria-haspopup', 'dialog')
+    fireEvent.click(pill)
+    const drawer = await screen.findByRole('dialog', { name: 'Status' })
+    expect(drawer.querySelector('.drawer-bottom')).toBeInTheDocument()
+    expect(drawer).toHaveTextContent('Ashfall.S01E02.1080p.WEB')
+    fireEvent.keyDown(drawer, { key: 'Escape' })
+    expect(screen.queryByRole('dialog', { name: 'Status' })).toBeNull()
+    expect(sheet).toBeInTheDocument()
+    expect(moss.actions()).toEqual([])
+  }
+})
+
+test('phone: Cancel download asks over the status sheet, and Escape closes only the question', async () => {
+  phoneWidth()
+  server(true, downloading)
+  mount()
+  const sheet = await openSheet()
+  fireEvent.click(within(sheet).getByRole('button', { name: /^Status:/ }))
+  const drawer = await screen.findByRole('dialog', { name: 'Status' })
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Cancel download…' }))
+  const ask = await screen.findByText('Cancel this download?')
+  fireEvent.keyDown(ask, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByText('Cancel this download?')).toBeNull())
+  expect(screen.getByRole('dialog', { name: 'Status' })).toBeInTheDocument()
+})
+
+test('phone: Approve and Search now keep the main button, and the summary opens the status', async () => {
+  for (const [over, name, url] of [[{ state: 'pending' }, 'Approve', 'approve'], [{ state: 'wanted', reason: 'no releases were found' }, 'Search now', 'search']] as const) {
+    cleanup()
+    phoneWidth()
+    const moss = server(true, at({ request: request(over) as never }))
+    mount()
+    const sheet = await openSheet()
+    expect(within(sheet).queryByRole('button', { name: /^Status:/ })).toBeNull()
+    fireEvent.click(within(sheet).getByRole('button', { name: /^(Waiting for approval|Not found yet)/ }))
+    expect(await screen.findByRole('dialog', { name: 'Status' })).toBeInTheDocument()
+    expect(moss.actions()).toEqual([])
+    fireEvent.click(sheet.querySelector('.acq-sheet-main button')!)
+    expect(sheet.querySelector('.acq-sheet-main')).toHaveTextContent(name)
+    await waitFor(() => expect(moss.actions()[0]!.url).toMatch(new RegExp(`/r1/${url}$`)))
+  }
+})
+
+test('phone: the status sheet closes when the episode arrives in the library', async () => {
+  phoneWidth()
+  acquisitionTiming.pollMs = 20
+  const moss = server(true, downloading)
+  mount()
+  fireEvent.click(within(await openSheet()).getByRole('button', { name: /^Status:/ }))
+  await screen.findByRole('dialog', { name: 'Status' })
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guideImported as never)
+  moss.set([])
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Status' })).toBeNull())
+  expect(screen.getByRole('dialog', { name: 'S1 · E2' })).toBeInTheDocument()
 })

@@ -145,6 +145,24 @@ body.dt-resizing * { cursor: col-resize !important; }
   .dt.dt-flat tbody tr.dt-detail td { padding: 0; }
 }
 
+/* A phone table (`phoneColumns`): a short header that sorts, then rows of two lines, each a tap target as wide as the
+   screen. */
+.dt.dt-phone { border-collapse: separate; border-spacing: 0; }
+.dt.dt-phone :is(th, td) { padding: 0 8px; text-align: left; }
+.dt.dt-phone :is(th, td):first-child { padding-left: 0; }
+.dt.dt-phone :is(th, td):last-child { padding-right: 0; }
+.dt.dt-phone th { height: var(--control-height); border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: var(--fs-xs); font-weight: 400; white-space: nowrap; }
+.dt.dt-phone th .sort { min-height: var(--control-height); }
+.dt.dt-phone td { height: 56px; overflow: hidden; border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); color: var(--faint); font-size: var(--fs-xs); vertical-align: middle; transition: background-color var(--dur-fast) var(--ease-soft); }
+.dt.dt-phone tbody tr:last-child td { border-bottom: 0; }
+.dt.dt-phone tbody tr { touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.dt.dt-phone tbody tr[data-interactive]:active td { background: var(--active); }
+.dt.dt-phone :is(th, td).n { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dt-phone-name { display: flex; align-items: baseline; gap: 6px; color: var(--text); font-size: var(--fs-sm); font-weight: 500; line-height: 20px; }
+.dt-phone-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dt-phone-tag { flex: none; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.dt-phone-sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 18px; }
+
 /* Wide, scrolling table: the row's hover and selected wash is one strip drawn from the action
    column's side across the whole row, not a wash per cell. A per-cell wash would be faded by the
    edge mask next to the action column while the action column painted its own, leaving a seam. The

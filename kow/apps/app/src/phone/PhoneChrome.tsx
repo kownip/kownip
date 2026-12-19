@@ -13,9 +13,9 @@ export { PHONE_QUERY, PhoneTopBar, usePhoneLayout }
 
 export type PhoneTab = 'home' | 'library' | 'watchParty'
 
-/** The buttons at the right of the phone top bar: `extra`, the Watch Party button (only while Watch Party is on and placed in the top bar), then the account button. */
-export function PhoneBarButtons({ extra }: { extra?: ReactNode }) {
-  return <>{extra}<PhoneWatchPartyButton /><PhoneAccount /></>
+/** The buttons at the right of the phone top bar, on every page and in the admin portal: the Watch Party button (only while Watch Party is on and placed in the top bar), then the account button. */
+function PhoneBarButtons() {
+  return <><PhoneWatchPartyButton /><PhoneAccount /></>
 }
 
 /** The phone top bar's right slot (App gives it through PhoneBarActions). */

@@ -2,11 +2,12 @@
 // pill that shows what the room plays.
 import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
-import { Avatar, ChevronIcon, Drawer, Glass, SlidersIcon, WatchPartyIcon, PauseIcon, usePhone, usePhoneLayout } from '@kow/shared'
+import { Avatar, Drawer, Glass, SlidersIcon, WatchPartyIcon, PauseIcon, usePhone, usePhoneLayout } from '@kow/shared'
 import { useJoinNotice } from './WatchPartyBridge'
 import { readHeroScale } from '../cardSize'
 import { WatchPartyPanel } from './WatchPartyViews'
 import { MemberFaces } from './PlayerWatchParty'
+import { PHASE_NAME, RoomStateIcon } from './RoomStateIcon'
 import { SheetHeadContext, type SheetHead } from './views/sheetHead'
 import { useRoomTitle, Still } from './roomTitle'
 import { findMe, markOf, needsAttention, onePerUser, sameId, shortTitle, titleParts } from './roster'
@@ -97,9 +98,9 @@ function Widget({ variant, onOpenChange }: { variant: 'header' | 'player'; onOpe
   const pop = <div ref={panel} className="wp-pop" style={at}><Glass role="menu" className="wp-glass" aria-label="Watch Party">{content}</Glass></div>
   const body = !open ? null : sheet
     ? (
-      <Drawer variant="bottom" title={head.title} onClose={close} className="wp-drawer"
+      <Drawer variant="bottom" title={head.title} onClose={close} onEscape={head.back} className="wp-drawer"
         back={head.back ? { label: 'Back', onBack: head.back } : undefined}
-        actions={head.settings && <button type="button" className="icon-btn" aria-label="Settings" onClick={head.settings}><SlidersIcon /></button>}>
+        actions={head.settings && <SettingsButton onClick={head.settings} focus={head.focusSettings} />}>
         <SheetHeadContext.Provider value={setHead}>{content}</SheetHeadContext.Provider>
       </Drawer>
     )
@@ -108,16 +109,16 @@ function Widget({ variant, onOpenChange }: { variant: 'header' | 'player'; onOpe
   if (variant === 'player') {
     // In the player the pill shows member faces in a room, and the round Watch Party icon button otherwise.
     const room = watchParty?.room
-    const playing = room?.phase === 'playing'
+    // The chip's mark and name say what the room does. The chip opens the panel; it does not play or pause.
+    const name = room ? `${label}, ${PHASE_NAME[room.phase]}` : label
     return (
       <>
         {room ? (
           <button ref={trigger} type="button" className="kow-glass kow-glass--control pl-btn wp-btn wp-btn--player wp-player-pill"
-            data-material="control" data-needs={prompt || needsYou || undefined} aria-label={label} title={label}
+            data-material="control" data-needs={prompt || needsYou || undefined} aria-label={name} title={name}
             aria-expanded={open} aria-haspopup="dialog" data-pulse={prompt || needsYou || undefined} onClick={() => setOpen(!open)}>
             <MemberFaces members={watchParty.members} room={room} />
-            {playing && <span className="wp-bars" aria-hidden="true"><i /><i /><i /></span>}
-            <ChevronIcon className="wp-player-chev" />
+            <RoomStateIcon phase={room.phase} />
           </button>
         ) : (
           <button ref={trigger} type="button" className="kow-glass kow-glass--control pl-btn wp-btn wp-btn--player" data-material="control"
@@ -136,6 +137,14 @@ function Widget({ variant, onOpenChange }: { variant: 'header' | 'player'; onOpe
       {body}
     </>
   )
+}
+
+/** Settings in the phone drawer's header. `focus`: the person came back from the settings, so it takes the focus as it appears. */
+function SettingsButton({ onClick, focus }: { onClick: () => void; focus?: boolean }) {
+  const button = useRef<HTMLButtonElement>(null)
+  const take = useEffectEvent(() => { if (focus) button.current?.focus() })
+  useEffect(() => { take() }, [])
+  return <button ref={button} type="button" className="icon-btn" aria-label="Settings" onClick={onClick}><SlidersIcon /></button>
 }
 
 /* ---- the pill ---- */

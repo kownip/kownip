@@ -9,7 +9,7 @@ episode opens its own sheet).
 ## Sub-features
 
 - `ta-film-<viewer|admin>` the film's page (`Track Test`): the title button opens the details dialog (on the title
-  page it has no Open link), Mark watched toggles and toggles back.
+  page it has no Open link), Set Watched toggles and toggles back.
   - `ta-film-audio` the Audio menu: one row per track (English E-AC-3 5.1, English AC-3 2.0, French AAC 2.0). Each
     row is picked once; after each pick only that row is checked. The two English tracks are picked one at a time
     (since PR #78, 2026-12-17: the choice is keyed by track number, not language).
@@ -18,11 +18,11 @@ episode opens its own sheet).
   - `ta-film-more-<who>` every More actions entry. Viewer: Get Info, File info, Download, Report a problem. Admin also:
     Manage Files, History, Edit, Delete (each a dialog; Delete is cancelled).
   - `ta-film-play` Play starts the player; Back returns to the title page.
-- `ta-series-<who>` the series' page (`Test Show`): Play S1·E1, Mark show watched (toggle), Collapse/Expand hero, the
+- `ta-series-<who>` the series' page (`Test Show`): Play S1·E1, Set Watched: whole show (toggle), Collapse/Expand hero, the
   season chip, and More actions (viewer: Get Info, Report a problem; admin also Manage Episodes, History,
   Intro/Credits, Edit, Delete).
 - `ta-episode-<who>` the episode row (desktop) or the episode sheet (phone): its Subtitles menu (one checked after each
-  pick) and every entry of its menu: Play from beginning (page), Mark watched (toggle), Details, Download, Report a
+  pick) and every entry of its menu: Play from beginning (page), Set Watched (toggle), Details, Download, Report a
   problem; admin also Intro/Credits and Delete (cancelled).
 - `ta-details-open` from search, a held title (Breaking Bad) opens the details dialog, and its Open link opens the
   title page.

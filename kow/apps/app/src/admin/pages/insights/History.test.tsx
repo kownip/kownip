@@ -171,6 +171,67 @@ test('Reset clears the range and the history filters, and an empty answer says w
   expect(screen.queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
 })
 
+/** Puts the page at phone width: usePhoneLayout asks for 760px. */
+const phoneWidth = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 760px)', media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+
+const header = () => screen.getByRole('heading', { level: 1 }).parentElement!
+const headerButtons = () => within(header()).getAllByRole('button').map((b) => b.getAttribute('aria-label') ?? b.textContent)
+
+test('the header has labelled buttons on a wide page, and no link to Insights', async () => {
+  stub({ '/api/v1/admin/insights/history': () => json(historyBody([play('a')])) })
+  renderAt('/playback?range=7d')
+  await table()
+  expect(headerButtons()).toEqual(['Reset', expect.stringMatching(/^Range: Last 7 days, /), 'Refresh', 'Settings'])
+  expect(header()).toHaveTextContent('Last 7 days')
+  expect(within(header()).queryByRole('link')).not.toBeInTheDocument()
+})
+
+test('on a phone the header has one icon button each for the range, the filters, Refresh and the settings', async () => {
+  stub({ '/api/v1/admin/insights/history': () => json(historyBody([play('a')])) })
+  phoneWidth()
+  renderAt('/playback')
+  await screen.findByText('1 session')
+  expect(headerButtons()).toEqual([expect.stringMatching(/^Range: Last 30 days, days cut in the .+ time zone$/), 'Filters', 'Refresh', 'Playback settings'])
+  expect(header()).toHaveTextContent(/^Playback30d$/)
+  expect(within(header()).queryByRole('link')).not.toBeInTheDocument()
+})
+
+test('on a phone the Filters button says how many are set, and its sheet resets the view', async () => {
+  stub({ '/api/v1/admin/insights/history': () => json(historyBody([play('a')])) })
+  phoneWidth()
+  renderAt('/playback?range=7d&method=transcode&user=u1')
+  await screen.findByText('1 session')
+  expect(header()).toHaveTextContent(/^Playback7d2$/)
+  fireEvent.click(within(header()).getByRole('button', { name: 'Filters, 2 set' }))
+  fireEvent.click(within(await screen.findByRole('dialog', { name: 'Filters' })).getByRole('button', { name: 'Reset range and filters' }))
+  expect(await within(header()).findByRole('button', { name: 'Filters' })).toBeInTheDocument()
+  expect(header()).toHaveTextContent(/^Playback30d$/)
+})
+
+test('on a phone Refresh says that it is busy', async () => {
+  let hold = false
+  let release = () => {}
+  stub({ '/api/v1/admin/insights/history': () => json(historyBody([play('a')])) })
+  const answer = fetch
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (hold && String(url).includes('/insights/history')) await new Promise<void>((done) => { release = done })
+    return answer(url)
+  })
+  phoneWidth()
+  renderAt('/playback')
+  await screen.findByText('1 session')
+  hold = true
+  const refresh = within(header()).getByRole('button', { name: 'Refresh' })
+  await waitFor(() => expect(refresh).toBeEnabled())
+  fireEvent.click(refresh)
+  expect(refresh).toHaveAccessibleName('Refreshing…')
+  expect(refresh).toHaveAttribute('aria-busy', 'true')
+  expect(refresh).toBeDisabled()
+  release()
+  await waitFor(() => expect(refresh).toHaveAccessibleName('Refresh'))
+  expect(refresh).not.toHaveAttribute('aria-busy')
+})
+
 test('a history error offers Retry', async () => {
   stub({ '/api/v1/admin/insights/history': () => json({ error: { code: 'internal', message: 'disk gone' } }, 500) })
   renderAt('/playback')

@@ -15,7 +15,7 @@ export const SWIPE_ACTION_NAMES: Record<SwipeAction, string> = {
   none: 'Nothing',
   play: 'Play or resume',
   restart: 'Play from beginning',
-  watched: 'Mark watched or unwatched',
+  watched: 'Set Watched or Unwatched',
   search: 'Search (administrators)',
 }
 

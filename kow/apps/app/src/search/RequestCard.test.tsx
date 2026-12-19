@@ -161,6 +161,36 @@ test("card: the provider's details fill in the cast, the crew and the links", as
   expect(screen.getByRole('link', { name: /TMDB/ })).toHaveAttribute('href', 'https://www.themoviedb.org/movie/77')
 })
 
+test('card on a phone: the cast is right after the overview, then the key crew, seasons, facts and links, and the crew fold', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width: 760px'), addEventListener: vi.fn(), removeEventListener: vi.fn() }))
+  const row = { ...meta('s1', 'series'), status: 'Ended' }
+  const wait = held([200, details(row, { seasons: GUIDE_SEASONS })])
+  server({ 'GET /api/v1/metadata/s1': [200, row], 'GET /api/v1/metadata/s1/details': wait.reply })
+  mount(<RequestCard hit={SERIES_HIT} onClose={vi.fn()} />)
+  const overview = await screen.findByText('A train at night.')
+  expect(document.querySelector('.drawer-bottom')).not.toBeNull()
+  const inOrder = (...parts: Element[]) => {
+    for (const [i, part] of parts.slice(1).entries()) expect(parts[i]!.compareDocumentPosition(part) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  }
+  // The skeleton holds the cast's place.
+  inOrder(overview, screen.getByLabelText('Loading series details'), screen.getByText('Ended'))
+  wait.release()
+  inOrder(overview, await screen.findByRole('region', { name: 'Cast' }), screen.getByLabelText('Key crew'), screen.getByRole('region', { name: 'Seasons' }),
+    screen.getByText('Ended'), screen.getByRole('link', { name: /IMDb/ }), screen.getByRole('region', { name: 'Crew' }))
+})
+
+test('card: a title with a crew but no cast leaves no gap, and one with neither says so', async () => {
+  const row = meta('m1', 'movie')
+  server({ 'GET /api/v1/metadata/m1/details': [200, details(row, { cast: [] })] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  expect(await screen.findByLabelText('Key crew')).toBeInTheDocument()
+  expect(document.querySelector('.rqc .ef')).toBeNull()
+  cleanup()
+  server({ 'GET /api/v1/metadata/m1/details': [200, details(row, { cast: [], crew: [] })] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  expect(await screen.findByText('No cast or crew is known for this movie.')).toBeInTheDocument()
+})
+
 test('card: the stored row and the request actions show while the details are on the way', async () => {
   const wait = held([200, details(meta('m1', 'movie'))])
   const moss = server({ 'GET /api/v1/metadata/m1/details': wait.reply })

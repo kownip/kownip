@@ -67,11 +67,11 @@ export default async function titleActions({ page, open, app, expect, step, evid
   }
 
   /** Chooses `name` in the menu of `trigger` and returns what it did: a dialog, a new address, a download, a toggled
-      state (Mark watched turns into Mark unwatched; it is turned back) or nothing. */
+      state (Set Watched turns into Set Unwatched; it is turned back) or nothing. */
   const runEntry = async (p, id, trigger, name) => {
     const before = p.url()
     const open0 = await p.getByRole('dialog').or(p.getByRole('alertdialog')).count()
-    const toggle = { 'Mark watched': 'Mark unwatched', 'Mark unwatched': 'Mark watched' }[name]
+    const toggle = { 'Set Watched': 'Set Unwatched', 'Set Unwatched': 'Set Watched' }[name]
     if (toggle) {
       await trigger.click()
       await p.getByRole('menu').last().getByRole('menuitem', { name, exact: true }).click()
@@ -194,7 +194,7 @@ export default async function titleActions({ page, open, app, expect, step, evid
     await expect(sscope.getByRole('button', { name: /^(Play|Resume) S1·E1\b/ })).toBeVisible({ timeout: 30_000 })
     await evidence(p, `ta-series-${who}`)
     await soft(`ta-series-${who}.watched`, async () => {
-      const watched = sscope.getByRole('button', { name: /^Mark show (watched|unwatched)$|^Mark (watched|unwatched)$/ }).first()
+      const watched = sscope.getByRole('button', { name: /^Set (Watched|Unwatched)/ }).first()
       const was = await watched.getAttribute('aria-pressed')
       await watched.click()
       await expect(watched).toHaveAttribute('aria-pressed', was === 'true' ? 'false' : 'true')

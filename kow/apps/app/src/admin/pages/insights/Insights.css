@@ -5,11 +5,21 @@
    live here; the charts are components/charts/Charts.css. */
 .ins-page { container: ins / inline-size; }
 
-/* the header: Reset and Refresh; Refresh turns its arrow while it reads again */
+/* the header's controls (ViewActions): Refresh turns its arrow while it reads again */
 .ins-actions .btn { white-space: nowrap; }
 .ins-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
 .ins-refresh:disabled { cursor: default; }
 .ins-refresh[aria-busy] svg { animation: ins-spin var(--dur-loop) var(--ease-in-out) infinite; --reduced-animation: var(--reduced-pulse); }
+
+/* On a phone they are icon buttons on the title row (PageHeader.css lays the row out), all the size of the settings button */
+.ins-phone-actions :is(.icon-btn, .menu-wrap) { margin: 0; }
+.ins-phone-actions .icon-btn { color: var(--text); }
+.ins-phone-actions .icon-btn:disabled:not([aria-busy]) { opacity: 0.5; }
+/* the range: the calendar and the short form ("30d"), as high as the others and as wide as its text */
+.icon-btn.ins-range-short { display: flex; align-items: center; justify-content: center; gap: var(--space-2xs); inline-size: auto; padding-inline: var(--space-2xs); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* the number of filters set, over the corner of the Filters button, so the button keeps its width */
+.icon-btn.ins-filters { position: relative; }
+.ins-filter-count { position: absolute; inset-block-start: 0; inset-inline-end: 0; display: grid; place-items: center; min-inline-size: 1.6em; block-size: 1.6em; padding-inline: 0.35em; border-radius: var(--radius-control); background: var(--accent); color: var(--ground); font-size: var(--fs-2xs); font-weight: 600; line-height: 1; translate: 25% -25%; }
 
 /* the tabs, the filters and the open tab, one under the other */
 .ins-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); min-width: 0; }
@@ -30,9 +40,9 @@
 .ins-tabline .ins-scope { margin-inline-start: auto; padding-block: var(--space-2xs); }
 /* the filters in the phone sheet: one under the other, each as wide as the sheet */
 .ins-scope-sheet { display: grid; gap: var(--space-2xs); padding-block: var(--space-2xs); }
+.ins-sheet-reset { inline-size: 100%; margin-block-start: var(--space-2xs); }
+.ins-sheet-reset svg { width: var(--icon); height: var(--icon); flex: none; }
 .ins-scope-sheet .kow-select { justify-content: space-between; inline-size: 100%; }
-/* the number of filters set, on the phone's Filters button */
-.ins-filter-count { display: inline-grid; place-items: center; min-inline-size: 1.4em; padding-inline: 0.35em; border: 1px solid var(--surface-line); border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-xs); font-weight: 600; }
 
 /* one tab: the figures and cards one under the other; old figures dim while a new range loads */
 .ins-tab { display: grid; gap: var(--space-md); min-width: 0; transition: opacity var(--dur-base) var(--ease-soft); }
@@ -202,11 +212,16 @@
 }
 @media (max-width: 760px) {
   .ins-card { padding: var(--space-md); }
-  .ins-actions { margin-bottom: var(--space-2xs); }
+  /* the same room under the title row on both pages, with or without a settings button (SectionNav.css) */
+  .page-head.ins-page { row-gap: var(--space-2xs); }
   .ins-range-details { justify-content: flex-start; }
   /* Live's search takes the card's width, with the grouping under it at the same edge */
   .ins-live-tools { flex: 1 1 100%; justify-content: flex-start; }
   .ins-live-tools .kow-input[type='search'] { inline-size: 100%; }
+}
+/* Narrow phones: the buttons give up a little width, so the title and a long Custom range ("395d") share the row */
+@media (max-width: 374px) {
+  .ins-phone-actions .icon-btn:not(.ins-range-short) { inline-size: 38px; }
 }
 }
 

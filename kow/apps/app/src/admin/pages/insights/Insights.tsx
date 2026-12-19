@@ -1,13 +1,12 @@
-import { useState } from 'react'
-import { PageHeader, RefreshIcon, ResetIcon, Select, usePhoneLayout } from '@kow/shared'
-import { useRefreshInsights, type InsightsSort } from '../../api/queries/insights'
+import { HistoryIcon, PageHeader, Select, usePhoneLayout } from '@kow/shared'
+import type { InsightsSort } from '../../api/queries/insights'
 import { LineTabs, lineTabIds } from '../../components/LineTabs'
 import { pageLead } from '../../components/PageLead'
 import { Link } from '../../router'
 import { BandwidthTab } from './BandwidthTab'
 import { DevicesTab } from './DevicesTab'
 import { DetailHost } from './InsightsDetail'
-import { RangeDetails, RangeMenu, ScopeFilters, choice } from './InsightsFilterBar'
+import { RangeDetails, ScopeFilters, ViewActions, choice } from './InsightsFilterBar'
 import { LibraryTab } from './LibraryTab'
 import { LiveTab } from './LiveTab'
 import { PeopleTab } from './PeopleTab'
@@ -36,13 +35,13 @@ const parseMin = (v: string | null) => {
 /** The admin Insights page: what people watched and how the server delivered it, over a range. It is laid out as a page
     of data, not as settings. The range sets the scope of the whole page, so its menu is in the header (RangeMenu); the
     filters that slice the data (Library, User, Minimum sessions) end the tab line; then the open tab's figures and
-    cards. On a phone the filters are one Filters button in the header that opens a sheet. The view lives in the address (`?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…
+    cards. On a phone the header's controls are icon buttons, and the filters are in a sheet that one of them opens. The view lives in the address (`?tab=titles&range=custom&from=2026-11-01&to=2026-11-30&tz=UTC&library=…
     &user=…&sort=watch`), so a reload or a shared link opens the same view. A parameter at its default is left out; the
     time zone is left out while it is the browser's. `?title=movie:<id>` and `?person=<id>` open the detail sheet of a
     title or a person over the page. */
 export function Insights() {
   const view = useInsightsView(['min'])
-  const { params, set, update, range, filtered, reset } = view
+  const { params, set, update, range, filtered } = view
   const tabParam = params.get('tab')
   // Live is the first tab and the default: `?tab=` with no value, or none, opens it.
   const tab: TabId = isTab(tabParam) ? tabParam : 'live'
@@ -58,9 +57,6 @@ export function Insights() {
   const peopleSort = isPeopleSort(sortParam) ? sortParam : DEFAULT_PEOPLE_SORT
   const peopleQ = (params.get('q') ?? '').slice(0, PEOPLE_SEARCH_MAX)
   const peoplePage = parsePage(params.get('page'))
-  const { refresh, fetching } = useRefreshInsights()
-  // "Refreshing…" answers the button; a tab that loads by itself (a new range) only dims its figures.
-  const [refreshing, setRefreshing] = useState(false)
   const props: TabProps = { filters, all: range === 'all' }
   const ids = lineTabIds('ins', tab)
 
@@ -109,28 +105,17 @@ export function Insights() {
           title="Insights"
           {...pageLead('insights')}
           actions={
-            <div className="kow-page-actions ins-actions">
-              {(filtered || min > 0) && !live && (
-                <button type="button" className="btn ghost" onClick={reset}>
-                  <ResetIcon />Reset
-                </button>
+            <ViewActions
+              view={view}
+              filtered={filtered || min > 0}
+              ranged={!live}
+              filters={minSelect}
+              active={min > 0 ? 1 : 0}
+              start={!phone && <Link className="btn" to="/playback">Play history</Link>}
+              end={phone && (
+                <Link className="icon-btn" data-material="control" to="/playback" aria-label="Play history" title="Play history"><HistoryIcon /></Link>
               )}
-              <Link className="btn" to="/playback">Play history</Link>
-              {!live && <RangeMenu view={view} />}
-              {!live && phone && <ScopeFilters view={view} sheet active={min > 0 ? 1 : 0}>{minSelect}</ScopeFilters>}
-              <button
-                type="button"
-                className="btn ins-refresh"
-                disabled={refreshing || fetching}
-                aria-busy={refreshing || undefined}
-                onClick={() => {
-                  setRefreshing(true)
-                  void refresh().finally(() => setRefreshing(false))
-                }}
-              >
-                <RefreshIcon />{refreshing ? 'Refreshing…' : 'Refresh'}
-              </button>
-            </div>
+            />
           }
         />
         <div className="ins-view">
