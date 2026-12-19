@@ -51,7 +51,7 @@ const SECTIONS: Section[] = [
   },
   {
     key: 'calendar', label: 'Calendar', icon: <CalendarIcon />, body: () => <Calendar />,
-    lead: 'See when the next episodes of the series you follow air. Turn the calendar on or off, and choose how it opens. Saved for you, on every device.', summary: 'When the next episodes of your series air.',
+    lead: 'See when the next episodes of the series you follow air. Saved for you, on every device.', summary: 'When the next episodes of your series air.',
   },
   {
     key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, narrow: true, body: () => <Security />,
@@ -136,12 +136,12 @@ function Calendar() {
   const phone = usePhoneLayout()
   const tab: Tab = {
     id: 'calendar',
-    label: 'Calendar',
+    label: 'Display',
     about: 'Turn the calendar on or off, and choose how it opens.',
     groups: [{ rows: [{
       id: 'calendar-enabled',
-      name: 'Calendar',
-      desc: 'Shows when the next episodes of the series you follow air. Turning this off hides the calendar and its buttons in this app. Your series stay in it.',
+      name: 'Show calendar',
+      desc: 'Turning this off hides the calendar and its buttons in this app. Your series stay in it.',
       control: <CalendarSwitch />,
     }, ...(on ? [...(phone ? [] : [{
       id: 'calendar-view',

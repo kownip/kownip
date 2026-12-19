@@ -2,7 +2,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { AddIcon, CalendarIcon, EmptyState, SkeletonBar } from '@kow/shared'
 import { calendarSuggestionsQuery, useSetInCalendar } from '../queries/calendar'
-import { nextText, type Day } from './model'
+import { nextWhen, type Day } from './model'
 import { Art } from './parts'
 
 const MOST = 12
@@ -14,7 +14,7 @@ export function EmptyCalendar({ today, onAddShows }: { today: Day; onAddShows: (
     <div className="cal-empty">
       <EmptyState fill={false} title="Your calendar is empty" icon={<CalendarIcon />}
         action={<button type="button" className="btn primary" onClick={onAddShows}><AddIcon />Add shows</button>}>
-        Add the series you follow. You then see when their next episodes air.
+        Add the series you follow to see when their next episodes air.
       </EmptyState>
       {(isPending || !!data?.items.length) && (
         <section className="cal-soon" aria-labelledby="cal-soon" aria-busy={isPending || undefined}>
@@ -24,9 +24,9 @@ export function EmptyCalendar({ today, onAddShows }: { today: Day; onAddShows: (
             {data?.items.slice(0, MOST).map((series) => (
               <li key={series.id}>
                 <button type="button" className="cal-soon-card" aria-label={`Add ${series.title} to calendar`} onClick={() => mutate({ series, on: true })}>
-                  <span className="cal-soon-art"><Art url={series.poster_url} width={180} /><span className="cal-soon-add" data-material="control" aria-hidden="true"><AddIcon /></span></span>
+                  <span className="cal-soon-art"><Art url={series.poster_url} width={180} /><span className="cal-soon-add" data-material="menu" aria-hidden="true"><AddIcon /></span></span>
                   <span className="cal-card-title">{series.title}</span>
-                  <span className="cal-card-what">{nextText(series, today)}</span>
+                  <span className="cal-card-what">{nextWhen(series, today)}</span>
                 </button>
               </li>
             ))}

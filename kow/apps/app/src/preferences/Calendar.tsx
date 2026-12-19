@@ -5,7 +5,7 @@ import { useCalendarEnabled, useCalendarSpecials, useCalendarView, useWeekStart 
 
 export function CalendarSwitch() {
   const [on, setOn] = useCalendarEnabled()
-  return <Switch label="Calendar" checked={on} onChange={setOn} />
+  return <Switch label="Show calendar" checked={on} onChange={setOn} />
 }
 
 const VIEW_LABELS = Object.fromEntries(VIEW_KEYS.map((key) => [key, VIEWS[key].label]))

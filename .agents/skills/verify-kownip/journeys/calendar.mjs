@@ -53,11 +53,15 @@ const layoutFaults = (page) => page.evaluate(() => {
   const root = document.documentElement
   if (root.scrollWidth > innerWidth + 1) faults.push(`the page scrolls sideways: ${root.scrollWidth} > ${innerWidth}`)
   const shown = (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && el.getClientRects().length > 0
+  /** Text for screen readers only: a 1px box that cuts its text on purpose. */
+  const srOnly = (el) => el.clientWidth <= 1 && el.clientHeight <= 1
   const name = (el) => `${el.className || el.tagName} "${(el.textContent ?? '').trim().slice(0, 40)}"`
+  /** In a strip that scrolls sideways (the season chips): its end is off the screen on purpose. */
+  const inStrip = (el) => { for (let p = el.parentElement; p; p = p.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1) return true; return false }
   for (const el of document.querySelectorAll('main *')) {
-    if (!shown(el)) continue
+    if (!shown(el) || srOnly(el)) continue
     const r = el.getBoundingClientRect()
-    if (r.width && (r.left < -1 || r.right > innerWidth + 1) && !el.closest('[aria-hidden="true"]')) faults.push(`outside the window: ${name(el)}`)
+    if (r.width && (r.left < -1 || r.right > innerWidth + 1) && !el.closest('[aria-hidden="true"]') && !inStrip(el)) faults.push(`outside the window: ${name(el)}`)
     const text = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())
     const style = getComputedStyle(el)
     if (text && style.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1 && style.textOverflow !== 'ellipsis' && style.webkitLineClamp === 'none') faults.push(`cut without an ellipsis: ${name(el)}`)
@@ -92,9 +96,10 @@ const layoutFaults = (page) => page.evaluate(() => {
 export default async function (kit) {
   const { open, app, expect, step, evidence, saveJson, api, phone, state } = kit
   seed(state.root)
-  const viewer = api('viewer')
+  const viewer = await api('viewer')
   const sound = async (page, label) => {
     await page.evaluate(() => Promise.all([...document.images].filter((i) => !i.complete && i.checkVisibility()).map((i) => new Promise((done) => { i.onload = i.onerror = done; setTimeout(done, 5000) }))))
+    await page.mouse.move(2, 2) // no hover style in the picture
     await page.waitForTimeout(500) // the entrance motion ends: a screenshot inside it measures the fade
     await evidence(page, label)
     expect(await layoutFaults(page), label).toEqual([])
@@ -184,9 +189,13 @@ async function onDesktop({ app, expect, step, evidence, saveJson, viewer, sound,
   // cal-open: one click on an entry opens the title page.
   await page.getByRole('link', { name: /Alice in Borderland/ }).or(page.getByRole('button', { name: /^Alice in Borderland/ })).first().click()
   await expect(page).toHaveURL(/#\/title\//)
+  // The page opens folded at the episode: the hero, with the calendar button, is one click away.
+  await expect(page.getByRole('region', { name: 'Episodes' })).toBeVisible()
+  await evidence(page, 'cal-open')
+  await page.getByRole('button', { name: 'Expand hero' }).click()
   const toggle = page.getByRole('button', { name: 'Remove from calendar' }).first()
   await expect(toggle).toBeVisible()
-  await sound(page, 'cal-title').catch((err) => step(`cal-title: title page layout, not the calendar's: ${err.message.split('\n')[0]}`))
+  await sound(page, 'cal-title')
 
   // cal-title: the title page's button removes and adds.
   await toggle.click()
@@ -198,10 +207,10 @@ async function onDesktop({ app, expect, step, evidence, saveJson, viewer, sound,
 
   // cal-prefs: the settings, then off. Off takes the button away everywhere, and the page says how to turn it on.
   await page.goto(app('/preferences/calendar'))
-  await expect(page.getByRole('switch', { name: 'Calendar' })).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Show calendar' })).toBeChecked()
   await sound(page, 'cal-prefs')
-  await page.getByRole('switch', { name: 'Calendar' }).click()
-  await expect(page.getByRole('switch', { name: 'Calendar' })).not.toBeChecked()
+  await page.getByRole('switch', { name: 'Show calendar' }).click()
+  await expect(page.getByRole('switch', { name: 'Show calendar' })).not.toBeChecked()
   await expect.poll(async () => (await viewer.get('/api/v1/me/preferences/calendar')).value.enabled).toBe(false)
   await page.goto(app('/'))
   await page.reload()
@@ -280,14 +289,19 @@ async function onPhone({ app, expect, step, saveJson, viewer, sound, start }) {
   await page.getByRole('link', { name: /The Apothecary Diaries/ }).or(page.getByRole('button', { name: /^The Apothecary Diaries/ })).first().tap()
   await expect(page).toHaveURL(/#\/title\//)
   await expect(page.getByRole('button', { name: 'Remove from calendar' }).first()).toBeVisible()
-  await page.waitForTimeout(800)
-  await page.screenshot({ path: undefined })
+  await sound(page, 'cal-open')
+  // The season chips stop below the sheet's close button.
+  const close = await page.getByRole('dialog').getByRole('button', { name: 'Close' }).first().boundingBox()
+  const chip = await page.getByRole('group', { name: 'Season' }).getByRole('button').first().boundingBox()
+  expect(chip.y).toBeGreaterThanOrEqual(close.y + close.height - 1)
+  await page.getByRole('button', { name: 'Remove from calendar' }).first().scrollIntoViewIfNeeded()
+  await sound(page, 'cal-title')
 
   // cal-prefs
   await page.goto(app('/preferences/calendar'))
-  await expect(page.getByRole('switch', { name: 'Calendar' })).toBeChecked()
+  await expect(page.getByRole('switch', { name: 'Show calendar' })).toBeChecked()
   await sound(page, 'cal-prefs')
-  await page.getByRole('switch', { name: 'Calendar' }).tap()
+  await page.getByRole('switch', { name: 'Show calendar' }).tap()
   await page.goto(app('/'))
   await expect(page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name: 'Library' })).toBeVisible()
   await expect(tab).toHaveCount(0)

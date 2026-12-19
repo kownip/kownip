@@ -288,8 +288,14 @@ export const nextDay = (series: UpcomingSeries): Day => parseDay(series.next_epi
 
 /** When a series comes back: "In 5 days · S2 · E5" (a narrow line breaks after the first dot, not before it). A series with no date says why. */
 export function nextText({ next_episode: next, status }: Pick<CalendarSeries, 'next_episode' | 'status'>, today: Day): string {
+  const when = nextWhen({ next_episode: next, status }, today)
+  return next ? `${when}\u00a0· ${releaseCode({ season: next.season_number, episodes: [next] })}` : when
+}
+
+/** How far away that episode is, with no code: for a card too narrow for both. */
+export function nextWhen({ next_episode: next, status }: Pick<CalendarSeries, 'next_episode' | 'status'>, today: Day): string {
   const day = next && parseDay(next.air_date)
-  if (day) return `${relativeDay(day, today)}\u00a0· ${releaseCode({ season: next.season_number, episodes: [next] })}`
+  if (day) return relativeDay(day, today)
   return status === 'Ended' || status === 'Canceled' ? status : 'No date yet'
 }
 

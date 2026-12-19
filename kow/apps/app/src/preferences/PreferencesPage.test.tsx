@@ -99,7 +99,7 @@ test('Calendar: the switch, and while it is on the view, the week start and the 
   fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Week starts on' })).getByRole('radio', { name: 'Monday' }))
   fireEvent.click(screen.getByRole('switch', { name: 'Show specials' }))
   expect(['view', 'weekStart', 'specials'].map((k) => localStorage.getItem(`kow.calendar.${k}`))).toEqual(['"list"', '"monday"', 'true'])
-  fireEvent.click(screen.getByRole('switch', { name: 'Calendar' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Show calendar' }))
   expect(localStorage.getItem('kow.calendar.enabled')).toBe('false')
   expect(screen.queryByRole('radiogroup')).toBeNull()
   expect(screen.queryByRole('switch', { name: 'Show specials' })).toBeNull()
