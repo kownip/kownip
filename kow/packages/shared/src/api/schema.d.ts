@@ -5357,6 +5357,10 @@ export interface paths {
          *     - `preference` (the signed-in user only, not administrators): the user
          *       saved or cleared a preference, from any device. The id is the key
          *       (`getPreference`); refetch it.
+         *     - `calendar` (the signed-in user only, not administrators): the user
+         *       added a series to the calendar or removed one, from any device. The
+         *       id is the series. Refetch `listCalendar`, `listCalendarSeries` and
+         *       `listCalendarSuggestions`.
          *     - `library` (every user who may see that library, and
          *       administrators): titles were added to or removed from the library,
          *       or their metadata or artwork changed. The id is the library. Refetch
@@ -6360,6 +6364,7 @@ export interface paths {
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `calendar` | yes | `enabled`, `view`, `weekStart`, `specials` |
                  *     | `recent-searches` | yes | `items` |
                  *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
@@ -6388,7 +6393,7 @@ export interface paths {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "calendar" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -6415,6 +6420,105 @@ export interface paths {
         post?: never;
         /** Clear one of the signed-in user's preferences */
         delete: operations["deletePreference"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/calendar": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Episodes of the signed-in user's calendar series that air in a date range
+         * @description Every episode, with or without a file, whose `air_date` is from `from`
+         *     to `to`, both included, of the series the user added to the calendar
+         *     (`addCalendarSeries`). Ordered by air date, series title, season and
+         *     episode. A series in a library the user may not see is left out; it
+         *     shows again when the user gets access back. Air dates have no time or
+         *     time zone: they are the dates the metadata provider gives. Specials
+         *     (season 0) are included; a client hides them when the user's
+         *     `calendar` preference says so.
+         */
+        get: operations["listCalendar"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/calendar/series": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The series in the signed-in user's calendar
+         * @description Each series with its next episode: the first one that airs on or after
+         *     `from`, specials left out. The series with the nearest next episode is
+         *     first; those with none come last, by title. A series in a library the
+         *     user may not see is left out.
+         */
+        get: operations["listCalendarSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/calendar/series/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Add a series to the signed-in user's calendar
+         * @description Idempotent. An addition sends the event `calendar` (id: the series) to
+         *     the user's own event stream (`connectEvents`).
+         */
+        put: operations["addCalendarSeries"];
+        post?: never;
+        /**
+         * Remove a series from the signed-in user's calendar
+         * @description Idempotent. A removal sends the event `calendar`, as an addition does.
+         */
+        delete: operations["removeCalendarSeries"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/calendar/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Series with an episode to come that are not in the calendar
+         * @description At most 20 series the user may see, not in the calendar, with an
+         *     episode that airs on or after `from` (specials left out), nearest next
+         *     episode first.
+         */
+        get: operations["listCalendarSuggestions"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -8678,10 +8782,10 @@ export interface components {
             /** @enum {string} */
             t: "change";
             /**
-             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to; `library` (the ids are libraries whose titles changed) reaches every user who may see that library.
+             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` and `calendar` reach only the user they belong to; `library` (the ids are libraries whose titles changed) reaches every user who may see that library.
              * @enum {string}
              */
-            kind: "job" | "grab" | "request" | "preference" | "library";
+            kind: "job" | "grab" | "request" | "preference" | "calendar" | "library";
             /** @description The changed rows, each once. */
             ids: string[];
         } | {
@@ -11920,13 +12024,13 @@ export interface components {
         Preference: {
             key: string;
             /** @description The saved document, in the shape of its key (see the `key` parameter of `getPreference`). */
-            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["AdminPortalPreference"];
+            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["CalendarPreference"] | components["schemas"]["AdminPortalPreference"];
             /** Format: date-time */
             updated_at: string;
         };
         PreferenceUpdate: {
             /** @description The document, in the shape of its key (see the `key` parameter of `putPreference`). */
-            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["AdminPortalPreference"];
+            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["CalendarPreference"] | components["schemas"]["AdminPortalPreference"];
         };
         /** @description `original`, `none`, or a language code such as `en`, `jpn` or `pt-BR`. */
         PreferenceLanguage: string;
@@ -12059,6 +12163,25 @@ export interface components {
             version: 1;
             /** @description The searches, newest first. A blank one is refused. */
             items?: string[];
+        };
+        /** @description Key `calendar`. How the calendar page looks, and whether the user has it. */
+        CalendarPreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @description False hides the calendar in the client. Absent: shown. */
+            enabled?: boolean;
+            /**
+             * @description The layout on a wide screen. Absent: `month`.
+             * @enum {string}
+             */
+            view?: "month" | "week" | "list";
+            /**
+             * @description Absent: `auto`, the custom of the viewer's language.
+             * @enum {string}
+             */
+            weekStart?: "auto" | "sunday" | "monday";
+            /** @description True shows specials (season 0). Absent: hidden. */
+            specials?: boolean;
         };
         /** @description Key `admin-portal`. */
         AdminPortalPreference: {
@@ -12445,6 +12568,46 @@ export interface components {
                  */
                 seq: number;
             };
+        };
+        /** @description One episode in the calendar. The image and series fields let a client draw it without another call. */
+        CalendarEpisode: {
+            id: string;
+            series_id: string;
+            series_title: string;
+            season_number: number;
+            number: number;
+            title: string;
+            /** @description Omitted when there is none. */
+            overview?: string;
+            /** Format: date */
+            air_date: string;
+            /** @description Omitted when unknown. */
+            runtime_s?: number;
+            /** @description The episode has a live video file. */
+            available: boolean;
+            /** @description The user watched it. */
+            watched: boolean;
+            /** @description The series poster. Omitted when there is none. */
+            poster_url?: string;
+            /** @description The series backdrop. Omitted when there is none. */
+            backdrop_url?: string;
+            /** @description The episode's still, else its thumbnail (as `getEpisode` gives it). Omitted when there is neither. */
+            still_url?: string;
+        };
+        CalendarSeries: {
+            id: string;
+            title: string;
+            library_id: string;
+            /** @description Omitted when unknown. */
+            year?: number;
+            /** @description The provider's status, such as `Returning Series` or `Ended`. Omitted when unknown. */
+            status?: string;
+            /** @description Omitted when there is none. */
+            poster_url?: string;
+            next_episode: components["schemas"]["CalendarEpisode"] | null;
+        };
+        CalendarSeriesList: {
+            items: components["schemas"]["CalendarSeries"][];
         };
         /**
          * @description One card of `listContinueWatching`. `kind` names the catalog route for
@@ -16296,6 +16459,8 @@ export interface components {
          *     is a 400.
          */
         InsightsFrom: string;
+        /** @description The viewer's own date today. The next episode airs on or after it. */
+        CalendarFrom: string;
         /** @description The end of the range, exclusive. Default and maximum is now. */
         InsightsTo: string;
         /**
@@ -24767,6 +24932,7 @@ export interface operations {
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `calendar` | yes | `enabled`, `view`, `weekStart`, `specials` |
                  *     | `recent-searches` | yes | `items` |
                  *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
@@ -24795,7 +24961,7 @@ export interface operations {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "calendar" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -24844,6 +25010,7 @@ export interface operations {
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `calendar` | yes | `enabled`, `view`, `weekStart`, `specials` |
                  *     | `recent-searches` | yes | `items` |
                  *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
@@ -24872,7 +25039,7 @@ export interface operations {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "calendar" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -24934,6 +25101,7 @@ export interface operations {
                  *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `calendar` | yes | `enabled`, `view`, `weekStart`, `specials` |
                  *     | `recent-searches` | yes | `items` |
                  *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
@@ -24962,7 +25130,7 @@ export interface operations {
                  *     user's own event stream (`connectEvents`), so another device
                  *     refetches. No other user hears of it, administrators included.
                  */
-                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "calendar" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.playback.seek_seconds" | "user.settings.playback.quality" | "user.settings.playback.hide_controls_seconds" | "user.settings.playback.skip_buttons" | "user.settings.playback.remember_volume" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -24985,6 +25153,128 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    listCalendar: {
+        parameters: {
+            query: {
+                /** @description The first date. */
+                from: string;
+                /** @description The last date. Before `from`, or more than 100 days after it, is a 400. */
+                to: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The episodes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CalendarEpisode"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    listCalendarSeries: {
+        parameters: {
+            query: {
+                /** @description The viewer's own date today. The next episode airs on or after it. */
+                from: components["parameters"]["CalendarFrom"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSeriesList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    addCalendarSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series is in the calendar. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    removeCalendarSeries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series is not in the calendar. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    listCalendarSuggestions: {
+        parameters: {
+            query: {
+                /** @description The viewer's own date today. The next episode airs on or after it. */
+                from: components["parameters"]["CalendarFrom"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series. `next_episode` is never null here. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CalendarSeriesList"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
         };
     };
     listContinueWatching: {
