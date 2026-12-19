@@ -1126,6 +1126,8 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Menus: `Menu`. The row menu on a multi-selection offers only what applies to every
   selected row, with the selection count as its heading.
 - Tooltips: `Tip` inside an `icon-btn`.
+- A panel beside a button in a box that cuts what leaves it: `Popover` with `anchor="float"` and a `label`
+  (`apps/app/src/home/Popover.tsx`). It is a dialog that takes the focus and stays inside the window.
 - Icons: `packages/shared/src/icons/`, one file per icon re-exported from its `index.ts`, drawn in the shared
   `Icon` frame (20px viewBox, stroke 1.5, round caps and joins, no fill); pill state shapes use
   `Shape`. Add a new icon there; a new icon next to the select-all or scan icons should
@@ -1189,6 +1191,24 @@ If a page needs a value that is not a token, add the token and document it in `T
 - Menus open in a portal and flip upward near the bottom edge.
 - Keyboard: toolbar buttons, menus (arrows, Home, End, Escape) and rows all work.
 - Every icon-only control has an accessible name.
+
+## The calendar
+
+`#/calendar` (`apps/app/src/calendar/`) shows when the series a person follows air. `model.ts` has the data and the rules: a
+`Day` is a plain `YYYY-MM-DD` with no time zone (never parse an `air_date` with `new Date(text)`), a `Release` is what one series
+airs in one season on one day, and `VIEWS` says for each view its range, its step and its title. Pages read it; they add no date
+arithmetic of their own.
+
+- **Wide**: one header row (`‹ Today ›`, the period, `Month | Week | List`, Add shows, the menu). The view is in `kow.calendar.view`.
+  The month fills the window and shows the releases that fit in a day; `+n more` opens the day (`Popover` with
+  `anchor="float"`). From a 1500px body (a container query) Up next stands beside the month and the week.
+- **Phone**: a small month with up to three dots a day, and under it the releases from the picked day on. A swipe turns the month.
+- **State of a release**: no mark (not in the library), a ring (some episodes), a dot (all), a check (watched). What is over is dimmed.
+- **Add shows** (`AddShowsDialog`): a series goes in or out with one press, at once (`useSetInCalendar` puts it back if moss
+  refuses). The title page has the same action (`useSeriesCalendar`).
+- **Accent**: today, and the chosen view. Nothing else on the page takes it.
+- **Off** (Preferences, Calendar): `useCalendarEnabled` hides the header button, the phone tab, the `g c` key with its help line,
+  and the title page's action. `CalendarGate` then shows at `#/calendar` how to turn it on.
 
 ## The Watch Party widget
 
@@ -1282,7 +1302,7 @@ change. The admin portal keeps its own frame.
   the Search page it is the live field (`?q=`) and the page hides its own field. Focus opens it to the full width; the
   mark and the Watch Party button step aside. One X at its right end clears the text ("Clear search", the focus stays),
   or, when the field is empty, closes search and goes back ("Close search").
-- **Tab bar** (`PhoneTabs`): Home (`#/`), Library (`library/*`), More (`more` and `preferences/*`). It is the settings
+- **Tab bar** (`PhoneTabs`): Home (`#/`), Library (`library/*`), Calendar (`calendar`, while it is on in Preferences), More (`more` and `preferences/*`). It is the settings
   pages' phone tab bar: the markup and CSS of the Shell's phone side rail (`Shell.css`, the `.ph-rail` box). The page
   keeps `--phone-tabs-h` (plus the bottom safe area) free at the bottom. The mini player and toasts sit above it; the
   full player hides it.

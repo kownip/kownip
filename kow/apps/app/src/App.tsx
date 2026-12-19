@@ -28,6 +28,9 @@ import { WatchPartyInvitePage, WatchPartyPage, WatchPartySettingsPage, WatchPart
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
 import { forgetHomeCopies } from './home/homeCopy'
+import { CalendarPage } from './calendar/CalendarPage'
+import { CalendarGate } from './calendar/CalendarGate'
+import { useCalendarEnabled } from './calendar/settings'
 import { PHONE_BAR_ACTIONS, usePhoneLayout } from './phone/PhoneChrome'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -48,6 +51,7 @@ export function AppRoutes() {
   const navigate = useNavigate()
   const location = useLocation()
   const { pathname } = location
+  const [calendar] = useCalendarEnabled()
   // At phone width a title is a sheet over the page it was opened from (the background location). That page keeps
   // rendering underneath, so closing the sheet finds it as it was. A direct load or a reload has Home underneath.
   const phone = usePhoneLayout()
@@ -82,7 +86,7 @@ export function AppRoutes() {
           document.dispatchEvent(new CustomEvent('kow:go-rail', { detail: railLink }))
           return
         }
-        const destination = key === 'h' ? '/' : key === 'l' ? '/library' : key === ',' ? '/preferences' : key === '.' && state.user.is_admin ? '/admin/dashboard' : undefined
+        const destination = key === 'h' ? '/' : key === 'l' ? '/library' : key === 'c' && calendar ? '/calendar' : key === ',' ? '/preferences' : key === '.' && state.user.is_admin ? '/admin/dashboard' : undefined
         if (destination) { event.preventDefault(); void navigate(destination) }
       } else if (key === 'l' && pathname === '/' && !document.querySelector('[role="dialog"], [role="menu"], dialog[open], .pl[data-mode="full"]')) {
         event.preventDefault()
@@ -98,7 +102,7 @@ export function AppRoutes() {
     document.addEventListener('keydown', onKey, true)
     window.addEventListener('blur', end)
     return () => { document.removeEventListener('keydown', onKey, true); window.removeEventListener('blur', end); end() }
-  }, [navigate, pathname, state])
+  }, [calendar, navigate, pathname, state])
   useEffect(() => {
     if (state.status !== 'signedIn') return
     const onKey = (event: KeyboardEvent) => {
@@ -155,6 +159,7 @@ export function AppRoutes() {
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
+      <Route path="calendar" element={<RequireAuth><ToastProvider><CalendarGate><CalendarPage /></CalendarGate></ToastProvider></RequireAuth>} />
       <Route path="watch-party" element={<RequireAuth><ToastProvider><WatchPartyGate><WatchPartyPage /></WatchPartyGate></ToastProvider></RequireAuth>} />
       <Route path="watch-party/invite" element={<RequireAuth><ToastProvider><WatchPartyGate><WatchPartyInvitePage /></WatchPartyGate></ToastProvider></RequireAuth>} />
       <Route path="watch-party/settings" element={<RequireAuth><ToastProvider><WatchPartyGate><WatchPartySettingsPage /></WatchPartyGate></ToastProvider></RequireAuth>} />

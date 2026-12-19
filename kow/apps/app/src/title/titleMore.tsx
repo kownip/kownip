@@ -2,7 +2,7 @@
 // The title page and the library's poster cards show the same menu, so both build it here.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  DownloadIcon, InfoIcon, UserIcon, WarningIcon,
+  CalendarIcon, DownloadIcon, InfoIcon, UserIcon, WarningIcon,
   useErrorToast, type components, type MenuEntry,
 } from '@kow/shared'
 import type { LoadedTitle } from '../queries/titleCalls'
@@ -10,6 +10,7 @@ import { downloadFile } from './playback'
 import { fileRows } from './EpisodeFacts'
 import { useTitleActionEntries, type TitleAction } from './TitleActions'
 import { RequestCard } from '../search/RequestCard'
+import { useSeriesCalendar } from '../calendar/useCalendarToggle'
 import { MovieMonitoringDialog, SeriesMonitoringDialog } from './MonitoringDialog'
 import { ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
@@ -84,9 +85,10 @@ export function useTitleMore({ kind, id, name, title, fileId, canOpenInfo = true
   const ref = { kind, id, title: name }
   const [reporting, setReporting] = useState(false)
   const reportEntry: MenuEntry = { label: 'Report a problem', icon: <WarningIcon />, onSelect: () => setReporting(true) }
+  const calendar = useSeriesCalendar(title?.kind === 'series' ? title.series : undefined)
   const baseMore: MenuEntry[] = kind === 'movie'
     ? [{ label: 'File info', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : []), reportEntry]
-    : [reportEntry]
+    : [...(calendar ? [{ label: calendar.on ? 'Remove from calendar' : 'Add to calendar', icon: <CalendarIcon />, onSelect: calendar.toggle }] : []), reportEntry]
   const manualMovieEntry: MenuEntry = { label: 'Manual Search', icon: <UserIcon />, onSelect: () => setManualMovie(true) }
   // An administrator finds the title actions at the top, with the general items below them. Search Movie there is the
   // film's one automatic search, with Manual Search after it.

@@ -799,3 +799,74 @@ test('wide: a season with a long name of its own has its number on the chip, and
   expect(within(panel).getByRole('heading', { name })).toBeInTheDocument()
   expect(within(panel).getByText('Ashfall · Season 2')).toBeInTheDocument()
 })
+
+/* ---- the calendar ---- */
+
+/** A moss whose calendar holds the series in `mine`. Any other request is not found, as in the other tests. */
+function calendarMoss(mine: string[]) {
+  const sent: string[] = []
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const path = String(url)
+    const one = /\/me\/calendar\/series\/([^?]+)$/.exec(path)?.[1]
+    if (one) {
+      sent.push(`${init?.method} ${one}`)
+      mine = init?.method === 'PUT' ? [...mine, one] : mine.filter((id) => id !== one)
+      return new Response(null, { status: 204 })
+    }
+    if (path.includes('/me/calendar/series')) return new Response(JSON.stringify({ items: mine.map((id) => ({ id, title: 'Ashfall', library_id: 'l1', next_episode: null })) }), { status: 200 })
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
+  }))
+  return sent
+}
+
+test('a series goes into the calendar and out of it from its page, and from its More menu', async () => {
+  const sent = calendarMoss([])
+  mount(series, null)
+  const add = await screen.findByRole('button', { name: 'Add to calendar' })
+  expect(add).toHaveAttribute('aria-pressed', 'false')
+  fireEvent.click(add)
+  expect(await screen.findByRole('button', { name: 'Remove from calendar' })).toHaveAttribute('aria-pressed', 'true')
+  expect(await screen.findByText('Ashfall is in your calendar.')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'View calendar' })).toBeInTheDocument()
+  const menu = await openDesktopMore()
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Remove from calendar' }))
+  expect(await screen.findByRole('button', { name: 'Add to calendar' })).toBeInTheDocument()
+  expect(sent).toEqual(['PUT s1', 'DELETE s1'])
+})
+
+test('phone: the calendar is one of the labelled actions of a series', async () => {
+  phoneWidth()
+  calendarMoss(['s1'])
+  mount(series, null)
+  const actions = await screen.findByRole('group', { name: 'Title actions' })
+  expect(await within(actions).findByRole('button', { name: 'Remove from calendar' })).toHaveTextContent('Calendar')
+})
+
+test('a movie has no calendar button, and no title has one while the calendar is off', async () => {
+  calendarMoss([])
+  mount(movie, null)
+  expect(await screen.findByRole('button', { name: 'More actions' })).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /calendar/ })).toBeNull()
+  cleanup()
+  localStorage.setItem('kow.calendar.enabled', 'false')
+  mount(series, null)
+  const menu = await openDesktopMore()
+  expect(within(menu).queryByRole('menuitem', { name: /calendar/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /calendar/ })).toBeNull()
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/me/calendar'))).toEqual([])
+  localStorage.removeItem('kow.calendar.enabled')
+})
+
+test('a link to an episode that has not aired opens its season at it', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValueOnce({
+    seasons: [{ number: 1, title: 'Season 1', episode_count: 2, available_count: 1 }],
+    items: [
+      { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', availability: 'available', playable: true, files: [] },
+      { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Later', air_date: '2999-01-01', availability: 'unaired', playable: false, files: [] },
+    ],
+  } as never)
+  vi.mocked(loadEpisode).mockResolvedValueOnce({ id: 'e2', season_id: 'se1', number: 2, title: 'Later' } as never)
+  mount(series, null, vi.fn(), { startCollapsed: true, path: '/?episode=e2' })
+  await waitFor(() => expect(document.querySelector('[data-ep="1-2"]')).toHaveClass('is-sel'))
+  expect(document.querySelector('[data-ep="e1"]')).not.toHaveClass('is-sel')
+})

@@ -5,11 +5,16 @@ import { adminSearch, listSettingAreas, searchCatalog, searchOnline, type Search
 export const searchKeys = {
   all: ['search'] as const,
   quick: (q: string) => ['search', q] as const,
+  series: (q: string) => ['search', 'series', q] as const,
   page: (q: string, kinds: string, libraryId: string) => ['search', 'page', q, kinds, libraryId] as const,
 }
 
 /** The first hits for the search pane on Home. */
 export const quickSearchQuery = (q: string, limit: number) => queryOptions({ queryKey: searchKeys.quick(q), queryFn: () => searchCatalog({ q, limit }) })
+
+/** The series of the library that match, for Add shows. A hit of a provider (`discovery`) is not in the library. */
+export const seriesSearchQuery = (q: string) =>
+  queryOptions({ queryKey: searchKeys.series(q), queryFn: () => searchCatalog({ q, kinds: ['series'], limit: 20 }), select: (page) => page.items.filter((hit) => hit.kind === 'series' && !hit.discovery) })
 
 /** The catalog hits of the results page, a page at a time. */
 export const searchPageQuery = (q: string, kinds: SearchKind[], libraryId: string) =>

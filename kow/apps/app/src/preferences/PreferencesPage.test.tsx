@@ -93,6 +93,25 @@ test('Watch Party is its own page: General has no switch for it, /preferences/wa
   expect(await screen.findByRole('switch', { name: 'Watch Party' })).toBeInTheDocument()
 })
 
+test('Calendar: the switch, and while it is on the view, the week start and the specials', () => {
+  renderAt('/preferences/calendar')
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Calendar view' })).getByRole('radio', { name: 'List' }))
+  fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Week starts on' })).getByRole('radio', { name: 'Monday' }))
+  fireEvent.click(screen.getByRole('switch', { name: 'Show specials' }))
+  expect(['view', 'weekStart', 'specials'].map((k) => localStorage.getItem(`kow.calendar.${k}`))).toEqual(['"list"', '"monday"', 'true'])
+  fireEvent.click(screen.getByRole('switch', { name: 'Calendar' }))
+  expect(localStorage.getItem('kow.calendar.enabled')).toBe('false')
+  expect(screen.queryByRole('radiogroup')).toBeNull()
+  expect(screen.queryByRole('switch', { name: 'Show specials' })).toBeNull()
+})
+
+test('Calendar on a phone has no view to choose', () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  renderAt('/preferences/calendar')
+  expect(screen.getByRole('radiogroup', { name: 'Week starts on' })).toBeInTheDocument()
+  expect(screen.queryByRole('radiogroup', { name: 'Calendar view' })).toBeNull()
+})
+
 test('Player Video shows Controls as a section of its own, without the removed settings', () => {
   renderAt('/preferences/player')
   const controls = screen.getByRole('heading', { level: 2, name: 'Controls' }).closest('section')!

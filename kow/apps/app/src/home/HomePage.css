@@ -75,6 +75,9 @@
 @property --finder-s { syntax: '<number>'; inherits: true; initial-value: 1; }
 .hm-pop-panel--screen { position: fixed; top: 16vh; left: 50%; width: max-content; translate: calc(-50% + var(--dx, 0px)) var(--dy, 0px); transition: --finder-w var(--dur-slow) var(--ease-in-out), --finder-h var(--dur-slow) var(--ease-in-out), --finder-s var(--dur-slow) var(--ease-in-out); }
 .hm-pop-panel--screen[data-glide] { transition: --finder-w var(--dur-slow) var(--ease-in-out), --finder-h var(--dur-slow) var(--ease-in-out), --finder-s var(--dur-slow) var(--ease-in-out), translate var(--dur-slow) var(--ease-in-out); }
+/* A panel beside a trigger that sits in a box which cuts what leaves it. Popover.tsx sets left and top. It is in front of the
+   shortcuts button (40), and behind a menu opened from it (52). */
+.hm-pop-panel--float { position: fixed; z-index: 41; top: 0; left: 0; outline: 0; }
 .hm-pane { width: 260px; max-width: calc(100vw - 2 * var(--gap)); padding: 8px; }
 .hm-pane--wide { width: var(--finder-w, 620px); padding: var(--gap); }
 .hm-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }

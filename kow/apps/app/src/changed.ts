@@ -4,6 +4,7 @@
    The code that makes a change still invalidates what is on show. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { dashboardKeys, jobKeys, jobsKeys, jobTaskKeys, libraryKeys, queueKeys, scanKeys, titleMetadataKeys } from '@kow/shared'
+import { calendarKeys } from './queries/calendar'
 import { continueKeys, episodeKeys, seriesEpisodesKeys, titleKeys } from './queries/titles'
 
 export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
@@ -55,5 +56,5 @@ export const librariesChanged = (client: QueryClient) =>
   markOld(client, libraryKeys.all, ['library'], ['users'], ['search'], ['library-profiles'], ['request-options'], continueKeys.all, dashboardKeys.all)
 
 /** Watch progress was saved or cleared. The season list opens at the season of Continue watching, so a page on show
-    keeps its place. */
-export const watchChanged = (client: QueryClient) => markOld(client, continueKeys.all)
+    keeps its place. The calendar marks what was watched. */
+export const watchChanged = (client: QueryClient) => markOld(client, continueKeys.all, calendarKeys.all)

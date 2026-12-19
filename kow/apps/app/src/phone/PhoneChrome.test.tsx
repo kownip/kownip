@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
-import { AuthProvider, PhoneBarActions, RequireAuth } from '@kow/shared'
+import { AuthProvider, PhoneBarActions, RequireAuth, writeStored } from '@kow/shared'
+import { CALENDAR_ENABLED } from '../storageKeys'
 import { setWatchPartyPlace } from '../watch-party/enabled'
 import { PHONE_BAR_ACTIONS, PhoneChrome } from './PhoneChrome'
 import { MorePage, MorePreferencesPage, MoreSystemPage, systemGroups } from './MorePage'
@@ -79,10 +80,10 @@ test('for an admin, System on More opens its own screen, which goes back to More
   await waitFor(() => expect(where()).toBe('/more'))
 })
 
-test('the bar has Home, Library and Watch Party in that order, and Watch Party opens /watch-party marked current', async () => {
+test('the bar has Home, Library, Calendar and Watch Party in that order, and Watch Party opens /watch-party marked current', async () => {
   mount('/', <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>)
   const bar = await screen.findByRole('navigation', { name: 'Main' })
-  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Watch Party'])
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Calendar', 'Watch Party'])
   fireEvent.click(within(bar).getByRole('link', { name: 'Watch Party' }))
   await waitFor(() => expect(where()).toBe('/watch-party'))
   expect(within(bar).getByRole('link', { name: 'Watch Party' })).toHaveAttribute('aria-current', 'page')
@@ -90,13 +91,23 @@ test('the bar has Home, Library and Watch Party in that order, and Watch Party o
 
 const signedIn = <RequireAuth><PhoneChrome hidden={false} /></RequireAuth>
 
-test('place top: the bottom bar has only Home and Library, and the top bar has Watch Party left of Account', async () => {
+test('place top: the bottom bar has Home, Library and Calendar, and the top bar has Watch Party left of Account', async () => {
   setWatchPartyPlace('u2', 'top')
   mount('/', signedIn)
   const bar = await screen.findByRole('navigation', { name: 'Main' })
-  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library'])
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Calendar'])
   const buttons = within(screen.getByRole('banner')).getAllByRole('button').map((b) => b.getAttribute('aria-label'))
   expect(buttons.slice(-2)).toEqual(['Watch Party', 'Account'])
+})
+
+test('the Calendar tab opens /calendar marked current, and goes when the calendar is off', async () => {
+  mount('/', signedIn)
+  const bar = await screen.findByRole('navigation', { name: 'Main' })
+  fireEvent.click(within(bar).getByRole('link', { name: 'Calendar' }))
+  await waitFor(() => expect(where()).toBe('/calendar'))
+  expect(within(bar).getByRole('link', { name: 'Calendar' })).toHaveAttribute('aria-current', 'page')
+  act(() => writeStored(CALENDAR_ENABLED, false))
+  expect(within(bar).getAllByRole('link').map((t) => t.textContent)).toEqual(['Home', 'Library', 'Watch Party'])
 })
 
 test('place top: the button opens /watch-party and is marked there; tapping it again goes back', async () => {

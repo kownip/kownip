@@ -19,15 +19,21 @@ export interface CatalogSearch {
   failed: boolean
 }
 
+/** `value` once it has stood still for a moment, so a request goes out for a pause in the typing and not for each key. */
+export function useDebounced<T>(value: T): T {
+  const [settled, setSettled] = useState(value)
+  useEffect(() => {
+    const id = setTimeout(() => setSettled(value), DEBOUNCE_MS)
+    return () => clearTimeout(id)
+  }, [value])
+  return settled
+}
+
 /** Type-ahead over moss `GET /api/v1/search`. moss ranks the hits and filters them to what the user may see;
     this only splits them into the pane's groups. An empty query asks nothing. */
 export function useCatalogSearch(query: string): CatalogSearch {
   const q = query.trim()
-  const [debounced, setDebounced] = useState(q)
-  useEffect(() => {
-    const id = setTimeout(() => setDebounced(q), DEBOUNCE_MS)
-    return () => clearTimeout(id)
-  }, [q])
+  const debounced = useDebounced(q)
   const res = useQuery({
     ...quickSearchQuery(debounced, LIMIT),
     enabled: debounced !== '',

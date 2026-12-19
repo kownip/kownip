@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import {
-  AppearanceIcon, GearIcon, LayoutIcon, LockIcon, WatchPartyIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
+  AppearanceIcon, CalendarIcon, GearIcon, LayoutIcon, LockIcon, WatchPartyIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
   TextInput, changePassword, passwordProblem, passwordRefusal, usePhoneLayout, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
@@ -16,6 +16,8 @@ import { SettingPreview } from './SettingPreview'
 import { SwipeSetting } from './SwipeSettings'
 import { SwipeDemo } from './SwipeDemo'
 import { WatchPartyPlaceSetting, WatchPartySwitch } from './WatchParty'
+import { CalendarSpecialsSwitch, CalendarSwitch, CalendarViewSetting, CalendarWeekStartSetting } from './Calendar'
+import { useCalendarEnabled } from '../calendar/settings'
 import { useWatchPartyEnabled } from '../watch-party/enabled'
 import { useHelpButton } from '../help/helpButton'
 import './Preferences.css'
@@ -46,6 +48,10 @@ const SECTIONS: Section[] = [
   {
     key: 'watch-party', label: 'Watch Party', icon: <WatchPartyIcon />, body: () => <WatchParty />,
     lead: 'Watch titles in sync with other people. Turn Watch Party on or off, and choose which bar it sits in on a phone. Saved on this device, for you.', summary: 'Watch titles in sync with other people.',
+  },
+  {
+    key: 'calendar', label: 'Calendar', icon: <CalendarIcon />, body: () => <Calendar />,
+    lead: 'See when the next episodes of the series you follow air. Turn the calendar on or off, and choose how it opens. Saved for you, on every device.', summary: 'When the next episodes of your series air.',
   },
   {
     key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, narrow: true, body: () => <Security />,
@@ -123,6 +129,38 @@ function WatchParty() {
     }] : [])] }],
   }
   return <SettingsArea area="watch-party">{() => <TabSection tab={tab} />}</SettingsArea>
+}
+
+function Calendar() {
+  const [on] = useCalendarEnabled()
+  const phone = usePhoneLayout()
+  const tab: Tab = {
+    id: 'calendar',
+    label: 'Calendar',
+    about: 'Turn the calendar on or off, and choose how it opens.',
+    groups: [{ rows: [{
+      id: 'calendar-enabled',
+      name: 'Calendar',
+      desc: 'Shows when the next episodes of the series you follow air. Turning this off hides the calendar and its buttons in this app. Your series stay in it.',
+      control: <CalendarSwitch />,
+    }, ...(on ? [...(phone ? [] : [{
+      id: 'calendar-view',
+      name: 'View',
+      desc: 'How the calendar opens on a wide screen. A phone always shows a small month with a list under it.',
+      control: <CalendarViewSetting />,
+    }]), {
+      id: 'calendar-week-start',
+      name: 'Week starts on',
+      desc: 'The first day of each week. Automatic follows the language of your browser.',
+      control: <CalendarWeekStartSetting />,
+    }, {
+      id: 'calendar-specials',
+      name: 'Show specials',
+      desc: 'Includes episodes that are not part of a season, such as a holiday special.',
+      control: <CalendarSpecialsSwitch />,
+    }] : [])] }],
+  }
+  return <SettingsArea area="calendar">{() => <TabSection tab={tab} />}</SettingsArea>
 }
 
 function Player() {

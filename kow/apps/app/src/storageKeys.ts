@@ -14,6 +14,15 @@ export const SEARCH_VIEW = defineKey<'list' | 'cards'>('kow.search.view', 'list'
 /** How a series page lists its episodes: with pictures and descriptions, or as a compact table. */
 export const EPISODE_VIEW = defineKey<'list' | 'table'>('kow.episodes.view', 'list', (raw) => (raw === 'list' || raw === 'table' ? raw : undefined))
 
+const onOff = (raw: unknown) => (typeof raw === 'boolean' ? raw : undefined)
+
+/** The calendar's settings, as this browser last knew them. moss holds them for the user (`preferences/follow/docs.ts`), and
+    this copy is what the first frame shows, so a person who turned the calendar off never sees its button appear. */
+export const CALENDAR_ENABLED = defineKey<boolean>('kow.calendar.enabled', true, onOff)
+export const CALENDAR_VIEW = defineKey<'month' | 'week' | 'list'>('kow.calendar.view', 'month', (raw) => (raw === 'month' || raw === 'week' || raw === 'list' ? raw : undefined))
+export const CALENDAR_WEEK_START = defineKey<'auto' | 'sunday' | 'monday'>('kow.calendar.weekStart', 'auto', (raw) => (raw === 'auto' || raw === 'sunday' || raw === 'monday' ? raw : undefined))
+export const CALENDAR_SPECIALS = defineKey<boolean>('kow.calendar.specials', false, onOff)
+
 /** The width of the libraries page's server pane, in px. */
 export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined))
 

@@ -1,7 +1,7 @@
 import { SCHEME, applyScheme, clearStored, normalizeLayers, normalizeOverrides, readStored, writeStored, RECENT_MAX, RECENT_SEARCHES, SUBTITLE_STYLE, type components } from '@kow/shared'
 import { CARD_SIZE } from '../../cardSize'
 import { DASHBOARD, PREFS, SETTINGS_ADVANCED, isRefresh, parseDashboard } from '../../portalPrefs'
-import { PINS, SEARCH_VIEW } from '../../storageKeys'
+import { CALENDAR_ENABLED, CALENDAR_SPECIALS, CALENDAR_VIEW, CALENDAR_WEEK_START, PINS, SEARCH_VIEW } from '../../storageKeys'
 import { SWIPES, SWIPE_ACTIONS, type SwipeSlot } from '../../title/swipeActions'
 import { followDoc, isStored, scalar, type FollowedDoc, type Part } from './followDoc'
 
@@ -93,7 +93,16 @@ const adminPortal = followDoc<Schemas['AdminPortalPreference']>('admin-portal', 
   scalar('dashboard', DASHBOARD, (widgets) => widgets ?? undefined, parseDashboard),
 ])
 
+const onOff = (stored: unknown) => (typeof stored === 'boolean' ? stored : undefined)
+
+const calendar = followDoc<Schemas['CalendarPreference']>('calendar', { version: 1 }, [
+  scalar('enabled', CALENDAR_ENABLED, (on) => on, onOff),
+  scalar('view', CALENDAR_VIEW, (view) => view, CALENDAR_VIEW.parse),
+  scalar('weekStart', CALENDAR_WEEK_START, (start) => start, CALENDAR_WEEK_START.parse),
+  scalar('specials', CALENDAR_SPECIALS, (on) => on, onOff),
+])
+
 /** Every document whose settings live in localStorage too. The documents that the client reads from moss on demand
     (`playback`, the language keys, the item and series keys) are not here, and the keyboard flags of `appearance` come
     through `help/helpButton.ts`. */
-export const FOLLOWED: readonly FollowedDoc[] = [appearance, browse, swipeActions, recentSearches, subtitleStyle, adminPortal]
+export const FOLLOWED: readonly FollowedDoc[] = [appearance, browse, swipeActions, recentSearches, subtitleStyle, adminPortal, calendar]

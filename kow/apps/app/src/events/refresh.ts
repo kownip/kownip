@@ -2,6 +2,7 @@
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query'
 import { jobKeys, jobsKeys, jobTaskKeys, libraryKeys, taskKeys, titleMetadataKeys } from '@kow/shared'
 import { DEFERRED_ROW_KEY } from '../home/useHomeRows'
+import { calendarKeys } from '../queries/calendar'
 import { myRequestsQuery } from '../queries/requests'
 import { homeCollectionsQuery } from '../queries/rows'
 import { searchKeys } from '../queries/search'
@@ -15,10 +16,10 @@ export const LIBRARY_THROTTLE_MS = 5_000
 
 const throttleOf = (kind: ChangeKind) => (kind === 'library' ? LIBRARY_THROTTLE_MS : THROTTLE_MS)
 
-/** The kind whose changes make the answer under `key` old, and its row (`id`); no `id`: any change of the kind. Null: the
-    stream does not cover the answer, so its page keeps polling. Grab and request keys are the portal's (`acquisitionKeys`),
+/** The kind whose changes make the answer under `key` old, and its row (`id`); no `id`: any change of the kind. `also`: a
+    second kind of which any change does the same. Null: the stream does not cover the answer, so its page keeps polling. Grab and request keys are the portal's (`acquisitionKeys`),
     which the viewer cannot import; a test keeps them equal, and another does so for the names of the viewer's keys. */
-export function coveredBy(key: QueryKey): { kind: ChangeKind; id?: string } | null {
+export function coveredBy(key: QueryKey): { kind: ChangeKind; id?: string; also?: ChangeKind } | null {
   const [head, a, b] = key
   const row = (kind: ChangeKind, id: unknown) => (typeof id === 'string' ? { kind, id } : null)
   switch (head) {
@@ -52,6 +53,8 @@ export function coveredBy(key: QueryKey): { kind: ChangeKind; id?: string } | nu
     case seriesEpisodesKeys.all[0]: return { kind: 'library' }
     // A title's pages. The player reads a series' name under this key: nothing there needs to be read again.
     case titleKeys.all[0]: return b === 'series' ? null : { kind: 'library' }
+    // Its series are the user's own list, and its episodes are the library's: their dates and files change there.
+    case calendarKeys.all[0]: return { kind: 'calendar', also: 'library' }
     case oneLibraryKeys.all[0]:
     case 'more-titles':
     case 'library-recent':
@@ -141,10 +144,10 @@ export class StreamRefresher {
   private isOld(query: Query, kind: ChangeKind): boolean {
     const covered = coveredBy(query.queryKey)
     const owed = this.owed.get(kind)
-    if (covered?.kind !== kind || !owed) return false
+    if (!covered || !owed || (covered.kind !== kind && covered.also !== kind)) return false
     const fetched = this.started.get(query) ?? 0
     if (owed.resetBefore !== null && fetched <= owed.resetBefore) return true
-    const named = covered.id === undefined ? owed.lists : owed.ids.has(covered.id)
+    const named = covered.kind !== kind || covered.id === undefined ? owed.lists : owed.ids.has(covered.id)
     return named && fetched <= owed.seq
   }
 

@@ -201,6 +201,11 @@
   --phone-logo-h: 56px;      /* the box of the Home hero's clear art (or its title text) on a phone */
   --phone-pages-h: 20px;     /* the row of the Home hero's page bars */
   --setting-row-h: 50px;     /* a row of a grouped settings list (SettingList) */
+  --cal-row-min: 126px;      /* the least height of a week in the calendar's month: the day number, two releases and "+n more" */
+  --cal-chip-h: 36px;        /* a release in a day of that month, with the gap under it (MonthGrid.tsx reads it) */
+  --cal-more-h: 20px;        /* its "+n more" line (MonthGrid.tsx reads it) */
+  --cal-next-w: 340px;       /* the calendar's Up next column, beside the month and the week from a 1500px body */
+  --cal-add-h: 720px;        /* the Add shows modal's fixed height (up to the window), so its lists never resize it */
   --space-2xs: 6px;          /* an icon and its label under it */
   --space-md: 16px;          /* between stacked blocks: a title line and its button rows */
   --space-lg: 24px;          /* between groups: settings groups, a button row and the text under it */

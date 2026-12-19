@@ -747,3 +747,11 @@ DataTable with the `dl-table` class:
   Plezy), gets a generic icon. Credit each mark's licence in `packages/shared/THIRD-PARTY.md`.
 - `ClientCell` (`admin/pages/insights/SessionCells.tsx`): the mark at one em in `--muted`, centred on the name's first
   line (a `1lh` box), `--space-2xs` before the name.
+
+## Added with the calendar
+
+- `--cal-row-min`: `126px`, the least height of a week in the month: the day number, two releases and `+n more`.
+- `--cal-chip-h`: `36px`, a release in a day of the month with the gap under it. `--cal-more-h`: `20px`, the `+n more` line.
+  `MonthGrid.tsx` reads both to find how many releases fit, so a change here needs no change in the script.
+- `--cal-next-w`: `340px`, the Up next column beside the month and the week.
+- `--cal-add-h`: `720px`, the fixed height of the Add shows modal (up to the window), so its lists never resize it.

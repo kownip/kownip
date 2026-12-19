@@ -1,8 +1,9 @@
-import { expect, test } from 'vitest'
-import { libraryKeys } from '@kow/shared'
+import { expect, test, vi } from 'vitest'
+import { createQueryClient, libraryKeys } from '@kow/shared'
+import { calendarKeys } from '../queries/calendar'
 import { searchKeys } from '../queries/search'
 import { continueKeys, episodeKeys, oneLibraryKeys, progressKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
-import { coveredBy } from './refresh'
+import { coveredBy, StreamRefresher } from './refresh'
 
 test('library change frames cover libraries, search, home rows, titles and progress', () => {
   expect(coveredBy(libraryKeys.all)).toEqual({ kind: 'library' })
@@ -17,4 +18,19 @@ test('library change frames cover libraries, search, home rows, titles and progr
   expect(coveredBy(seriesProgressKeys.series('s1'))).toEqual({ kind: 'library' })
   expect(coveredBy(continueKeys.all)).toEqual({ kind: 'library' })
   expect(coveredBy(['title-acquisition', 'm1'])).toEqual({ kind: 'library' })
+})
+
+test('the calendar is read again when its series change and when the library changes', async () => {
+  const client = createQueryClient()
+  const read = vi.fn(async () => ({ items: [] }))
+  const refresher = new StreamRefresher(client, ['library', 'calendar'])
+  await client.fetchQuery({ queryKey: [...calendarKeys.series, '2026-12-19'], queryFn: read })
+  const old = () => client.getQueryState([...calendarKeys.series, '2026-12-19'])!.isInvalidated
+  expect(old()).toBe(false)
+  refresher.change('calendar', ['s1'])
+  expect(old()).toBe(true)
+  await client.fetchQuery({ queryKey: [...calendarKeys.series, '2026-12-19'], queryFn: read })
+  refresher.change('library', ['lib-1'])
+  expect(old()).toBe(true)
+  refresher.stop()
 })
