@@ -24,9 +24,11 @@
 (* it has read in order since its window last reset (`run`), whichever is  *)
 (* further; with Reach = FALSE every reader claims the whole file after    *)
 (* it. A step back keeps the window. The victim is the least recently      *)
-(* used article no reader claims, those that opened the file (1..Opened)   *)
-(* after the others (not with KeepHead = FALSE), else the one the          *)
-(* claiming readers reach last.                                            *)
+(* used article no reader claims, else the one the claiming readers reach  *)
+(* last. What opened the file (1..Opened; not with KeepHead = FALSE)       *)
+(* counts as at most OpenedAt articles ahead of a reader (PROBE_BYTES in   *)
+(* the code). With OpenedAt > N (the code before) it goes before all the   *)
+(* claimed ones.                                                           *)
 (* Policy "blind" is the quick_cache it replaced, cut down to what         *)
 (* matters here: once full, a new article enters a probation area (one     *)
 (* article) and is the first to go unless it was read again.               *)
@@ -34,7 +36,7 @@
 EXTENDS Naturals, Sequences, FiniteSets
 
 CONSTANTS N, Cap, Gap, Back, MaxBacks, Window, Stale, StaleUntil, Learned, Opened,
-          Policy, Reach, ClaimBack, KeepHead
+          Policy, Reach, ClaimBack, KeepHead, OpenedAt
 
 Articles == 1..N
 Max(a, b) == IF a > b THEN a ELSE b
@@ -70,10 +72,11 @@ Claims ==
 
 Claimed(a) == {c \in Claims : c[1] <= a /\ a < c[2]}
 
-\* Distance from the nearest claiming reader.
+\* How far ahead a claimed article, or one that opened the file, counts.
 Distance(a) ==
-    CHOOSE d \in 0..N : /\ \E c \in Claimed(a) : d = a - c[1]
-                        /\ \A c \in Claimed(a) : d <= a - c[1]
+    LET ahead == {a - c[1] : c \in Claimed(a)}
+                 \cup (IF KeepHead /\ a <= Opened THEN {OpenedAt} ELSE {})
+    IN CHOOSE d \in ahead : \A e \in ahead : d <= e
 
 IndexOf(a) == CHOOSE i \in 1..Len(order) : order[i] = a
 
@@ -84,11 +87,9 @@ Victim ==
                 \* The probation area: the newest article not read again.
                 THEN CHOOSE a \in cold : \A b \in cold : IndexOf(b) <= IndexOf(a)
                 ELSE order[1]
-      ELSE LET free == {a \in InMemory : Claimed(a) = {}}
-               others == IF KeepHead THEN {a \in free : a > Opened} ELSE free
-               Oldest(S) == CHOOSE a \in S : \A b \in S : IndexOf(a) <= IndexOf(b)
+      ELSE LET free == {a \in InMemory : Claimed(a) = {} /\ ~(KeepHead /\ a <= Opened)}
            IN IF free # {}
-                THEN Oldest(IF others # {} THEN others ELSE free)
+                THEN CHOOSE a \in free : \A b \in free : IndexOf(a) <= IndexOf(b)
                 ELSE CHOOSE a \in InMemory :
                         \A b \in InMemory :
                             \/ Distance(b) < Distance(a)

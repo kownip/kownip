@@ -25,7 +25,7 @@ fn condition() -> impl Strategy<Value = Value> {
             .prop_map(|s| json!({"type": "source", "value": s.key()})),
         prop::sample::select(moss_release::Modifier::ALL.to_vec())
             .prop_map(|m| json!({"type": "modifier", "value": m.key()})),
-        (0..4000u16).prop_map(|r| json!({"type": "resolution", "value": r})),
+        (1..4000u16).prop_map(|r| json!({"type": "resolution", "value": r})),
         (tenths(0..500), tenths(500..1000))
             .prop_map(|(a, b)| json!({"type": "size", "min_gb": a, "max_gb": b})),
         (1900..2000u16).prop_map(|y| json!({"type": "year", "min": y})),
@@ -40,7 +40,7 @@ fn condition() -> impl Strategy<Value = Value> {
     )
 }
 
-/// Formats with names that differ, as the store keeps them.
+/// Formats the store takes, with names that differ.
 fn formats() -> impl Strategy<Value = Vec<StoredFormat>> {
     let body = (prop::collection::vec(condition(), 1..6), any::<bool>());
     prop::collection::btree_map("[a-zé ()\"]{0,6}[a-z]", body, 0..5).prop_map(|map| {
@@ -62,6 +62,7 @@ fn formats() -> impl Strategy<Value = Vec<StoredFormat>> {
                 created_at: Timestamp(0),
                 updated_at: Timestamp(0),
             })
+            .inspect(|stored| stored.format.validate().unwrap())
             .collect()
     })
 }
