@@ -2,12 +2,10 @@
   /* A form in a centred dialog (ModalForm.tsx). Groups sit apart with a hairline between them; inside a group a
      label is closer to its field (8px) than fields are to each other (20px), so each pair reads as one. */
   .mform { display: grid; }
-  .mform-group { display: grid; gap: var(--space-md); min-width: 0; margin: 0; padding: var(--space-lg) 0; border: 0; border-top: 1px solid var(--surface-line); }
+  .mform-group { display: grid; gap: var(--space-md); min-width: 0; padding: var(--space-lg) 0; border-top: 1px solid var(--surface-line); }
   .mform-group:first-child, .mform-notice + .mform-group { padding-top: var(--space-md); border-top: 0; }
   .mform-group:last-child { padding-bottom: 0; }
-  /* A legend does not take part in the fieldset's grid; float lets it, so the gap applies under it. */
-  .mform-title { float: left; width: 100%; padding: 0; color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 22px; }
-  .mform-title + * { clear: both; }
+  .mform-title { color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 22px; }
   .mform-title .kow-fold { margin-left: -2px; font-weight: 600; }
   .mform-group[data-folded] { padding-bottom: 0; }
   .mform-group[data-folded] .mform-title { margin-bottom: calc(-1 * var(--space-md)); }

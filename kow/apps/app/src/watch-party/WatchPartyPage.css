@@ -3,19 +3,11 @@
 :root:is([data-slide='forward'], [data-slide='back']) .wpp-main { view-transition-name: shell-page; }
 .wpp-subhead { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .wpp-back { flex: none; }
+.icon-btn.wpp-settings { flex: none; margin: 4px -4px 0 auto; }
 .wpp-title { margin: 4px 4px 0; overflow: hidden; font-size: var(--fs-title); line-height: 1.15; font-weight: 600; letter-spacing: -0.01em; white-space: nowrap; text-overflow: ellipsis; }
 .wpp-section { display: grid; gap: 8px; }
 .wpp-head { margin: 0 16px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .wpp-stack { display: grid; gap: 10px; }
-.wpp-now { display: grid; gap: 10px; }
-.wpp-now .wp-now { padding: 14px; }
-.wpp-now .wp-now-still { width: 96px; height: 54px; }
-.wpp-list { margin: 0; padding: 4px 12px; border-radius: var(--radius-panel); }
-.wpp-list .menu-wrap { margin-left: 4px; }
-.wpp-wide { justify-content: center; width: 100%; height: 44px; }
-.wpp-wide svg { width: 18px; height: 18px; }
-.wpp-exit { display: grid; gap: 8px; }
-.wpp-danger { color: var(--pill-negative-ink); }
 
 /* The actions are the last part of the page. On a phone they stay at the foot of the screen, just above the tab bar: a
    short page puts them at the bottom edge, a long page keeps them pinned while the content scrolls under them. */
@@ -31,8 +23,6 @@
   /* When scrolling hides the tab bar (PhoneChrome.css), the actions move down into its place, and back up with it. */
   html[data-phone-tabs]:not([data-keyboard]:has(.wpp-foot input:focus)):has(.ph-rail[data-hidden] .side-rail:not(:focus-within)) .wpp-foot { translate: 0 var(--phone-tabs-h); }
   .wpp-foot .wp-browse-foot { padding-top: 0; border-top: 0; }
-  .wpp-exit { grid-template-columns: 1fr; }
-  .wpp-exit:has(> :nth-child(2)) { grid-template-columns: 1fr 1fr; }
 }
 
 /* Above the phone layout the page grows with the window by --hero-scale, as every page does (its header bar is scaled

@@ -2,7 +2,8 @@
 /* In a dialog of its own it is as wide as the other fields there. */
 .schedule-edit-modal .schedule-input { max-width: none; }
 /* A preset menu, then the custom text and what it means. */
-.schedule-input { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 420px; }
+/* A grid, not a flex column: a settings page gives its fields a `flex-basis` for a row, which is a height in a column. */
+.schedule-input { display: grid; gap: 8px; min-width: 0; max-width: 420px; }
 .schedule-input .kow-select, .schedule-input .kow-input { width: 100%; }
 .schedule-note { font-size: var(--fs-sm); color: var(--muted); min-height: 1.2em; }
 .schedule-note p { margin: 0; overflow-wrap: anywhere; }

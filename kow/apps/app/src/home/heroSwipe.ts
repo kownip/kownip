@@ -73,6 +73,7 @@ export function useHeroSwipe(heroRef: RefObject<HTMLElement | null>, { enabled, 
     if (!track) return
     turning.current = true
     el.removeAttribute('data-hero-dragging')
+    el.setAttribute('data-hero-turning', '')
     el.style.setProperty('--hero-drag', `${-direction * el.offsetWidth}px`)
     cancelTurn.current = afterTransition(track, 'translate', () => live.current.onStep(direction))
   }, [heroRef])
@@ -81,6 +82,7 @@ export function useHeroSwipe(heroRef: RefObject<HTMLElement | null>, { enabled, 
   useLayoutEffect(() => {
     const el = heroRef.current
     turning.current = false
+    el?.removeAttribute('data-hero-turning')
     if (!el || !el.style.getPropertyValue('--hero-drag')) return
     el.setAttribute('data-hero-dragging', '')
     el.style.removeProperty('--hero-drag')
@@ -157,6 +159,7 @@ export function useHeroSwipe(heroRef: RefObject<HTMLElement | null>, { enabled, 
       el.style.removeProperty('--hero-drag')
       cancelTurn.current()
       turning.current = false
+      el.removeAttribute('data-hero-turning')
       if (start) live.current.onHold?.(false)
     }
   }, [heroRef, enabled, pageKey, turn])

@@ -15,8 +15,10 @@ import { libraryQuery, seriesProgressQuery } from '../queries/titles'
 import { isPartial, resumeAt } from './playback'
 import { SeriesLanguages } from './SeriesLanguages'
 import { mainFile, useTitleMore } from './titleMore'
-import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcquisition } from './acquisition'
-import { FilmAcquisition, FilmAcquisitionCard, SheetAcquisition, AcquisitionCard } from './AcquisitionStatus'
+import { setShowWatchedLabel, setWatchedLabel } from './watchedLabel'
+import { episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcquisition } from './acquisition'
+import { FilmAcquisition, FilmAcquisitionCard } from './AcquisitionStatus'
+import { SheetAcquisition } from './EpisodeStatus'
 import { usePhoneLayout } from '../phone/PhoneChrome'
 import './TitleDetail.css'
 import { useEpisode, usePlayer, useProgress, useSeriesWatchedToggle, useWatchedToggle } from './detail/hooks'
@@ -87,7 +89,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const toggleHeroWatched = () => title.kind === 'series' ? showWatched.toggle() : itemId && toggleWatched(itemId, progress, durationMs)
   const canToggleWatched = title.kind === 'series' ? showWatched.enabled : !!itemId
   const durationMs = (title.kind === 'movie' ? title.movie.runtime_s : hero?.ep.runtime_s ?? 0) * 1000
-  const watchedLabel = title.kind === 'movie' ? (watched ? 'Mark unwatched' : 'Mark watched') : watched ? 'Mark show unwatched' : 'Mark show watched'
+  const watchedLabel = title.kind === 'movie' ? setWatchedLabel(watched) : setShowWatchedLabel(watched)
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
   const [episodeView, setEpisodeView] = useStored(EPISODE_VIEW)
@@ -115,7 +117,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const moreAction = more.length > 0 ? <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu> : null
   // The phone's header: the Play row, then the labelled icon row (From start when part watched, Watched, a movie's Subtitles and Audio, More).
   const phoneActions = <>
-    {filmAcq && !playable && <SheetAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
+    {filmAcq && !playable && <SheetAcquisition a={filmAcq} title={info.title} admin={admin} actions={acqActions} />}
     {playable && itemId && (
       <PlayRow>
         <button type="button" className="btn primary td-ph-play" onClick={() => playFrom(resumeAt(progress ?? null))}>
@@ -125,11 +127,11 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
     )}
     <ActionRow label="Title actions">
       {playable && itemId && isPartial(progress) && <LabelledAction label="From start" name="Play from beginning" icon={<RefreshIcon />} onClick={() => playFrom(0)} />}
-      {canToggleWatched && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={toggleHeroWatched} />}
+      {canToggleWatched && <LabelledAction label={setWatchedLabel(watched)} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={toggleHeroWatched} />}
       {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
       {title.kind === 'series' && more.length > 0 && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
     </ActionRow>
-    {filmAcq && playable && <AcquisitionCard a={filmAcq} header={activityLabel(filmAcq)} compact />}
+    {filmAcq && playable && <SheetAcquisition a={filmAcq} title={info.title} admin={admin} actions={acqActions} />}
   </>
 
   return (

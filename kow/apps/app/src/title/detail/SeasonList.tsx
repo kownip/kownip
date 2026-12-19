@@ -10,6 +10,7 @@ import { episodeActivity, useAcquisitionActions, useImportRefresh, useTitleAcqui
 import { ChipCount, type SeasonCount } from '../AcquisitionStatus'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { mainFile } from '../titleMore'
+import { setWatchedLabel } from '../watchedLabel'
 import { SegmentsDialog } from '../SegmentsDialog'
 import { type SwipeChoices } from '../SwipeRow'
 import { useSwipes, type SwipeSlot } from '../swipeActions'
@@ -335,7 +336,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   const bulkActions: SelectionAction[] = [
     ...(monitorable.length ? [{ key: 'monitor', label: allMonitored ? 'Unmonitor' : 'Monitor', icon: allMonitored ? <BookmarkOffIcon /> : <BookmarkIcon />, onSelect: () => void toggleMonitor(season.number, monitorable.map((e) => e.number), !allMonitored) }] : []),
     ...(searchesOf.length ? [{ key: 'search', label: 'Search', icon: <SearchIcon />, onSelect: () => searchesOf.forEach((run) => run()) }] : []),
-    ...(ownedMarked.length ? [{ key: 'watched', label: allWatched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: () => void markWatched(ownedMarked, !allWatched, progress) }] : []),
+    ...(ownedMarked.length ? [{ key: 'watched', label: setWatchedLabel(allWatched), icon: <CheckIcon />, onSelect: () => void markWatched(ownedMarked, !allWatched, progress) }] : []),
   ]
   // The sheet follows the list: an episode that arrives while its sheet is open turns into the owned one.
   const sheetEp = sheet && ((guide.data?.items ?? []).find((e) => e.season_number === sheet.season_number && e.number === sheet.number) ?? sheet)

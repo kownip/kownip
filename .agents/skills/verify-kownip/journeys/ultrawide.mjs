@@ -81,7 +81,7 @@ export default async function ({ open, app, expect, step, evidence, saveJson, we
     expect(m.blur.worst, `a hard column at x=${m.blur.at} in the blurred backdrop`).toBeLessThan(Math.max(1.5, m.blur.typical * 6))
 
     // uw-glass: hover the glass buttons over the backdrop, then leave them; no black square stays behind a button.
-    const buttons = { back: hero.getByRole('button', { name: 'Back', exact: true }), more: hero.getByRole('button', { name: 'More actions', exact: true }), watched: hero.getByRole('button', { name: 'Mark watched', exact: true }) }
+    const buttons = { back: hero.getByRole('button', { name: 'Back', exact: true }), more: hero.getByRole('button', { name: 'More actions', exact: true }), watched: hero.getByRole('button', { name: 'Set Watched', exact: true }) }
     for (const b of Object.values(buttons)) await b.hover()
     await page.mouse.move(viewport.width / 2, heroBox.y + 40)
     await page.waitForTimeout(400)

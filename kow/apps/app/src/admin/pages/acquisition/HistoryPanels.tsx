@@ -1,13 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import '../AcquisitionDownloads.css'
-import { ConfirmDialog, ErrorPanel, useErrorToast, useToast, EmptyState, InfoIcon, TrashIcon } from '@kow/shared'
+import { ConfirmDialog, ErrorPanel, useErrorToast, useToast, EmptyState, InfoIcon, TrashIcon, usePhoneLayout } from '@kow/shared'
+import { BlockedDetails, type Blocked } from './BlockedDetails'
 import { GrabDetails } from './GrabDetails'
 import { useHistory, useBlocklist, useDeleteBlocked, useDeleteBlocklistEntries, type Grab } from '../../api/queries/downloads'
 import { useIndexers } from '../../api/queries/indexers'
 import { useRowSelection } from '../../hooks/useRowSelection'
 import { Tip, Toolbar } from '../../components/Toolbar'
 import { SelectTools } from '../../components/SelectTools'
-import { DataTable, type DataTableColumn } from '../../components/DataTable'
+import { DataTable, PhoneCell, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { PageSizeMenu, rowsPerPage, usePageSize } from '../../components/PageSizeMenu'
 import { episodeLabel, episodeSort, historySummary, rowDate, targetTitle, when } from './queueModel'
@@ -31,6 +32,9 @@ const RESULT_TONE: Record<string, string> = {
   removed: 'neutral',
 }
 
+/** Holds `Sep 30 2025` and the space before it. */
+const PHONE_DATE_WIDTH = 92
+
 /** The Date cell: when the release was grabbed (`rowDate`), then the client, faint (on the card layout; the table shows
     them on hover). At its minimum it still holds `Sep 30 2025`. */
 export const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
@@ -50,6 +54,35 @@ export const GRABBED_COLUMN: DataTableColumn<Grab, 'when'> = {
   sortValue: (g) => g.created_at,
 }
 
+/** The columns of a History row on a phone: what it was for, with the result under it, and when. A tap on the row opens
+    its details, which have the rest. */
+const HISTORY_PHONE: DataTableColumn<Grab, HistoryColumn>[] = [
+  {
+    id: 'title',
+    header: 'Title',
+    hideable: false,
+    label: false,
+    render: (g) => {
+      // A failure says why; the others say the quality.
+      const note = g.message ?? g.quality_name ?? g.quality
+      return (
+        <PhoneCell name={targetTitle(g)} tag={g.target?.kind === 'episode' ? episodeLabel(g.target)?.main : undefined}>
+          <span className={`dl-phone-result tone-${RESULT_TONE[g.state] ?? 'neutral'}`}>{RESULT_LABEL[g.state] ?? g.state}</span>
+          {note && ` · ${note}`}
+        </PhoneCell>
+      )
+    },
+    sortValue: (g) => targetTitle(g).toLowerCase(),
+  },
+  { id: 'when', header: 'Date', hideable: false, numeric: true, label: false, defaultWidth: PHONE_DATE_WIDTH, render: (g) => rowDate(g.created_at), sortValue: (g) => g.created_at },
+]
+
+/** The same for a Blocklist row: the release, with the reason under it, and when it was added. */
+const BLOCKED_PHONE: DataTableColumn<Blocked, BlockColumn>[] = [
+  { id: 'title', header: 'Release', hideable: false, label: false, render: (b) => <PhoneCell name={b.release_title}>{b.reason}</PhoneCell>, sortValue: (b) => b.release_title.toLowerCase() },
+  { id: 'when', header: 'Added', hideable: false, numeric: true, label: false, defaultWidth: PHONE_DATE_WIDTH, render: (b) => rowDate(b.created_at), sortValue: (b) => b.created_at },
+]
+
 /** The name of an indexer by its id, or null when the grab names none or the indexer was deleted. */
 function useIndexerName() {
   const indexers = useIndexers().data?.items
@@ -60,6 +93,7 @@ type HistoryColumn = 'title' | 'release' | 'episode' | 'quality' | 'formats' | '
 
 /** The finished downloads, newest first, with a summary line over them. A button loads the older ones. */
 export function HistoryPanel() {
+  const phone = usePhoneLayout()
   const historyQ = useHistory()
   const indexerName = useIndexerName()
   const prefs = useTablePrefs(HISTORY_TABLE, [])
@@ -129,7 +163,8 @@ export function HistoryPanel() {
               {sum.lost > 0 && <Part n={sum.lost}> lost</Part>}
             </Summary>
           )}
-          <DataTable className="dl-table dt-flat" rows={items} columns={columns} rowKey={(g) => g.id} label="History" prefs={prefs} fit loading={historyQ.isPending} initialSort={{ id: 'when', dir: 'desc' }}
+          <DataTable className="dl-table dt-flat" rows={items} columns={columns} phoneColumns={HISTORY_PHONE} rowKey={(g) => g.id} label="History" prefs={prefs} fit loading={historyQ.isPending} initialSort={{ id: 'when', dir: 'desc' }}
+            onRowOpen={phone ? (id) => setDetails(items.find((g) => g.id === id) ?? null) : undefined} plainClickOpens
             pageSize={rowsPerPage(size)} page={page} onPageChange={setPage} onPagesChange={setPages}
             pagerExtra={<PageSizeMenu noun="Downloads" size={size} onChange={(next) => { setSize(next); setPage(0) }} />}
           />
@@ -151,10 +186,11 @@ const entryWord = (n: number) => `${n} ${n === 1 ? 'entry' : 'entries'}`
 
 /** The releases kownip does not grab again: one line each, the release as the indexer named it (a link to its indexer
     page, if known), why, and when. A cell cut short shows whole on hover. Select mode works as on Jobs: the toolbar's
-    select button or a long press enters it, and the floating group removes the selected entries after a confirm. */
+    select button or a long press enters it, and the floating group removes the selected entries after a confirm. On a phone a tap opens the entry. */
 export function BlocklistPanel() {
   const toast = useToast()
   const showError = useErrorToast()
+  const phone = usePhoneLayout()
   const blockedQ = useBlocklist()
   const unblock = useDeleteBlocked()
   const unblockMany = useDeleteBlocklistEntries()
@@ -165,10 +201,15 @@ export function BlocklistPanel() {
   // Every entry, not only the page on screen: a selection stays when the page changes.
   const select = useRowSelection(blocked.map((b) => b.id))
   const selectedCount = select.selection.size
+  const [details, setDetails] = useState<Blocked | null>(null)
   const [removing, setRemoving] = useState<string[]>([])
   const selectButton = useRef<HTMLButtonElement>(null)
   const removeLabel = `Remove ${entryWord(selectedCount)} from the blocklist`
   const removingItems = removing.map((id) => blocked.find((b) => b.id === id)?.release_title ?? id)
+  const removeOne = (id: string) => unblock.mutate(id, {
+    onSuccess: () => { setDetails(null); toast('The release can be grabbed again.') },
+    onError: (e) => showError(e, "Couldn't remove the entry"),
+  })
   const confirmRemove = () => {
     unblockMany.mutate(removing, {
       onSuccess: ({ deleted }) => {
@@ -180,7 +221,7 @@ export function BlocklistPanel() {
     })
   }
 
-  const blockColumns: DataTableColumn<(typeof blocked)[number], BlockColumn>[] = [
+  const blockColumns: DataTableColumn<Blocked, BlockColumn>[] = [
     {
       id: 'title',
       header: 'Release',
@@ -223,7 +264,7 @@ export function BlocklistPanel() {
             className="icon-btn dl-ib"
             aria-label={`Remove ${b.release_title} from the blocklist`}
             title="Remove from the blocklist"
-            onClick={() => unblock.mutate(b.id, { onSuccess: () => toast('The release can be grabbed again.'), onError: (e) => showError(e, "Couldn't remove the entry") })}
+            onClick={() => removeOne(b.id)}
           >
             <TrashIcon />
           </button>
@@ -248,9 +289,10 @@ export function BlocklistPanel() {
           </button>
         </SelectTools>
       </Toolbar>
-      <DataTable className="dl-table dt-flat" rows={blocked} columns={blockColumns} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs}
-        selectedIds={select.selection} onRowSelect={select.selectRow} onRowLongPress={select.longPressRow} selecting={select.selecting} plainClickOpens onOrderChange={select.rememberOrder}
+      <DataTable className="dl-table dt-flat" rows={blocked} columns={blockColumns} phoneColumns={BLOCKED_PHONE} rowKey={(b) => b.id} label="Blocklist" prefs={blockPrefs}
+        selectedIds={select.selection} onRowSelect={select.selectRow} onRowLongPress={select.longPressRow} selecting={select.selecting} plainClickOpens onRowOpen={phone ? (id) => setDetails(blocked.find((b) => b.id === id) ?? null) : undefined} onOrderChange={select.rememberOrder}
         pageSize={rowsPerPage(size)} pagerExtra={<PageSizeMenu noun="Entries" size={size} onChange={setSize} />} loading={blockedQ.isPending} initialSort={{ id: 'when', dir: 'desc' }} />
+      {details && <BlockedDetails entry={details} removing={unblock.isPending} onRemove={() => removeOne(details.id)} onClose={() => setDetails(null)} />}
       {removing.length > 0 && (
         <ConfirmDialog
           layer="page"

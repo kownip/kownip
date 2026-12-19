@@ -709,11 +709,16 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 /* A row's wash has round ends; marked rows that touch join into one block, as a selection does on the admin tables. */
 .td-table tbody td:first-child { border-radius: var(--radius-item) 0 0 var(--radius-item); }
 .td-table tbody td:last-child { border-radius: 0 var(--radius-item) var(--radius-item) 0; }
-.td-tr { cursor: default; user-select: none; -webkit-user-select: none; }
-.td-tr:hover td { background: var(--active); }
-.td-tr:hover td, .td-tr:hover + tr td, .td-tr.is-marked td, .td-tr.is-marked + tr td { border-top-color: transparent; }
+.td-tr { cursor: default; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+/* Hover only where there is a pointer that hovers. On a touch screen a hover rule that shows something makes iOS use
+   the first tap for the hover and send the click on the second. The hover wash comes before the marked one, which wins. */
+@media (hover: hover) {
+  .td-tr:hover td { background: var(--active); }
+  .td-tr:hover td, .td-tr:hover + tr td { border-top-color: transparent; }
+}
+.td-tr.is-marked td, .td-tr.is-marked + tr td { border-top-color: transparent; }
 .td-tr.is-marked td { background: var(--selection); }
-.td-tr.is-marked:hover td { background: var(--selection-hover); }
+@media (hover: hover) { .td-tr.is-marked:hover td { background: var(--selection-hover); } }
 .td-tr.is-marked + .td-tr.is-marked td:first-child { border-top-left-radius: 0; }
 .td-tr.is-marked + .td-tr.is-marked td:last-child { border-top-right-radius: 0; }
 .td-tr.is-marked:has(+ .td-tr.is-marked) td:first-child { border-bottom-left-radius: 0; }
@@ -726,8 +731,12 @@ html[data-reduced-motion] .td-disc { scale: none !important; }
 .td-tlead > * { grid-area: 1 / 1; }
 .td-tnum { color: var(--faint); transition: opacity var(--dur-fast) var(--ease-soft); }
 td.td-tc-lead .kow-check { opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
-.td-tr:hover .kow-check, .td-tr:focus-within .kow-check, .td-tr.is-marked .kow-check, .td-table[data-marking] td .kow-check { opacity: 1; }
-.td-tr:hover .td-tnum, .td-tr:focus-within .td-tnum, .td-tr.is-marked .td-tnum, .td-table[data-marking] .td-tnum { opacity: 0; }
+.td-tr:focus-within .kow-check, .td-tr.is-marked .kow-check, .td-table[data-marking] td .kow-check { opacity: 1; }
+.td-tr:focus-within .td-tnum, .td-tr.is-marked .td-tnum, .td-table[data-marking] .td-tnum { opacity: 0; }
+@media (hover: hover) {
+  .td-tr:hover .kow-check { opacity: 1; }
+  .td-tr:hover .td-tnum { opacity: 0; }
+}
 
 /* The title takes 30% and cuts off; the facts to its right share the rest, 14px apart on each side. */
 .td-table td:not(.td-tc-lead, .td-tc-act), .td-table th:not(.td-tc-lead, .td-tc-act) { padding-inline: 14px; }
@@ -806,7 +815,7 @@ td.td-tc-lead .kow-check { opacity: 0; transition: opacity var(--dur-fast) var(-
 .td-tc-act { width: 40px; padding-inline: 0 8px !important; text-align: right; }
 .td-table .td-tmenu { display: grid; place-items: center; width: 32px; height: 32px; padding: 0; border-radius: var(--radius-item); color: var(--faint); }
 .td-table .td-tmenu svg { width: 18px; height: 18px; }
-.td-tr:hover .td-tmenu { color: var(--text); }
+@media (hover: hover) { .td-tr:hover .td-tmenu { color: var(--text); } }
 
 .td-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* Narrower windows drop the columns that matter least first. */
@@ -835,9 +844,10 @@ td.td-tc-lead .kow-check { opacity: 0; transition: opacity var(--dur-fast) var(-
   /* A phone row has no room for Search: it is in the episode's menu. */
   .td-tr > .td-tc-search { display: none; }
   .td-tr > .td-tc-act { grid-area: act; width: auto; }
-  .td-tr:hover { background: var(--active); }
+  @media (hover: hover) { .td-tr:hover { background: var(--active); } }
   .td-tr.is-marked { background: var(--selection); }
-  .td-tr:hover + .td-tr, .td-tr.is-marked + .td-tr { border-top-color: transparent; }
+  .td-tr.is-marked + .td-tr { border-top-color: transparent; }
+  @media (hover: hover) { .td-tr:hover + .td-tr { border-top-color: transparent; } }
   .td-tr.is-marked + .td-tr.is-marked { border-top-left-radius: 0; border-top-right-radius: 0; }
   .td-tr.is-marked:has(+ .td-tr.is-marked) { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
   html[data-phone-tabs] .td-bar { bottom: calc(var(--phone-tabs-h) + env(safe-area-inset-bottom, 0px) + 12px); }

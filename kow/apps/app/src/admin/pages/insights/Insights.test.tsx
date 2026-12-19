@@ -136,6 +136,30 @@ test('choosing a range preset asks again for that range', async () => {
   expect(rangeButton('Last 90 days')).toBeInTheDocument()
 })
 
+/** Puts the page at phone width: usePhoneLayout asks for 760px. */
+const phoneWidth = () => vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(max-width: 760px)', media: query, addEventListener: () => {}, removeEventListener: () => {} }))
+
+test('on a phone the header has icon buttons, with the short range and a link to the play history', async () => {
+  stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
+  phoneWidth()
+  renderAt('/insights?tab=playback&range=custom&from=2026-11-01&to=2026-11-12')
+  await screen.findByRole('region', { name: 'Overview' })
+  const header = screen.getByRole('heading', { level: 1 }).parentElement!
+  expect(header).toHaveTextContent(/^Insights12d$/)
+  expect(rangeButton('Nov 1 – Nov 12, 2026')).toBeInTheDocument()
+  expect(within(header).getByRole('button', { name: 'Filters' })).toBeInTheDocument()
+  expect(within(header).getByRole('button', { name: 'Refresh' })).toBeInTheDocument()
+  expect(within(header).getByRole('link', { name: 'Play history' }).getAttribute('href')).toContain('/playback')
+  expect(within(header).queryByRole('button', { name: 'Reset' })).not.toBeInTheDocument()
+})
+
+test('a Custom range over two years names both years', async () => {
+  stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
+  renderAt('/insights?tab=playback&range=custom&from=2025-11-01&to=2026-11-30')
+  await screen.findByRole('region', { name: 'Overview' })
+  expect(rangeButton('Nov 1, 2025 – Nov 30, 2026')).toBeInTheDocument()
+})
+
 test('the last 24 hours start on the hour, 23 hours before the current one', async () => {
   const asked = stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
   renderAt('/insights?tab=playback')

@@ -62,3 +62,15 @@ test('a series offers the problems a series can have', () => {
     'Something else',
   ])
 })
+
+test('What is sent opens and closes', () => {
+  server()
+  open('series')
+  const toggle = screen.getByRole('button', { name: 'What is sent' })
+  const list = screen.getByText('The title and its files').closest('.kow-collapse')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(list).toHaveAttribute('inert')
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(list).not.toHaveAttribute('inert')
+})

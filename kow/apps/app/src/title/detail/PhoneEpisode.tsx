@@ -5,8 +5,10 @@ import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow } from '../L
 import { ReportProblemDialog } from '../ReportProblemDialog'
 import { isPartial, resumeAt, type Progress } from '../playback'
 import { mainFile, useDownload } from '../titleMore'
+import { setWatchedLabel } from '../watchedLabel'
 import { type AcquisitionActions, type EpisodeActivity } from '../acquisition'
-import { PhoneStatus, SearchingPhoneStatus, SearchingStillRing, SheetAcquisition, StillRing, showsStillRing } from '../AcquisitionStatus'
+import { PhoneStatus, SearchingPhoneStatus, SearchingStillRing, StillRing, showsStillRing } from '../AcquisitionStatus'
+import { SheetAcquisition } from '../EpisodeStatus'
 import { EpisodeFacts } from '../EpisodeFacts'
 import { SwipeRow, type SwipeChoice, type SwipeChoices, type SwipeHand } from '../SwipeRow'
 import { type SwipeAction, type SwipeSlot } from '../swipeActions'
@@ -24,7 +26,7 @@ export function episodeSwipe(action: SwipeAction, ep: EpisodeListItem, progress:
   switch (action) {
     case 'play': return owned ? { label: isPartial(progress) ? 'Resume' : 'Play', icon: <PlayIcon filled />, tone: 'accent', run: () => act.start(resumeAt(progress ?? null)) } : undefined
     case 'restart': return owned ? { label: 'From start', icon: <RefreshIcon />, tone: 'accent', run: () => act.start(0) } : undefined
-    case 'watched': return owned ? { label: progress?.watched ? 'Unwatched' : 'Watched', icon: <CheckIcon />, tone: 'positive', run: act.toggleWatched } : undefined
+    case 'watched': return owned ? { label: setWatchedLabel(!!progress?.watched), icon: <CheckIcon />, tone: 'positive', run: act.toggleWatched } : undefined
     case 'search': return act.search && { label: 'Search', icon: <SearchIcon />, tone: 'warning', run: act.search }
     case 'none': return undefined
   }
@@ -85,7 +87,7 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
   adminEntries?: MenuEntry[]
   /** An administrator's Delete of the episode's file, last in More. */
   onDelete?: () => void
-  /** What moss does to fetch the episode, while it is not held: the progress, the actions and the card. */
+  /** What moss does to fetch the episode, while it is not held: the status pill, the actions and a short summary. */
   acq?: EpisodeActivity | null; admin?: boolean; actions?: AcquisitionActions; onChoose?: () => void
 }) {
   const owned = isOwned(ep)
@@ -110,7 +112,7 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
         ? <SheetActions ep={ep} progress={progress} title={title} eyebrow={eyebrow} play={play} onClose={onClose} rememberReturn={rememberReturn} overview={overview} adminEntries={adminEntries} onDelete={onDelete} />
         : acq && actions
         ? <>
-            <SheetAcquisition a={acq} admin={admin} actions={actions} onChoose={onChoose} searches={adminEntries} />
+            <SheetAcquisition a={acq} title={`${episodePlace(season, ep.number)} · ${title}`} admin={admin} actions={actions} onChoose={onChoose} searches={adminEntries} />
             {overview}
           </>
         : <>
@@ -160,7 +162,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
       </PlayRow>
       <ActionRow label="Episode actions">
         {partial && <LabelledAction label="From start" name={fromStart!.label} icon={<RefreshIcon />} onClick={fromStart!.onSelect} />}
-        <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={markWatched!.label} icon={<CheckIcon />} pressed={watched} onClick={markWatched!.onSelect} />
+        <LabelledAction label={setWatchedLabel(watched)} name={markWatched!.label} icon={<CheckIcon />} pressed={watched} onClick={markWatched!.onSelect} />
         <LabelledMenu label="Subtitles" selection="single" items={subtitleItems(choices, subtitle, selectSubtitle)} triggerLabel={`Subtitles: ${active?.label ?? 'Off'}`} icon={<SubtitlesIcon />} />
         <LabelledMenu label="More" menuLabel="More for this episode" items={menuGroups(partial ? [] : [fromStart!], adminEntries, more)} icon={<DotsIcon />} />
       </ActionRow>

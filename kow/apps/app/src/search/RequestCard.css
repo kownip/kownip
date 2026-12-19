@@ -67,14 +67,16 @@
 .rqc-state { font-weight: 500; }
 .rqc-state[data-state='none'] { color: var(--muted); font-weight: 400; }
 
-/* The body: one column (a phone), or the overview, crew, cast and seasons with the facts table beside them. */
+/* The body: one column (a phone), or the overview, cast, key crew and seasons with the facts table beside them and the
+   folded crew under both. */
 .rqc-body { display: grid; grid-template-columns: minmax(0, 1fr); row-gap: 24px; margin-top: 28px; }
+.rqc-main { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-content: start; }
 .rqc-h { margin: 0 0 8px; font-size: var(--fs-lg); font-weight: 650; }
 .rqc-tagline { margin: 0 0 8px; font-size: var(--fs-md); font-style: italic; color: var(--meta); }
 .rqc-overview { margin: 0; color: var(--meta); font-size: var(--fs-sm); line-height: 1.55; }
 
 /* The key crew: job over names, three to a row. */
-.rqc-crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 16px 20px; margin: 22px 0 0; }
+.rqc-crew { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: 16px 20px; margin: 0; }
 .rqc-crew dt { font-size: var(--fs-sm); font-weight: 600; }
 .rqc-crew dd { margin: 2px 0 0; color: var(--meta); font-size: var(--fs-sm); }
 
@@ -90,10 +92,13 @@
 .rqc-links a { color: var(--accent); text-decoration: none; }
 .rqc-links a:hover { text-decoration: underline; }
 
-.rqc-people > .ef { margin-top: 0; }
-.rqc-about .ef-folds { margin-top: 22px; }
+.rqc-main > .ef { margin-top: 0; }
+/* The cast before it comes: plain discs and bars in the strip's own boxes. */
+.ef-strip.rqc-cast-sk { overflow: hidden; }
+.rqc-cast-sk .avatar-disc { border-radius: 50%; background: var(--skeleton); }
+.rqc-cast-sk b, .rqc-cast-sk span:not(.sk) { width: 100%; }
+
 /* The seasons: a row each, the name, then its facts at the right. */
-.rqc-sec { margin-top: 22px; }
 .rqc-sec h4 { margin: 0 0 10px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .rqc-seasons { margin: 0; padding: 0; list-style: none; }
 .rqc-seasons li { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 10px 0; border-top: 1px solid var(--surface-line); }
@@ -104,11 +109,11 @@
 @container (min-width: 600px) {
   .rqc-body {
     grid-template-columns: minmax(0, 1fr) clamp(280px, 30cqi, 400px); column-gap: 36px;
-    grid-template-areas: "about side" "people people";
+    grid-template-areas: "main side" "crew crew";
   }
-  .rqc-about { grid-area: about; }
-  .rqc-people { grid-area: people; }
+  .rqc-main { grid-area: main; --ef-bleed: 0px; } /* the cast's row stops at the column's edge, not the panel's */
   .rqc-side { grid-area: side; align-self: start; }
+  .rqc-body > .ef-folds { grid-area: crew; }
 }
 
 /* A phone sheet: the poster starts under the round X, which floats over the top left. */

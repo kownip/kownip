@@ -59,6 +59,10 @@ export interface DataTableColumn<Row, Id extends string = string> {
 export interface DataTableProps<Row, Id extends string = string> {
   rows: Row[]
   columns: DataTableColumn<Row, Id>[]
+  /** On a phone the table stays a table, with these few columns and short rows, in place of the cards: for a long list
+      where a tap on a row (`onRowOpen`) shows the rest. Use `PhoneCell` for the main column. `className` does not apply
+      there: it styles the cells of `columns`. */
+  phoneColumns?: DataTableColumn<Row, Id>[]
   rowKey: (row: Row) => string
   /** Accessible name for the table. */
   label: string
@@ -115,6 +119,17 @@ export interface DataTableProps<Row, Id extends string = string> {
   expandedIds?: ReadonlySet<string>
 }
 
+/** The main cell of a `phoneColumns` row: the name with an optional short tag that is never cut (an episode number), then
+    one faint line. Each line is cut short at the column's end. */
+export function PhoneCell({ name, tag, children }: { name: string; tag?: ReactNode; children?: ReactNode }) {
+  return (
+    <>
+      <span className="dt-phone-name"><span className="dt-phone-text">{name}</span>{tag && <span className="dt-phone-tag">{tag}</span>}</span>
+      <span className="dt-phone-sub">{children}</span>
+    </>
+  )
+}
+
 const HOLD_MS = 450
 const HOLD_SLOP = 8
 const MAX_RESIZE = 2000
@@ -135,7 +150,8 @@ interface DragState {
 
 export function DataTable<Row, Id extends string = string>({
   rows,
-  columns,
+  columns: allColumns,
+  phoneColumns,
   rowKey,
   label,
   initialSort,
@@ -167,6 +183,8 @@ export function DataTable<Row, Id extends string = string>({
 }: DataTableProps<Row, Id>) {
   // A phone shows ten rows a page, unless the page offers its own page-size choice (then that choice holds).
   const phone = usePhoneLayout()
+  const compact = phone && phoneColumns !== undefined
+  const columns = compact ? phoneColumns : allColumns
   const pageSize = phone && pageSizeProp && !pagerExtra ? Math.min(pageSizeProp, 10) : pageSizeProp
   const [ownSort, setOwnSort] = useState<{ id: Id; dir: SortDir } | undefined>(() => initialSort)
   const sort = controlledSort ?? ownSort
@@ -415,7 +433,7 @@ export function DataTable<Row, Id extends string = string>({
       onScroll={clipBehindPinned}
     >
       <table
-        className={className ? `dt ${className}` : 'dt'}
+        className={compact ? 'dt dt-phone' : className ? `dt ${className}` : 'dt'}
         aria-label={label}
         data-turn={turn.way}
         style={{ width: `${tableWidth}px` }}

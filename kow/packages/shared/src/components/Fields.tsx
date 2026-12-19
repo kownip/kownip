@@ -1,11 +1,58 @@
-import { useId, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
 import { CheckboxMarkIcon, ChevronIcon } from '../icons'
-import { placeOn, useMagnifier } from '../hooks/useMagnifier'
+import { boxOf, placeOn, useMagnifier, type LensAt } from '../hooks/useMagnifier'
+import { SPRING, glide, glideAt } from '../motion/spring'
 import { Menu, type MenuEntry } from './Menu'
 import './Fields.css'
 
 /** How far a drag must go before it scrubs; a plain click or tap is untouched. */
 const SLOP = 4
+
+/** The lens stretches by its speed at the start: this many px per second for each px it travels, up to a limit. */
+const STRETCH_KICK = 7
+const STRETCH_KICK_MAX = 420
+/** The strokes of the chosen icon are pushed along (in 0.1 units of the icon, per second) as the lens reaches them, one after
+    another (ms), and swing back. */
+const STROKE_PUSH = 400
+const STROKE_DELAY = 70
+const STROKE_STAGGER = 30
+
+const chosenIn = (bar: HTMLElement) => bar.querySelector<HTMLInputElement>('input:checked')?.parentElement ?? undefined
+
+interface Rest { option?: string; left: number; width: number }
+
+/** Puts the lens under an option. When the option is another one, or the lens was let go (`lens`), it glides there as one
+    stretched drop, from where it is and as fast as it moves: a second tap or a release has no jump. */
+function moveLens(bar: HTMLElement, rest: RefObject<Rest | null>, item: HTMLElement, lens?: LensAt) {
+  const was = rest.current
+  const box = boxOf(bar, item)
+  placeOn(bar, 'seg', item)
+  rest.current = { option: item.dataset.option, left: box.left, width: box.width }
+  const pill = bar.querySelector<HTMLElement>('.kow-segmented-pill')
+  if (!pill || !was || (!lens && was.option === item.dataset.option)) return
+  const now = glideAt(pill, 3)
+  const [x = 0, stretch = 0, grow = 0] = now.from
+  const [vx = 0, vStretch = 0, vGrow = 0] = now.speed
+  const from = lens
+    ? [lens.pos - box.left + x, lens.stretch * lens.size + stretch, lens.size - box.width]
+    : [was.left - box.left + x, stretch, was.width - box.width + grow]
+  const kick = lens ? 0 : Math.min(STRETCH_KICK_MAX, Math.abs(from[0] ?? 0) * STRETCH_KICK)
+  // The width moves only between options of unlike widths: a transform alone needs no layout.
+  const grows = Math.abs(from[2] ?? 0) > 0.5
+  glide(pill, {
+    from, spring: SPRING.lens,
+    speed: [vx + (lens?.speed ?? 0), Math.min(STRETCH_KICK_MAX, vStretch + kick), vGrow],
+    frame: ([dx = 0, longer = 0, wider = 0]) => ({
+      transform: `translateX(${dx.toFixed(2)}px) scale(${(1 + longer / box.width).toFixed(4)}, ${(1 - (longer / box.width) * 0.4).toFixed(4)})`,
+      ...(grows ? { width: `${(box.width + wider).toFixed(2)}px` } : {}),
+    }),
+  })
+  if (was.option === item.dataset.option) return
+  const push = was.left < box.left ? STROKE_PUSH : -STROKE_PUSH
+  item.querySelectorAll('svg > *').forEach((stroke, i) => {
+    glide(stroke, { from: [0], speed: [push], spring: SPRING.lens, delay: STROKE_DELAY + i * STROKE_STAGGER, frame: ([d = 0]) => ({ transform: `translateX(${(d / 10).toFixed(2)}px)` }) })
+  })
+}
 
 /** A text or number field at the control height. Label it with `aria-label` or an outer label. */
 export function TextInput({ className, ...rest }: ComponentProps<'input'>) {
@@ -36,40 +83,41 @@ export function Segmented({
 }) {
   const name = useId()
   const track = useRef<HTMLDivElement>(null)
-  const place = useRef<() => void>(() => undefined)
+  const rest = useRef<Rest>(null)
+  const release = (item: HTMLElement | undefined, lens: LensAt) => {
+    const to = track.current && (item ?? chosenIn(track.current))
+    if (track.current && to) moveLens(track.current, rest, to, lens)
+  }
   const optionEls = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('label'))
   const magnifier = useMagnifier(track, {
     items: optionEls,
     prefix: 'seg',
     stretchMax: 0.1,
-    current: (bar) => bar.querySelector<HTMLInputElement>('input:checked')?.parentElement ?? undefined,
+    current: chosenIn,
     gesture: () => (disabled ? null : { vertical: false, slop: SLOP }),
     onPreview: (item) => onPreview?.(item ? (item.dataset.option ?? null) : null),
-    onPick: (item) => {
+    onPick: (item, lens) => {
       const option = item.dataset.option
-      if (option !== undefined && option !== value && !disabledOptions?.includes(option)) onChange(option)
-      else place.current()
+      const pick = option !== undefined && option !== value && !disabledOptions?.includes(option)
+      release(pick ? item : undefined, lens)
+      if (pick) onChange(option)
     },
-    onCancel: () => place.current(),
+    onCancel: (lens) => release(undefined, lens),
   })
   // Put the lens under the chosen option. Options differ in width, so it is measured, and again whenever the
-  // track resizes (a font loading, a narrower window). The first placement does not animate.
+  // track resizes (a font loading, a narrower window). Only another choice moves it with a glide.
   useLayoutEffect(() => {
     const el = track.current
     if (!el) return
-    place.current = () => {
-      const on = el.querySelector<HTMLInputElement>('input:checked')?.parentElement
-      if (on) placeOn(el, 'seg', on)
+    const place = () => {
+      const on = chosenIn(el)
+      if (on && !el.hasAttribute('data-scrub')) moveLens(el, rest, on)
     }
-    place.current()
-    const ready = requestAnimationFrame(() => el.setAttribute('data-ready', ''))
-    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => place.current())
+    place()
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(place)
     watch?.observe(el)
-    void document.fonts?.ready.then(() => place.current())
-    return () => {
-      cancelAnimationFrame(ready)
-      watch?.disconnect()
-    }
+    void document.fonts?.ready.then(place)
+    return () => watch?.disconnect()
   }, [value, options])
   return (
     <div className={icons ? 'kow-segmented kow-segmented-icons' : 'kow-segmented'} role="radiogroup" aria-label={label} ref={track} data-material="control" data-disabled={disabled || undefined} {...magnifier}>

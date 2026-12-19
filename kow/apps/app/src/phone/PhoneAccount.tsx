@@ -2,24 +2,36 @@ import type { NavigateFunction } from 'react-router'
 import { useLocation, useNavigate } from 'react-router'
 import { Avatar, revealFrom, useAuth } from '@kow/shared'
 
-/** Close More: back in history when More was opened from inside the app (so the browser Back does not return to it), else
-    to Home. More slides out to the right. */
-export function closeMore(navigate: NavigateFunction) {
-  const inApp = (window.history.state?.idx ?? 0) > 0
-  revealFrom(navigate, inApp ? -1 : '/', 'close')
+/** Router state of a More screen that the account button opened over another page: closing it goes back to that page. */
+interface MoreArrival { over?: boolean }
+
+/** Close More: back in history when it was opened over a page (so the browser Back does not return to it), else to Home,
+    as More's own Back does. More slides out to the right. */
+function closeMore(navigate: NavigateFunction, arrival: MoreArrival | null) {
+  revealFrom(navigate, arrival?.over ? -1 : '/', 'close')
 }
 
-/** The account button at the right of the phone top bar: the avatar. It opens the More screen (the person, Preferences, System, Sign out), which slides in from the right. On More it stays, marked as the current page, and closes More. */
+/** The pages one step or more in from More: its Preferences and System lists, and the pages those open. */
+const underMore = (pathname: string) => /^\/(more|preferences|admin)\//.test(`${pathname}/`)
+
+/** The account button at the right of the phone top bar: the avatar. It opens the More screen (the person, Preferences, System, Sign out), which slides in from the right. On a page under More (the
+    lists, a preference page, a System page) it goes back to More: that page slides out to the right. On More it stays, marked as
+    the current page, and closes More. */
 export function PhoneAccount() {
   const navigate = useNavigate()
-  const { pathname } = useLocation()
+  const { pathname, state: arrival } = useLocation()
   const { state } = useAuth()
   const here = pathname === '/more'
   const user = state.status === 'signedIn' ? state.user : null
+  const press = () => {
+    if (here) closeMore(navigate, arrival as MoreArrival | null)
+    else if (underMore(pathname)) revealFrom(navigate, '/more', 'close')
+    else revealFrom(navigate, '/more', 'open', { over: true } satisfies MoreArrival)
+  }
   const name = user ? user.display_name || user.username : 'Account'
   return (
     <button type="button" className="account-btn" data-material="control" aria-label="Account" aria-current={here ? 'page' : undefined}
-      onClick={() => { if (here) closeMore(navigate); else revealFrom(navigate, '/more', 'open') }}>
+      onClick={press}>
       <Avatar name={name} />
     </button>
   )

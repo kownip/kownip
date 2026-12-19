@@ -6,10 +6,9 @@ import { useIssueSummary } from '../api/queries/issues'
 import { useSignInApprovals } from '../api/queries/signInProviders'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, stripAdminBase, useLocation, useNavigate } from '../router'
-import { DownloadsButton } from './DownloadsButton'
 import { RestartPrompt } from './RestartPrompt'
 import { MORE_SYSTEM } from '../../phone/MorePage'
-import { PhoneBarButtons, PhoneTabs } from '../../phone/PhoneChrome'
+import { PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { PlaybackSettingsNav } from './PlaybackSettingsNav'
 import { SettingsNav } from './SettingsNav'
@@ -137,8 +136,7 @@ function Frame() {
       brandLabel={originLabel()}
       primary={adminPrimary}
       morePath={MORE}
-      // The Downloads chip takes the Watch Party chip's place; on a phone the Watch Party button follows the user's setting.
-      phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} actions={<PhoneBarButtons extra={acquisition && <DownloadsButton />} />} /><PhoneTabs hidden={hidden} /></>}
+      phone={(hidden) => phone && <><PhoneTopBar hidden={hidden} onBack={back.go} backLabel={back.label} /><PhoneTabs hidden={hidden} /></>}
       account={
         <AccountMenu
           navigate={appNavigate}
