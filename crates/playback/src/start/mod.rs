@@ -1578,9 +1578,10 @@ pub struct SubtitleSegments {
     pub playlist_url: String,
     /// One segment, with `{index}` where the segment's number goes: the
     /// WebVTT cues of a `vtt` track, the `[Events]` lines of an `ass` track.
+    /// The number is the one in the segment's name in the playlist. The
+    /// numbers can skip: a key-frame interval longer than a segment takes
+    /// several.
     pub segment_url: String,
-    /// The number of the playlist's first segment.
-    pub first_index: u32,
     /// After a seek, the client also fetches the segments this far before
     /// the target: a cue on screen there started up to this much earlier.
     pub lookback_ms: u64,
@@ -1829,7 +1830,6 @@ impl SubtitleDocument<'_> {
             } else {
                 &at.vtt_segment
             }),
-            first_index: 1,
             lookback_ms: moss_vodengine::SUBTITLE_LOOKBACK_MS,
             header_url: ass.then(|| video(&at.ass_head)),
         });

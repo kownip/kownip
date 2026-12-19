@@ -6,7 +6,7 @@ import { clock, isPartial, resumeAt, type Progress } from '../playback'
 import { mainFile, useDownload } from '../titleMore'
 import { EpisodeFacts } from '../EpisodeFacts'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
-import { type Episode, type EpisodeListItem, type Link, type OwnedEpisode, type Play, type Season, type Series, art, episodeEyebrow, episodeKey, episodePlace, isOwned, left, seasonName } from './model'
+import { type Episode, type EpisodeListItem, type Link, type OwnedEpisode, type Play, type Season, type Series, art, episodeEyebrow, episodeKey, episodePlace, isOwned, left, seasonLabel, seasonName } from './model'
 import { useEpisode, useSeason, useWatchedToggle } from './hooks'
 import { withSeparator } from './episodeSearches'
 import { episodeMeta } from './EpisodeRow'
@@ -161,7 +161,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
       <div className="td-hero" data-drawer-grab={phone || undefined}>
         <div className="td-hero-art"><div className="td-hero-img" data-poster={season.poster_url ? true : undefined} style={{ background: art(series.id, backdrop) }} /></div>
         <div className="td-hero-txt">
-          <p className="td-hero-place">{series.title}</p>
+          <p className="td-hero-place">{name === seasonLabel(number) ? series.title : `${series.title} · ${seasonLabel(number)}`}</p>
           <h3 className="td-hero-title">{name}</h3>
           <p className="td-hero-meta">{meta}</p>
           {current?.playable && (

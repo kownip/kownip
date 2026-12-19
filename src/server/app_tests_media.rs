@@ -150,9 +150,11 @@ async fn a_scanned_file_plays_through_its_links() {
     let started = start("hls", "fmp4", "on").await;
     let subtitle = &started["subtitle"];
     assert_eq!(subtitle["format"], "vtt", "{subtitle}");
-    let (kind, _) = fetch(&env, str_at(subtitle, &["segments", "playlist_url"])).await;
+    let (kind, body) = fetch(&env, str_at(subtitle, &["segments", "playlist_url"])).await;
     assert_eq!(kind, PLAYLIST);
-    let index = subtitle["segments"]["first_index"].to_string();
+    // The number comes from the segment's name in the playlist.
+    let playlist = text(body);
+    let index = between(first_uri(&playlist), "seg-", "-");
     let cues = str_at(subtitle, &["segments", "segment_url"]).replace("{index}", &index);
     let (kind, cues) = fetch(&env, &cues).await;
     assert_eq!(kind, "text/vtt");

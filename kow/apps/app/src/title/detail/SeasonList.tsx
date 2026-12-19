@@ -13,7 +13,7 @@ import { mainFile } from '../titleMore'
 import { SegmentsDialog } from '../SegmentsDialog'
 import { type SwipeChoices } from '../SwipeRow'
 import { useSwipes, type SwipeSlot } from '../swipeActions'
-import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, episodePlace, isOwned, seasonName } from './model'
+import { type Episode, type EpisodeListItem, type OwnedEpisode, type Play, type RowMonitor, type Season, type Series, episodeEyebrow, episodeKey, episodePlace, isOwned, seasonLabel } from './model'
 import { useEpisodeSearches } from './episodeSearches'
 import { useEpisodesWatched, useListAfterPage, useListedSeasons, useSeriesGuide, useWatchedToggle } from './hooks'
 import { EpisodeDetails, SeasonDetails, episodeLinks, seasonCurrent } from './EpisodeDetails'
@@ -351,10 +351,10 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
               <span key={s.number} className="td-chip-slot" data-on={on || undefined}>
                 {/* The chosen chip opens the season's details. */}
                 <button type="button" className={`td-chip quiet${count ? ' acq-chip' : ''}`} data-material="control" aria-pressed={on}
-                  aria-label={count ? `${seasonName(s)}, ${count.owned} of ${count.total}` : undefined}
+                  aria-label={count ? `${seasonLabel(s.number)}, ${count.owned} of ${count.total}` : undefined}
                   aria-haspopup={on ? 'dialog' : undefined} data-tip={on ? 'Click for season info' : undefined} data-tip-side="top"
                   onClick={() => (on ? setSeasonInfo(s.number) : chooseSeason(s.number))}>
-                  {seasonName(s)}{count && <ChipCount count={count} />}
+                  {seasonLabel(s.number)}{count && <ChipCount count={count} />}
                 </button>
               </span>
             )
@@ -452,8 +452,8 @@ function SeasonSteps({ seasons, current, onStep }: { seasons: readonly Season[];
   }
   return (
     <nav className="td-season-steps" aria-label="Seasons">
-      {before && <button type="button" className="td-season-step td-season-step-back quiet" data-material="control" onClick={step(before.number)}><ChevronIcon />{seasonName(before)}</button>}
-      {after && <button type="button" className="td-season-step quiet" data-material="control" onClick={step(after.number)}>{seasonName(after)}<ChevronIcon /></button>}
+      {before && <button type="button" className="td-season-step td-season-step-back quiet" data-material="control" onClick={step(before.number)}><ChevronIcon />{seasonLabel(before.number)}</button>}
+      {after && <button type="button" className="td-season-step quiet" data-material="control" onClick={step(after.number)}>{seasonLabel(after.number)}<ChevronIcon /></button>}
     </nav>
   )
 }
