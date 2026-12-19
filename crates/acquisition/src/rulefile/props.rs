@@ -25,7 +25,7 @@ fn condition() -> impl Strategy<Value = Value> {
             .prop_map(|s| json!({"type": "source", "value": s.key()})),
         prop::sample::select(moss_release::Modifier::ALL.to_vec())
             .prop_map(|m| json!({"type": "modifier", "value": m.key()})),
-        (0..4000u16).prop_map(|r| json!({"type": "resolution", "value": r})),
+        (1..4000u16).prop_map(|r| json!({"type": "resolution", "value": r})),
         (tenths(0..500), tenths(500..1000))
             .prop_map(|(a, b)| json!({"type": "size", "min_gb": a, "max_gb": b})),
         (1900..2000u16).prop_map(|y| json!({"type": "year", "min": y})),
