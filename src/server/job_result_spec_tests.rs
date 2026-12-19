@@ -1,17 +1,18 @@
 //! Every job kind's stored `result` against its schema in `api/openapi.yaml`.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use super::spec_check::Spec;
 use moss_acquisition::client_redownload::{self, Report};
-use moss_acquisition::requests;
 use moss_acquisition::titles::{self, JobResult, OutcomeKind, SearchRecord, TitleKind};
 use moss_acquisition::usenet_health::{self, TickResult};
 use moss_acquisition::wanted::{RssIndexer, RssResult, WantedGrab, WantedResult};
+use moss_acquisition::{holds, poll, requests};
 use moss_admin::jobsapi::collaborators::MetadataResultJson;
 use moss_admin::titles::moving::{self, FileOutcome, MoveResult};
 use moss_files::jobs::strm;
 use moss_metadata::segments::{community, tasks as segments, tasks::FoundCounts};
+use moss_platform::timestamp::Timestamp;
 
 // --- representative results --------------------------------------------------
 
@@ -67,6 +68,7 @@ fn title_search_results() -> Vec<Value> {
         grab_id: Some("g1".to_string()),
         release_title: Some("Show.S02.1080p".to_string()),
         message: None,
+        held_until: None,
     };
     let failed = SearchRecord {
         kind: "episode",
@@ -78,6 +80,7 @@ fn title_search_results() -> Vec<Value> {
         grab_id: None,
         release_title: None,
         message: Some("the client refused it".to_string()),
+        held_until: None,
     };
     let movie = SearchRecord {
         kind: "movie",
@@ -89,15 +92,23 @@ fn title_search_results() -> Vec<Value> {
         grab_id: None,
         release_title: None,
         message: None,
+        held_until: None,
+    };
+    let held = SearchRecord {
+        outcome: OutcomeKind::Held,
+        release_title: Some("Film.2021".to_string()),
+        held_until: Some(Timestamp(1_700_000_000_000)),
+        ..movie.clone()
     };
     vec![
         serde_json::to_value(JobResult {
-            wanted: 4,
-            searched: 4,
+            wanted: 5,
+            searched: 5,
             grabbed: 2,
             nothing_found: 1,
             failed: 1,
-            searches: vec![grabbed, failed, movie],
+            held: 1,
+            searches: vec![grabbed, failed, movie, held],
         })
         .unwrap(),
         serde_json::to_value(JobResult::default()).unwrap(),
@@ -177,11 +188,12 @@ fn wanted_results() -> Vec<Value> {
     vec![
         serde_json::to_value(WantedResult {
             titles: 2,
-            wanted: 3,
-            searched: 3,
+            wanted: 4,
+            searched: 4,
             grabbed: 2,
             nothing_found: 1,
             failed: 0,
+            held: 1,
             skipped_recent: 1,
             skipped_in_flight: 1,
             titles_failed: 0,
@@ -218,11 +230,12 @@ fn rss_results() -> Vec<Value> {
             skipped_read: 6,
             unmatched: 1,
             not_wanted: 1,
-            matched: 2,
-            searched: 2,
+            matched: 3,
+            searched: 3,
             grabbed: 2,
             nothing_accepted: 0,
             failed: 0,
+            held: 1,
             skipped_in_flight: 0,
             grabs: wanted_grabs(),
         })
@@ -328,19 +341,51 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
             segments_results(),
         ),
         (community::JOB_KIND, "SegmentsJobResult", segments_results()),
+        (
+            poll::REFRESH.job,
+            "DownloadRefreshJobResult",
+            vec![json!(poll::RefreshResult::default())],
+        ),
+        (
+            requests::SWEEP.job,
+            "RequestSweepJobResult",
+            vec![json!(requests::SweepResult::default())],
+        ),
+        (
+            holds::HELD.job,
+            "HeldReleasesJobResult",
+            vec![json!(holds::Checked::default())],
+        ),
+        // The upkeep jobs of `src/app/upkeep.rs`, as they write them.
+        (
+            "tasks.prune",
+            "PruneJobResult",
+            vec![json!({ "jobs": 1, "tasks": 2, "log_lines": 3 })],
+        ),
+        (
+            "metadata.sweep",
+            "TitleSweepJobResult",
+            vec![json!({ "refreshed": 1, "deleted": 2, "failed": 0 })],
+        ),
+        (
+            "logs.purge",
+            "LogPurgeJobResult",
+            vec![json!({ "by_age": 1, "by_size": 2, "issues": 0 })],
+        ),
+        (
+            "db.backup",
+            "SnapshotJobResult",
+            vec![json!({ "path": "/data/backups/moss.db", "removed": 0 })],
+        ),
+        (
+            "usenet.layouts",
+            "PostListsJobResult",
+            vec![json!({
+                "kept": 1, "removed": 0, "adopted": 0, "waiting": 0, "partials": 0, "failed": 0
+            })],
+        ),
     ]
 }
-
-/// Job kinds that never set a result.
-const NO_RESULT: [&str; 7] = [
-    "tasks.prune",
-    "metadata.sweep",
-    "logs.purge",
-    "db.backup",
-    "usenet.layouts",
-    "downloads.refresh",
-    "requests.sweep",
-];
 
 #[test]
 fn every_job_result_matches_its_schema() {
@@ -374,11 +419,8 @@ fn every_job_result_matches_its_schema() {
         }
     }
     for kind in &enum_kinds {
-        let covered = kinds.iter().any(|(k, _, _)| k == kind) || NO_RESULT.contains(&kind.as_str());
-        if !covered {
-            errors.push(format!(
-                "{kind}: in Job.kind's enum but neither checked nor without a result"
-            ));
+        if !kinds.iter().any(|(k, _, _)| k == kind) {
+            errors.push(format!("{kind}: in Job.kind's enum but not checked"));
         }
     }
     for name in &listed {

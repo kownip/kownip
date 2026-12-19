@@ -81,7 +81,7 @@ test('the last way to sign in cannot be removed: the row stays and the reason sh
   view()
   fireEvent.click(await screen.findByRole('button', { name: 'Remove Phone' }))
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent("You can't remove your last way to sign in. Add another passkey or keep your password.")
+  expect(await screen.findByRole('alert')).toHaveTextContent("You can't remove your last way to sign in. Add another passkey, or sign in once with the one you keep, then try again.")
   expect(screen.getByText('Phone')).toBeInTheDocument()
 })
 
@@ -93,6 +93,15 @@ test('Stop using a password warns, then removes it', async () => {
   expect(dialog).toHaveTextContent('You will sign in only with passkeys.')
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove password' }))
   await waitFor(() => expect(onGone).toHaveBeenCalled())
+})
+
+test('a password that is the only way in that works stays, and it says to use the passkey once', async () => {
+  routes['DELETE /api/v1/auth/password'] = () => err(409, 'last_sign_in_method')
+  const { onGone } = view()
+  fireEvent.click(await screen.findByRole('button', { name: 'Stop using a password' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove password' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('Sign in with your passkey once first, so kownip knows that it works.')
+  expect(onGone).not.toHaveBeenCalled()
 })
 
 describe('a session whose sign-in is too old', () => {

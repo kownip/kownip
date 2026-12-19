@@ -45,7 +45,7 @@ const play = (id: string, over: Partial<S['InsightsHistory']['items'][number]> =
   session_id: id, user_id: 'u1', user_name: 'Ada', title: heat, episode: null, client_name: 'Apple TV', client_version: '1.4', mode: 'remux', play_method: 'direct_play', transcode_reason: '', end_reason: 'stopped',
   started_at: '2026-12-13T20:00:00Z', last_seen_at: '2026-12-13T21:00:00Z', ended_at: '2026-12-13T22:00:00Z', watch_ms: 5_400_000, completed: true, bytes: 1000, ...over,
 })
-const page = (items: S['InsightsHistory']['items'], next: string | null = null): S['InsightsHistory'] => ({ range: range(), items, next_cursor: next })
+const page = (items: S['InsightsHistory']['items'], total = items.length): S['InsightsHistory'] => ({ range: range(), items, next_cursor: null, total })
 const person = (): S['InsightsPerson'] => ({
   range: range(),
   user: { id: 'u1', name: 'Ada', live: false },
@@ -91,34 +91,34 @@ test('an episode in the watch history links to its show page, and the client sho
   expect(within(row).getByText('kownip Web · 0.0.0')).toBeInTheDocument()
 })
 
-test('the cursor pages forward and back, with the user on each read', async () => {
+test('the pages go forward and back, with the user on each read', async () => {
   const moss = stub({
     ...ok,
-    '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('cursor') === 'c1' ? page([play('z', { title: { ...heat, id: 'm2', title: 'Ronin' } })]) : page([play('a')], 'c1')),
+    '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('offset') === '50' ? page([play('z', { title: { ...heat, id: 'm2', title: 'Ronin' } })], 51) : page([play('a')], 51)),
   })
   renderTab()
-  await screen.findByText('Page 1')
+  await screen.findByText('Page 1 of 2')
   fireEvent.click(screen.getByRole('button', { name: /Next/ }))
   expect(await screen.findByText('Ronin (1995)')).toBeInTheDocument()
-  expect(screen.getByText('Page 2')).toBeInTheDocument()
-  expect(moss.history().at(-1)!.searchParams.get('cursor')).toBe('c1')
+  expect(screen.getByText('Page 2 of 2')).toBeInTheDocument()
+  expect(moss.history().at(-1)!.searchParams.get('offset')).toBe('50')
   fireEvent.click(screen.getByRole('button', { name: /Previous/ }))
   expect(await screen.findByText('Heat (1995)')).toBeInTheDocument()
   expect(moss.history().every((u) => u.searchParams.get('user_id') === 'u1')).toBe(true)
 })
 
 test('a new range goes back to page 1 and changes the start of the range', async () => {
-  const moss = stub({ ...ok, '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('cursor') === 'c1' ? page([play('z')]) : page([play('a')], 'c1')) })
+  const moss = stub({ ...ok, '/api/v1/admin/insights/history': (u) => json(u.searchParams.get('offset') === '50' ? page([play('z')], 51) : page([play('a')], 51)) })
   renderTab()
-  await screen.findByText('Page 1')
+  await screen.findByText('Page 1 of 2')
   fireEvent.click(screen.getByRole('button', { name: /Next/ }))
-  await screen.findByText('Page 2')
+  await screen.findByText('Page 2 of 2')
   const from30 = moss.history()[0]!.searchParams.get('from')
   fireEvent.click(screen.getByRole('button', { name: 'Range: Last 30 days' }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Last 90 days' }))
-  await screen.findByText('Page 1')
+  await screen.findByText('Page 1 of 2')
   const last = moss.history().at(-1)!
-  expect(last.searchParams.get('cursor')).toBeNull()
+  expect(last.searchParams.get('offset')).toBe('0')
   expect(last.searchParams.get('from')).not.toBe(from30)
   expect(last.searchParams.get('user_id')).toBe('u1')
   expect(moss.asked.some((u) => u.pathname.endsWith('/people/u1') && u.searchParams.get('from') === last.searchParams.get('from'))).toBe(true)

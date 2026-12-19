@@ -8,6 +8,11 @@ import { emptyAnswer } from './testEmptyAnswer'
 import { acquisitionClient } from '../testAcquisition'
 
 /** The pages as the app mounts them, at admin/*; `path` is the page's own path ('/library'). */
+function Address() {
+  const { pathname, search } = useLocation()
+  return <output data-testid="address" hidden>{pathname + search}</output>
+}
+
 function renderAt(path: string, client = acquisitionClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
@@ -16,6 +21,7 @@ function renderAt(path: string, client = acquisitionClient({ defaultOptions: { q
           <Route path="admin/*" element={<AdminPages />} />
           <Route path="more/system" element={<p>System list</p>} />
         </Routes>
+        <Address />
       </MemoryRouter>
     </QueryClientProvider>,
   )
@@ -74,7 +80,7 @@ test('with acquisition the side rail has Requests and Downloads and no Releases,
   await waitFor(() => expect(asked().some((url) => ACQUISITION_ROUTE.test(url))).toBe(true))
 })
 
-test.each(['/requests', '/requests/settings', '/requests/settings/sizes', '/releases', '/releases/profiles', '/download', '/download/indexers', '/acquisition'])('without acquisition %s is not found', async (path) => {
+test.each(['/requests', '/requests/settings', '/requests/settings/sizes', '/releases', '/releases/profiles', '/download', '/download/indexers', '/download/settings', '/acquisition'])('without acquisition %s is not found', async (path) => {
   serverSays(serverInfo(false))
   renderAt(path, plainClient())
   expect(await screen.findByRole('heading', { name: 'Not found' })).toBeInTheDocument()
@@ -113,8 +119,8 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
   for (const [path, item, target] of [
     ['/download/history', 'Downloads', 'Blocklist'],
     ['/library/settings/defaults', 'Library', 'Naming'],
-    ['/requests/settings/profiles', 'Requests', 'Sizes'],
-    ['/requests/settings/sizes', 'Requests', 'General'],
+    ['/requests/profiles', 'Requests', 'Quality'],
+    ['/requests/quality', 'Requests', 'Formats'],
     ['/download/indexers', 'Downloads', 'Clients'],
     ['/download/blocklist', 'Downloads', 'Indexers'],
   ] as const) {
@@ -128,45 +134,81 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
   }
 })
 
+/** The address the portal shows, with its query. */
+const address = () => screen.getByTestId('address').textContent
+
 test.each([
-  ['/requests/settings', 'General'],
-  ['/releases', 'Profiles'],
-  ['/releases/profiles', 'Profiles'],
-  ['/releases/formats', 'Formats'],
-  ['/releases/sizes', 'Sizes'],
-  ['/releases/settings', 'Profiles'],
-  ['/releases/settings/formats', 'Formats'],
-  ['/releases/settings/sizes', 'Sizes'],
-  ['/acquisition?area=sizes', 'Sizes'],
-  ['/acquisition?area=search', 'Profiles'],
-  ['/requests/settings/nothing', 'General'],
-])('%s opens the %s tab of the Requests settings', async (path, tab) => {
+  ['/releases', '/requests/profiles', 'Quality Profiles'],
+  ['/releases/formats', '/requests/formats', 'Custom Formats'],
+  ['/releases/sizes', '/requests/quality', 'Quality Definitions'],
+  ['/releases/settings/sizes', '/requests/quality', 'Quality Definitions'],
+  ['/acquisition?area=sizes', '/requests/quality', 'Quality Definitions'],
+  ['/acquisition?area=search', '/requests/profiles', 'Quality Profiles'],
+  ['/requests/settings/profiles', '/requests/profiles', 'Quality Profiles'],
+  ['/requests/settings/formats?from=mail', '/requests/formats?from=mail', 'Custom Formats'],
+  ['/requests/settings/sizes', '/requests/quality', 'Quality Definitions'],
+  ['/requests/settings/general?setting=x', '/requests/settings?setting=x', 'Requests'],
+  ['/requests/settings/nothing', '/requests/settings', 'Requests'],
+])('the old address %s opens %s', async (path, now, title) => {
   renderAt(path)
-  expect(await screen.findByRole('heading', { name: 'Requests', level: 1 })).toBeInTheDocument()
-  await waitFor(() => expect(screen.getByRole('tab', { name: tab })).toHaveAttribute('aria-selected', 'true'))
-  expect(screen.queryByRole('heading', { name: 'Releases' })).toBeNull()
+  expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeInTheDocument()
+  await waitFor(() => expect(address()).toBe(adminPath(now)))
 })
 
-test('the side rail lists the four Requests settings tabs under Settings, open while the settings view is open', async () => {
-  renderAt('/requests/settings/formats')
+test('the side rail lists Issues, the three release rules and Settings under Requests, and Settings has no tabs', async () => {
+  renderAt('/requests/formats')
   const item = (await screen.findByRole('link', { name: 'Requests' })).closest('li')!
   const sub = within(item.querySelector('.side-rail-sub') as HTMLElement)
-  expect(sub.getByRole('link', { name: 'Settings' })).toHaveAttribute('aria-expanded', 'true')
-  const tabs = sub.getByRole('list', { name: 'Settings' })
-  expect(within(tabs).getAllByRole('link').map((l) => l.textContent)).toEqual(['General', 'Profiles', 'Formats', 'Sizes'])
-  expect(within(tabs).getByRole('link', { name: 'Formats' })).toHaveAttribute('href', adminPath('/requests/settings/formats'))
+  expect(sub.getAllByRole('link').map((l) => l.textContent)).toEqual(['Issues', 'Profiles', 'Formats', 'Quality', 'Settings'])
+  expect(sub.getByRole('link', { name: 'Quality' })).toHaveAttribute('href', adminPath('/requests/quality'))
+  expect(sub.getByRole('link', { name: 'Formats' })).toHaveAttribute('aria-current', 'page')
+  fireEvent.click(sub.getByRole('link', { name: 'Settings' }))
+  expect(await screen.findByRole('heading', { name: 'Requests', level: 1 })).toBeInTheDocument()
+  expect(screen.queryByRole('tablist')).toBeNull()
 })
 
-test('at phone width the Requests gear opens the settings on General, and the settings tabs are chips', async () => {
+test('the side rail lists Settings last under Downloads, and the old settings links still open their pages', async () => {
+  renderAt('/download')
+  const item = (await screen.findByRole('link', { name: /^Downloads/ })).closest('li')!
+  const sub = within(item.querySelector('.side-rail-sub') as HTMLElement)
+  expect(sub.getAllByRole('link').map((l) => l.textContent)).toEqual(['History', 'Blocklist', 'Indexers', 'Clients', 'Settings'])
+  fireEvent.click(sub.getByRole('link', { name: 'Settings' }))
+  await waitFor(() => expect(address()).toBe(adminPath('/download/settings')))
+  expect(await screen.findByRole('heading', { name: 'Downloads', level: 1 })).toBeInTheDocument()
+  expect(screen.queryByRole('tablist')).toBeNull()
+  cleanup()
+  renderAt('/download/settings/indexers')
+  await waitFor(() => expect(address()).toBe(adminPath('/download/indexers')))
+})
+
+test('at phone width the gear of Downloads opens its settings', async () => {
+  phoneWidth()
+  renderAt('/download')
+  const gear = await screen.findByRole('button', { name: 'Downloads settings' })
+  expect(gear).toHaveClass('section-gear')
+  fireEvent.click(gear)
+  await waitFor(() => expect(address()).toBe(adminPath('/download/settings')))
+  expect(screen.getByRole('button', { name: 'Downloads settings' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('at phone width the page selector lists the pages of Requests, and the gear opens the settings', async () => {
+  phoneWidth()
+  renderAt('/requests/quality')
+  const pages = await screen.findByRole('tablist', { name: 'Requests pages' })
+  expect(within(pages).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Requests', 'Issues', 'Profiles', 'Formats', 'Quality'])
+  expect(within(pages).getByRole('tab', { name: 'Quality' })).toHaveAttribute('aria-selected', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
+  await waitFor(() => expect(address()).toBe(adminPath('/requests/settings')))
+  expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true')
+})
+
+test('at phone width the selector opens Issues, and the gear is there too', async () => {
   phoneWidth()
   renderAt('/requests')
-  fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true'))
-  const chips = await screen.findByRole('tablist', { name: 'Requests settings' })
-  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['General', 'Profiles', 'Formats', 'Sizes'])
-  expect(within(chips).getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
-  fireEvent.click(within(chips).getByRole('tab', { name: 'Sizes' }))
-  await waitFor(() => expect(within(screen.getByRole('tablist', { name: 'Requests settings' })).getByRole('tab', { name: 'Sizes' })).toHaveAttribute('aria-selected', 'true'))
+  fireEvent.click(within(screen.getByRole('tablist', { name: 'Requests pages' })).getByRole('tab', { name: 'Issues' }))
+  expect(await screen.findByRole('heading', { name: 'Issues', level: 1 })).toBeInTheDocument()
+  expect(within(screen.getByRole('tablist', { name: 'Requests pages' })).getByRole('tab', { name: 'Issues' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveClass('section-gear')
 })
 
 test('at phone width a section with one page and settings has a gear for its settings and no page chips', async () => {
@@ -181,19 +223,20 @@ test('at phone width a section with one page and settings has a gear for its set
 
 /* Jobs: the jobs list, Scheduled and Jobs settings. */
 
-test('the side rail lists Scheduled and Settings under Jobs', async () => {
+test('the side rail lists Activity, Scheduled and Settings under Jobs', async () => {
   renderAt('/jobs')
   const item = (await screen.findByRole('link', { name: 'Jobs' })).closest('li')!
   const sub = within(item.querySelector('.side-rail-sub') as HTMLElement)
-  expect(sub.getAllByRole('link').map((l) => l.textContent)).toEqual(['Scheduled', 'Settings'])
+  expect(sub.getAllByRole('link').map((l) => l.textContent)).toEqual(['Activity', 'Scheduled', 'Settings'])
+  expect(sub.getByRole('link', { name: 'Activity' })).toHaveAttribute('href', adminPath('/jobs/activity'))
   expect(sub.getByRole('link', { name: 'Scheduled' })).toHaveAttribute('href', adminPath('/jobs/scheduled'))
 })
 
-test('at phone width Jobs has chips for Jobs and Scheduled, and the gear on both', async () => {
+test('at phone width Jobs has chips for its pages, and the gear on each', async () => {
   phoneWidth()
   renderAt('/jobs')
   const chips = screen.getByRole('tablist', { name: 'Jobs pages' })
-  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Jobs', 'Scheduled'])
+  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Jobs', 'Activity', 'Scheduled'])
   fireEvent.click(within(chips).getByRole('tab', { name: 'Scheduled' }))
   expect(await screen.findByRole('region', { name: 'Scheduled' })).toBeInTheDocument()
   expect(within(screen.getByRole('tablist', { name: 'Jobs pages' })).getByRole('tab', { name: 'Scheduled' })).toHaveAttribute('aria-selected', 'true')
@@ -202,6 +245,7 @@ test('at phone width Jobs has chips for Jobs and Scheduled, and the gear on both
 
 test.each([
   ['/jobs/scheduled', 'Back to System'],
+  ['/jobs/activity', 'Back to System'],
   ['/jobs/j7', 'Back to Jobs'],
   ['/security/apps', 'Back to System'],
 ])('at phone width %s goes back with %s', async (path, label) => {
@@ -218,6 +262,13 @@ test('/jobs/scheduled is the Scheduled page, not a job', async () => {
   renderAt('/jobs/scheduled')
   expect(await screen.findByRole('region', { name: 'Scheduled' })).toBeInTheDocument()
   expect(asked().some((url) => url.includes('/api/v1/jobs/scheduled'))).toBe(false)
+})
+
+test('/jobs/activity is the Activity page, and the old /queue goes there', async () => {
+  renderAt('/queue')
+  expect(await screen.findByRole('heading', { level: 1, name: 'Activity' })).toBeInTheDocument()
+  expect(screen.getByTestId('address')).toHaveTextContent(adminPath('/jobs/activity'))
+  expect(asked().some((url) => url.includes('/api/v1/jobs/activity'))).toBe(false)
 })
 
 /* Security: Sign-in, Apps and Access keys. Apps is no side rail item of its own. */
@@ -243,17 +294,6 @@ test('at phone width the Security tabs are chips', async () => {
   expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Sign-in', 'Apps', 'Access keys'])
   expect(within(chips).getByRole('tab', { name: 'Apps' })).toHaveAttribute('aria-selected', 'true')
   expect(document.querySelector('.section-gear')).toBeNull()
-})
-
-test('at phone width Requests has chips for Requests and Issues, and the gear on both', async () => {
-  phoneWidth()
-  renderAt('/requests')
-  const chips = screen.getByRole('tablist', { name: 'Requests pages' })
-  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Requests', 'Issues'])
-  fireEvent.click(within(chips).getByRole('tab', { name: 'Issues' }))
-  expect(await screen.findByRole('heading', { name: 'Issues', level: 1 })).toBeInTheDocument()
-  expect(within(screen.getByRole('tablist', { name: 'Requests pages' })).getByRole('tab', { name: 'Issues' })).toHaveAttribute('aria-selected', 'true')
-  expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveClass('section-gear')
 })
 
 /** moss says that `open` issues are open and that `waiting` requests wait for approval. */
@@ -297,34 +337,18 @@ test('without acquisition Issues is its own side rail item at the same address',
   expect(document.querySelector('.section-nav')).toBeNull()
 })
 
-/** Renders the portal at `from` and gives the address it ends at. */
-function follow(from: string) {
-  const at = { where: '' }
-  function Where() { const l = useLocation(); at.where = `${l.pathname}${l.search}`; return null }
-  render(
-    <QueryClientProvider client={acquisitionClient({ defaultOptions: { queries: { retry: false } } })}>
-      <MemoryRouter initialEntries={[adminPath(from)]}>
-        <Routes>
-          <Route path="admin/*" element={<><AdminPages /><Where /></>} />
-        </Routes>
-      </MemoryRouter>
-    </QueryClientProvider>,
-  )
-  return at
-}
-
 test.each([
   ['/issues', '/requests/issues'],
   ['/issues?issue=i7', '/requests/issues?issue=i7'],
 ])('the old address %s opens %s', async (from, to) => {
-  const at = follow(from)
-  await waitFor(() => expect(at.where).toBe(adminPath(to)))
+  renderAt(from)
+  await waitFor(() => expect(address()).toBe(adminPath(to)))
   expect(await screen.findByRole('heading', { name: 'Issues', level: 1 })).toBeInTheDocument()
 })
 
 test.each([
   ['/security', '/security/signin', 'Security'],
-  ['/security?setting=admin.settings.server.public_url', '/security/signin?setting=admin.settings.server.public_url', 'Security'],
+  ['/security?setting=admin.settings.signin.artwork', '/security/signin?setting=admin.settings.signin.artwork', 'Security'],
   ['/apps', '/security/apps', 'Security'],
   ['/apps?x=1', '/security/apps?x=1', 'Security'],
   ['/apps/keys', '/security/keys', 'Security'],
@@ -334,19 +358,20 @@ test.each([
   ['/apps/webdav', '/library/settings/sharing', 'Library'],
   ['/apps/mount?x=1', '/library/settings/sharing?x=1', 'Library'],
   ['/settings/signin', '/security/signin', 'Security'],
-  ['/settings/signin?setting=admin.settings.server.public_url', '/security/signin?setting=admin.settings.server.public_url', 'Security'],
+  ['/settings/signin?setting=admin.settings.signin.artwork', '/security/signin?setting=admin.settings.signin.artwork', 'Security'],
   ['/settings?area=signin', '/security/signin', 'Security'],
-  ['/settings?area=signin&setting=admin.settings.server.public_url', '/security/signin?setting=admin.settings.server.public_url', 'Security'],
+  ['/settings?area=signin&setting=admin.settings.signin.artwork', '/security/signin?setting=admin.settings.signin.artwork', 'Security'],
+  ['/settings?area=network', '/networking', 'Networking'],
 ])('the address %s opens %s', async (from, to, title) => {
-  const at = follow(from)
-  await waitFor(() => expect(at.where).toBe(adminPath(to)))
+  renderAt(from)
+  await waitFor(() => expect(address()).toBe(adminPath(to)))
   expect(await screen.findByRole('heading', { name: title, level: 1 })).toBeInTheDocument()
 })
 
-test('at phone width Download has a chip for every page and no gear', () => {
+test('at phone width Download has a chip for every page, and a gear for its settings', () => {
   phoneWidth()
   renderAt('/download')
-  expect(document.querySelector('.section-gear')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Downloads settings' })).toHaveClass('section-gear')
   const chips = screen.getByRole('tablist', { name: 'Queue pages' })
   expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Queue', 'History', 'Blocklist', 'Indexers', 'Clients'])
 })

@@ -1,39 +1,17 @@
 /* The General tab of the Requests settings view: approval, the defaults a request uses when it names nothing, and the
    quality profile of each library. Every row saves at once and shows "Saved" under its control, as on the other settings
    pages. Every default is a stored id: a rename moves none. */
-import { useEffect, useState } from 'react'
 import { ErrorPanel, Select, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, Switch, type MenuEntry } from '@kow/shared'
 import { useAcquisitionDefaults, useLibraryProfiles, useSetAcquisitionDefaults, useSetLibraryProfile, useQualityProfiles } from '../../api/queries/qualities'
 import { useSettings } from '../../api/queries/settings'
 import { useLibraries } from '../../api/queries/libraries'
 import { byName } from '../acquisitionModel'
 import { settingsKey } from '../settingsModel'
-import { refusal } from '../settings/SettingRow'
+import { useRowSaver } from '../useRowSaver'
 import { useSettingSaver } from '../useSettingSaver'
 
 /** The server setting that makes a user's request wait for an administrator. */
 const APPROVAL_KEY = 'KOWNIP_ACQUISITION_REQUIRE_APPROVAL'
-
-/** Which row saves, which row was just saved (the "Saved" stamp) and moss's refusal under a row, for the defaults
-    that are not server settings. */
-function useRowSaver() {
-  const [saving, setSaving] = useState<string>()
-  const [saved, setSaved] = useState<string>()
-  const [errors, setErrors] = useState<Record<string, string>>({})
-  useEffect(() => {
-    if (!saved) return
-    const gone = window.setTimeout(() => setSaved(undefined), 2200)
-    return () => window.clearTimeout(gone)
-  }, [saved])
-  const save = (row: string, write: () => Promise<unknown>) => {
-    setSaving(row)
-    setErrors({})
-    write()
-      .then(() => setSaved(row), (error: unknown) => setErrors({ [row]: refusal(error) }))
-      .finally(() => setSaving(undefined))
-  }
-  return { save, saving, saved, errors }
-}
 
 export function RequestSettingsPanel() {
   const settingsQ = useSettings()
@@ -113,7 +91,7 @@ export function RequestSettingsPanel() {
               className="set-select"
             />
           </SettingsRow>
-          {libraryDefault('movies', 'films')}
+          {libraryDefault('movies', 'movies')}
           {libraryDefault('shows', 'shows')}
         </SettingsGroup>
       </SettingsSection>
@@ -135,7 +113,7 @@ export function RequestSettingsPanel() {
                 })),
               ]
               return (
-                <SettingsRow key={library.id} name={library.name} desc={library.kind === 'movies' ? 'Films' : 'Shows'} error={rows.errors[row]} saved={rows.saved === row}>
+                <SettingsRow key={library.id} name={library.name} desc={library.kind === 'movies' ? 'Movies' : 'Shows'} error={rows.errors[row]} saved={rows.saved === row}>
                   <Select field name={`Profile for ${library.name}`} value={current?.name ?? fallback} items={items} disabled={rows.saving !== undefined} className="set-select" />
                 </SettingsRow>
               )

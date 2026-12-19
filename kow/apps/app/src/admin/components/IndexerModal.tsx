@@ -1,8 +1,10 @@
 import { useId, useState, type FormEvent } from 'react'
-import { ApiError, ConfirmDialog, Drawer } from '@kow/shared'
+import { ApiError, ChevronIcon, ConfirmDialog, Drawer, Menu } from '@kow/shared'
 import { indexerPause, useDeleteIndexer, useSaveIndexer, useTestIndexer, type Indexer, type IndexerInput, type IndexerTestResult } from '../api/queries/indexers'
 import { kindInfo, useClients } from '../api/queries/downloadClients'
 import { SECRET_UNREADABLE_TEXT, indexerErrorText } from '../../queries/releases'
+import { LANGUAGE_CHOICES, type MultiLanguage } from '../pages/releaseLanguages'
+import { FormRow } from './FormRow'
 import { Field, FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
 import './AcquisitionForms.css'
 
@@ -58,6 +60,7 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
   const [pages, setPages] = useState(String(indexer?.search_pages ?? 3))
   const [cache, setCache] = useState(String(indexer?.cache_minutes ?? 60))
   const [clientId, setClientId] = useState(indexer?.download_client_id ?? '')
+  const [multi, setMulti] = useState<readonly MultiLanguage[]>(indexer?.multi_languages ?? [])
   const [refusal, setRefusal] = useState<Refusal>()
   const [result, setResult] = useState<IndexerTestResult>()
   const [deleting, setDeleting] = useState(false)
@@ -83,6 +86,10 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
     search_pages: Number(pages) || 3,
     cache_minutes: cache.trim() === '' ? 60 : Number(cache),
     ...(clientId ? { download_client_id: clientId } : {}),
+    ...(multi.length > 0 ? { multi_languages: [...multi] } : {}),
+    // The form has no fields for these: a save that leaves them out would clear them.
+    ...(indexer?.extra_query ? { extra_query: indexer.extra_query } : {}),
+    ...(indexer?.tags?.length ? { tags: indexer.tags } : {}),
   })
   // A refusal that names a limit unfolds the Limits group, so its line shows.
   const refuse = (r: Refusal) => { setRefusal(r); if (LIMIT_FIELDS.includes(r.field ?? '')) setLimitsOpen(true) }
@@ -170,6 +177,16 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
               <input type="number" min={0} value={seeders} onChange={(e) => { setSeeders(e.target.value); edit() }} />
             </Field>
           )}
+          <FormRow stacked label="Languages of MULTi releases" error={errorOf('multi_languages')}
+            hint="What a release of this indexer is in when its name says MULTi. With none, the word adds no language.">
+            <Menu label="Languages of MULTi releases" selection="multiple" closeOnSelect={false} alignStart triggerClassName="kow-select is-field"
+              triggerLabel={`Languages of MULTi releases: ${multi.join(', ') || 'None'}`}
+              items={LANGUAGE_CHOICES.map((name) => ({ label: name, checked: multi.includes(name),
+                // In the order of the list, whatever the order of the picks.
+                onSelect: () => { setMulti(LANGUAGE_CHOICES.filter((each) => multi.includes(each) !== (each === name))); edit() } }))}>
+              <span className="kow-select-v">{multi.join(', ') || 'None'}</span><ChevronIcon />
+            </Menu>
+          </FormRow>
           <Field label="Download client" wide hint="Grabs from this indexer go here." error={errorOf('download_client_id')}>
             <select value={clientId} onChange={(e) => { setClientId(e.target.value); edit() }}>
               <option value="">The first {protocol === 'usenet' ? 'Usenet' : 'torrent'} client</option>

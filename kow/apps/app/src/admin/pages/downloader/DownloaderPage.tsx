@@ -1,26 +1,31 @@
 import './Downloader.css'
 import '../AcquisitionDownloads.css'
-import type { ReactNode } from 'react'
+import '../Dashboard.css'
+import { useId, type ReactNode } from 'react'
 import { useParams, useSearchParams } from 'react-router'
-import { BackIcon, EmptyState, ErrorPanel, SettingsArea, SettingsIcon, SkeletonBar, Surface, useQueryTabs } from '@kow/shared'
-import { LineTabs, lineTabIds, type LineTab } from '../../components/LineTabs'
+import { EmptyState, ErrorPanel, SkeletonBar, Surface } from '@kow/shared'
 import { useClients } from '../../api/queries/downloadClients'
-import { isDownloader, useDownloaderLive, type Downloader, type DownloaderLive } from '../../api/queries/downloader'
+import { isDownloader, useDownloaderLive, type Downloader, type DownloaderLive, type UsenetSnapshot } from '../../api/queries/downloader'
+import { Crumb } from '../../components/Crumb'
 import { CLIENTS_PATH } from '../../components/navItems'
+import { SettingsButton } from '../../components/SettingsToggle'
 import { Link, Navigate } from '../../router'
-import { AccountsTab } from './AccountsTab'
-import { PART_LABELS, flavourOf, kindBesideName, type Part } from './flavours'
-import { QueueTab } from './QueueTab'
+import { Widget } from '../dashboard/Widget'
+import { AccountCards } from './AccountCards'
+import { count, isActive, torrentsText } from './downloaderModel'
+import { kindBesideName } from './flavours'
+import { QueueTable } from './QueueTable'
+import { SpeedChart } from './SpeedChart'
 import { StatusStrip } from './StatusStrip'
-import { StreamsTab } from './StreamsTab'
-import { TorrentStatusTab, UsenetStatusTab } from './StatusTab'
-import { TorrentTab } from './TorrentTab'
-import { WarningsTab } from './WarningsTab'
+import { StorageFacts } from './StorageFacts'
+import { StreamsTable } from './StreamsTable'
+import { TorrentTable } from './TorrentTable'
+import { WarningList } from './WarningList'
 import { DownloaderSettingsModal } from './settings/DownloaderSettingsModal'
 import { useSettingsLink } from './settings/settingsLink'
 
-/** The page of one of kownip's own downloaders (`/download/clients/<id>`): a way back to Clients, its name and kind,
-    the status strip with its Settings button, and the tabs its kind and mode have. An external client has no page: its
+/** The page of one of kownip's own downloaders (`/download/clients/<id>`): a way back to Clients, its name and kind
+    with the Settings button, the status strip, and the widgets its kind and mode have. An external client has no page: its
     address goes to Clients, where its dialog opens. */
 export function DownloaderPage() {
   const id = useParams().id ?? ''
@@ -28,6 +33,7 @@ export function DownloaderPage() {
   const found = clientsQ.data?.items.find((c) => c.id === id)
   const client = found && isDownloader(found) ? found : undefined
   const live = useDownloaderLive(client?.id)
+  const link = useSettingsLink()
 
   if (clientsQ.isPending) return <Frame><Loading /></Frame>
   if (clientsQ.isError && !clientsQ.data) {
@@ -44,13 +50,17 @@ export function DownloaderPage() {
     )
   }
   return (
-    <Frame client={client}>
+    <Frame client={client} onSettings={() => link.open()}>
       {live.isError && !live.data ? (
         <ErrorPanel error={live.error} title="Couldn't load the downloader" onRetry={() => void live.refetch()} />
       ) : !live.data ? (
         <Loading />
       ) : (
-        <Body client={client} live={live.data} stale={live.isError} retry={() => void live.refetch()} retrying={live.isFetching} />
+        <Body client={client} live={live.data} stale={live.isError} retry={() => void live.refetch()} retrying={live.isFetching} onEditAccount={link.editAccount} />
+      )}
+      {link.section && (
+        <DownloaderSettingsModal client={client} live={live.data?.kind === 'usenet' ? live.data.accounts : []} section={link.section} account={link.account}
+          onSection={link.open} onAccount={link.editAccount} onClose={link.close} />
       )}
     </Frame>
   )
@@ -62,16 +72,18 @@ function KindLine({ client }: { client: Downloader }) {
   return text ? <p className="dlr-kind">{text}</p> : null
 }
 
-/** The page's frame: the crumb back to Clients, and the name and kind once the downloader is known. */
-function Frame({ client, children }: { client?: Downloader; children: ReactNode }) {
+/** The page's frame: the crumb back to Clients, and the name, the kind and the Settings button once the downloader is
+    known. */
+function Frame({ client, onSettings, children }: { client?: Downloader; onSettings?: () => void; children: ReactNode }) {
   return (
     <div className="list-page acquisition-page dlr-page">
       <div className="kow-page-title">
         <div className="title-stack">
-          <Link className="crumb" to={CLIENTS_PATH}><BackIcon />Clients</Link>
+          <Crumb to={CLIENTS_PATH}>Clients</Crumb>
           <h1>{client?.name ?? 'Downloader'}</h1>
           {client && <KindLine client={client} />}
         </div>
+        {onSettings && <SettingsButton title="Downloader settings" onClick={onSettings} />}
       </div>
       {children}
     </div>
@@ -93,44 +105,80 @@ function Loading() {
   )
 }
 
-/** The strip, the tabs and the open one, and the settings dialog. The tab is in the address (`?part=`), the job a link
-    names in `?job=` (it opens the tab that lists jobs). */
-function Body({ client, live, stale, retry, retrying }: { client: Downloader; live: DownloaderLive; stale: boolean; retry: () => void; retrying: boolean }) {
+/** The strip and the widgets. `?job=` in the address is the job a link names: its row is lit. */
+function Body({ client, live, stale, retry, retrying, onEditAccount }: { client: Downloader; live: DownloaderLive; stale: boolean; retry: () => void; retrying: boolean; onEditAccount: (id: string) => void }) {
   const job = useSearchParams()[0].get('job') ?? undefined
-  const { tab, onChange } = useQueryTabs('part')
-  const link = useSettingsLink()
-  const parts = flavourOf(client).parts
-  const part: Part = parts.find((p) => p === tab) ?? parts[0]!
-  const warnings = live.kind === 'usenet' ? live.warnings.length : 0
-  const tabs: LineTab[] = parts.map((id) => ({ id, label: PART_LABELS[id], ...(id === 'warnings' ? { count: warnings } : {}) }))
-  const accounts = live.kind === 'usenet' ? live.accounts : []
-
-  const body = (panel: string) => {
-    if (live.kind === 'torrent') {
-      return panel === 'status' ? <TorrentStatusTab torrent={live} /> : <TorrentTab torrent={live} job={job} />
-    }
-    switch (panel as Part) {
-      case 'streams':
-        return <StreamsTab usenet={live} client={client.name} job={job} />
-      case 'accounts': return <AccountsTab usenet={live} onRetry={retry} retrying={retrying} onEdit={(id) => link.editAccount(id)} />
-      case 'warnings': return <WarningsTab usenet={live} />
-      case 'status': return <UsenetStatusTab usenet={live} />
-      default: return <QueueTab usenet={live} client={client.name} job={job} />
-    }
-  }
-
   return (
     <>
       {stale && <p className="dlr-note" role="status">Can&apos;t reach the server. These are the last numbers it gave.</p>}
-      <StatusStrip client={client} live={live} end={<button type="button" className="btn" onClick={() => link.open()}><SettingsIcon />Settings</button>} />
-      <LineTabs label="Downloader pages" prefix="dlr" tabs={tabs} value={part} onChange={(next) => onChange(next)} />
-      <div role="tabpanel" id={lineTabIds('dlr', part).panel} aria-labelledby={lineTabIds('dlr', part).tab}>
-        <SettingsArea area={part} tab={part}>{(area) => <div className="dlr-part">{body(area)}</div>}</SettingsArea>
+      <StatusStrip client={client} live={live} />
+      <div className="dlr-grid">
+        {live.kind === 'torrent' ? (
+          <Widget size="full" title="Torrents" stats={live.torrents.length > 0 ? torrentsText(live.torrents) : undefined}>
+            <TorrentTable torrent={live} job={job} />
+          </Widget>
+        ) : (
+          <UsenetWidgets usenet={live} client={client.name} job={job} onRetry={retry} retrying={retrying} onEditAccount={onEditAccount} />
+        )}
       </div>
-      {link.section && (
-        <DownloaderSettingsModal client={client} live={accounts} section={link.section} account={link.account}
-          onSection={link.open} onAccount={link.editAccount} onClose={link.close} />
-      )}
     </>
+  )
+}
+
+/** A Usenet downloader's widgets: its warnings while there are any, the speed beside the article cache, what it works on
+    (the queue, or the streams and the checks of releases kownip grabbed), then its accounts. */
+function UsenetWidgets({ usenet: u, client, job, onRetry, retrying, onEditAccount }: {
+  usenet: UsenetSnapshot
+  client: string
+  job?: string
+  onRetry: () => void
+  retrying: boolean
+  onEditAccount: (id: string) => void
+}) {
+  const onDemand = u.mode === 'on_demand'
+  const active = u.jobs.filter(isActive).length
+  return (
+    <>
+      {u.warnings.length > 0 && (
+        <Widget size="full" title="Warnings">
+          <WarningList usenet={u} />
+        </Widget>
+      )}
+      <Widget size="wide" title="Speed" range="last 5 min">
+        <SpeedChart history={u.rate_history} />
+      </Widget>
+      <Widget size="narrow" title={onDemand ? 'Article cache' : 'Cache and folder'}>
+        <StorageFacts usenet={u} />
+      </Widget>
+      {onDemand ? (
+        <>
+          <Widget size="full" title="Streams">
+            <StreamsTable usenet={u} />
+          </Widget>
+          {(u.jobs.length > 0 || job) && (
+            <Widget size="full" title="Checks">
+              <QueueTable usenet={u} client={client} job={job} label="Checks"
+                empty="Nothing is being checked. A release that kownip grabs is checked here before its files are added to the library." />
+            </Widget>
+          )}
+        </>
+      ) : (
+        <Widget size="full" title="Queue" stats={active > 0 ? `${count(active)} open` : undefined}>
+          <QueueTable usenet={u} client={client} job={job} />
+        </Widget>
+      )}
+      <Accounts usenet={u} onRetry={onRetry} retrying={retrying} onEdit={onEditAccount} />
+    </>
+  )
+}
+
+/** The accounts sit on the page, not on a panel: each is a card of its own. */
+function Accounts(props: { usenet: UsenetSnapshot; onRetry: () => void; retrying: boolean; onEdit: (id: string) => void }) {
+  const id = useId()
+  return (
+    <section className="dlr-accounts" aria-labelledby={id}>
+      <h2 id={id}>Accounts</h2>
+      <AccountCards {...props} />
+    </section>
   )
 }

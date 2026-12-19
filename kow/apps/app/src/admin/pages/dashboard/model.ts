@@ -1,17 +1,9 @@
 /* The dashboard's words and numbers: what needs attention, how old a time is, how a rate, a duration and a stream are
    written, and how the metrics history is cut into the columns and points of the charts. */
-import { ApiError } from '@kow/shared'
 import { libraryPath } from '../../router'
 import type { Dashboard as DashboardData, Job, LibraryCounts } from '../../api/queries/jobs'
 import type { Library } from '../../api/queries/libraries'
 import { jobStateKey, jobTarget, KIND_WORD, progressView } from '../jobsModel'
-
-export function describeError(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'unreachable'
-  return error.code && error.code !== 'unknown'
-    ? `${error.code} (${error.status})`
-    : `HTTP ${error.status}`
-}
 
 export function when(iso: string | undefined): string {
   if (!iso) return 'never'
@@ -19,7 +11,8 @@ export function when(iso: string | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
 }
 
-/** How old a timestamp is, in words. Past two days the date says more than the age does. */
+/** How old a timestamp is, in words: "3 min ago", "27 h ago", "5 d ago". Past two weeks the day says more than the age does:
+    "Dec 1", with the year when it is another one. */
 export function ago(iso: string, now: Date): string {
   const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000))
   if (Number.isNaN(seconds)) return when(iso)
@@ -27,7 +20,11 @@ export function ago(iso: string, now: Date): string {
   const minutes = Math.floor(seconds / 60)
   if (minutes < 60) return `${minutes} min ago`
   const hours = Math.floor(minutes / 60)
-  return hours < 48 ? `${hours} h ago` : when(iso)
+  if (hours < 48) return `${hours} h ago`
+  const days = Math.floor(hours / 24)
+  if (days <= 14) return `${days} d ago`
+  const date = new Date(iso)
+  return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', ...(date.getFullYear() !== now.getFullYear() && { year: 'numeric' }) })
 }
 
 export function uptime(seconds: number): string {
@@ -39,16 +36,12 @@ export function uptime(seconds: number): string {
   return `${m}m`
 }
 
-export function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched' | 'size_bytes'): number {
+export function sum(counts: LibraryCounts[], key: 'movies' | 'series' | 'files' | 'unprobed' | 'unmatched' | 'size_bytes'): number {
   return counts.reduce((n, c) => n + c[key], 0)
 }
 
-/** The bar's figures for a running job, or undefined before the job has reported anything. */
-export function progressOf(job: Job) {
-  const v = progressView(job)
-  if (!v) return undefined
-  return { done: v.bar?.done ?? 0, total: v.bar?.total ?? 0, text: v.bar ? undefined : v.text }
-}
+/** The bar of a running job, or undefined while it has no count yet. `jobDescription` says the same figures in words. */
+export const progressOf = (job: Job) => (job.state === 'running' ? progressView(job)?.bar : undefined)
 
 /** "Scan · Films". Without the library list the id stands in, never "Removed library". */
 export function jobName(job: Job, libraries: Library[] | undefined): string {

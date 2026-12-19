@@ -136,6 +136,8 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-debug dt { color: var(--muted); }
 .pl-debug dd { margin: 0; text-align: right; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 
+/* A toast of a panel in the player, at the place of the player's own notes and clear of the controls. */
+.pl > .toast { top: 18px; right: auto; bottom: auto; left: 50%; transform: translateX(-50%); width: max-content; }
 .pl-toast { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); padding: 8px 16px; border-radius: var(--radius-control); font-size: var(--fs-xs); pointer-events: none; }
 /* Loading: a ring exactly where the play button is, on its circumference, with the title under it. It turns until the
    stream is ready and the turn ends, then closes into a full circle and the glass button takes its place. */

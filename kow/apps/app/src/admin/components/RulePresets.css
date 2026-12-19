@@ -1,0 +1,28 @@
+:where(html[data-app="admin"]) {
+/* The Presets dialog (RulePresets.tsx). Its second step is the review of RuleTransfer.css. Both steps have one width, so
+   the dialog does not jump between them. */
+.rule-presets { --modal-w: var(--modal-w-form-nav); }
+.guide-picker { display: grid; gap: var(--space-md); }
+.guide-picker .drawer-note { margin: 0; }
+.guide-picker .kow-segmented { justify-self: start; }
+.guide-source { color: var(--faint); font-size: var(--fs-sm); }
+.guide-note { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 20px; }
+.rule-review section > .guide-note, .guide-more { margin-top: 10px; }
+.guide-group { gap: 0; }
+.guide-fold { flex: none; margin-right: -8px; }
+.guide-formats { display: grid; gap: 8px; padding: 4px 0 4px 28px; }
+/* The guide writes its lists with line breaks. */
+.guide-formats > .guide-note { white-space: pre-line; }
+.guide-formats ul { display: grid; gap: 2px; list-style: none; margin: 0; padding: 0; }
+.guide-formats li { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 32px; }
+.guide-sizes { display: grid; gap: 4px; transition: opacity var(--dur-fast) var(--ease-soft); }
+.guide-sizes[data-off] { opacity: 0.5; }
+.guide-size { display: grid; grid-template-columns: 132px minmax(0, 1fr); gap: 4px 16px; align-items: baseline; color: var(--muted); font-size: var(--fs-sm); line-height: 20px; }
+/* On a phone the buttons share a row of their own under the source. */
+@media (max-width: 520px) {
+  .rule-presets .guide-source { flex: 1 0 100%; }
+  .rule-presets .drawer-foot .btn { flex: 1 1 auto; }
+  .guide-sizes { gap: 12px; }
+  .guide-size { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}
+}

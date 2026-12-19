@@ -78,6 +78,10 @@ export function peakStreams(slot: Slot): { direct: number; transcode: number } {
 export const meanBytesPerS = (slot: Slot) =>
   slot.samples.length === 0 ? 0 : slot.samples.reduce((n, s) => n + (s?.net.out_bytes_per_s ?? 0), 0) / slot.samples.length
 
+/** A history as the shape beside a figure: the most streams open at once, or the mean send speed, per slot of `per` samples. */
+export const streamShape = (history: MetricsHistory, per: number, now: Date) => slotsOf(history, per, now).map((s) => { const p = peakStreams(s); return p.direct + p.transcode })
+export const egressShape = (history: MetricsHistory, per: number, now: Date) => slotsOf(history, per, now).map(meanBytesPerS)
+
 /** What a history sent in all, in bytes, and its fastest bucket, in bytes per second. */
 export function egressOf(history: MetricsHistory): { bytes: number; peak: number } {
   let bytes = 0

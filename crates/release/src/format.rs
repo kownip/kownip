@@ -9,22 +9,22 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 
-use regex::{Regex, RegexBuilder};
 use serde::{Deserialize, Serialize};
 
+use super::around::Budget;
+use super::expression::{log_give_up, release_budget, Expression, GaveUp};
+use super::language::{languages_of, ORIGINAL};
 use super::quality::{Modifier, Source};
 use super::{Episodes, Parsed};
 
-/// The most conditions one format may hold.
-pub const MAX_CONDITIONS: usize = 40;
-/// The longest regular expression, in characters.
-pub const MAX_PATTERN: usize = 500;
+/// The most conditions one format may hold. The largest formats of the public
+/// guides, lists of release groups, have about 140.
+pub const MAX_CONDITIONS: usize = 200;
 
 /// The most characters in the name of a condition.
 pub const MAX_CONDITION_NAME: usize = 100;
-/// The largest compiled regular expression, in bytes.
-pub(super) const REGEX_BYTES: usize = 256 * 1024;
 
 /// What kind of release an episode name describes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -73,7 +73,9 @@ pub enum Kind {
         /// The expression. Case does not matter.
         pattern: String,
     },
-    /// An audio language, for example `French`. Case does not matter.
+    /// An audio language, for example `French`, or [`super::ORIGINAL`] for
+    /// the title's own. Case does not matter. What a release counts as is in
+    /// [`languages_of`].
     Language {
         /// The language name.
         value: String,
@@ -273,31 +275,11 @@ impl fmt::Display for FormatError {
 
 impl std::error::Error for FormatError {}
 
-fn regex(pattern: &str, index: usize) -> Result<Regex, FormatError> {
+fn expression(pattern: &str, index: usize) -> Result<Expression, FormatError> {
     if pattern.trim().is_empty() {
         return Err(FormatError::EmptyValue(index));
     }
-    if pattern.chars().count() > MAX_PATTERN {
-        return Err(FormatError::BadPattern(
-            index,
-            format!("more than {MAX_PATTERN} characters"),
-        ));
-    }
-    RegexBuilder::new(pattern)
-        .case_insensitive(true)
-        .size_limit(REGEX_BYTES)
-        .build()
-        .map_err(|e| {
-            // The first line names the problem; the rest repeats the pattern.
-            let message = e.to_string();
-            let short = message
-                .lines()
-                .last()
-                .unwrap_or("not valid")
-                .trim_start_matches("error: ")
-                .to_string();
-            FormatError::BadPattern(index, short)
-        })
+    Expression::new(pattern).map_err(|why| FormatError::BadPattern(index, why))
 }
 
 fn bound_ok(v: Option<f64>) -> bool {
@@ -311,13 +293,14 @@ impl CustomFormat {
     }
 }
 
-/// A test with its regular expression built.
+/// A test with its expression built.
 #[derive(Debug, Clone)]
 enum Test {
-    Title(Regex),
-    Group(Regex),
-    Edition(Regex),
+    Title(Expression),
+    Group(Expression),
+    Edition(Expression),
     Language(String),
+    OriginalLanguage,
     Source(Source),
     Resolution(u16),
     Modifier(Modifier),
@@ -346,18 +329,87 @@ pub struct Candidate<'a> {
     pub size_bytes: Option<u64>,
     /// Flags the indexer set.
     pub flags: &'a [String],
+    /// The audio languages the indexer gives.
+    pub languages: &'a [String],
+    /// The languages that `MULTi` in the name stands for at the indexer.
+    pub multi_languages: &'a [String],
+}
+
+impl<'a> Candidate<'a> {
+    /// A release of which only the name is known.
+    pub fn named(name: &'a str, parsed: &'a Parsed) -> Candidate<'a> {
+        Candidate {
+            name,
+            parsed,
+            size_bytes: None,
+            flags: &[],
+            languages: &[],
+            multi_languages: &[],
+        }
+    }
+}
+
+/// A release that is compared with the formats, for one title.
+struct Tested<'a> {
+    release: &'a Candidate<'a>,
+    /// What [`languages_of`] says.
+    languages: Vec<&'a str>,
+    original: Option<&'a str>,
+}
+
+impl<'a> Tested<'a> {
+    fn new(release: &'a Candidate<'a>, original: Option<&'a str>) -> Tested<'a> {
+        Tested {
+            release,
+            languages: languages_of(release, original),
+            original,
+        }
+    }
+
+    fn speaks(&self, language: &str) -> bool {
+        self.languages
+            .iter()
+            .any(|l| l.eq_ignore_ascii_case(language))
+    }
 }
 
 const BYTES_PER_GB: f64 = 1_073_741_824.0;
 
 impl Test {
-    fn holds(&self, c: &Candidate<'_>) -> bool {
-        let p = c.parsed;
+    /// The expression, when it takes steps of the budget.
+    fn limited(&self) -> Option<&Expression> {
         match self {
-            Test::Title(re) => re.is_match(c.name),
-            Test::Group(re) => p.group.as_deref().is_some_and(|g| re.is_match(g)),
-            Test::Edition(re) => p.edition.as_deref().is_some_and(|e| re.is_match(e)),
-            Test::Language(l) => p.languages.iter().any(|x| x.eq_ignore_ascii_case(l)),
+            Test::Title(re) | Test::Group(re) | Test::Edition(re) => Some(re),
+            _ => None,
+        }
+        .filter(|re| re.is_limited())
+    }
+
+    /// The memory its pattern takes, in bytes.
+    fn size(&self) -> usize {
+        match self {
+            Test::Title(re) | Test::Group(re) | Test::Edition(re) => re.size(),
+            _ => 0,
+        }
+    }
+
+    fn holds(&self, tested: &Tested<'_>, budget: &mut Budget) -> Result<bool, GaveUp> {
+        let c = tested.release;
+        let p = c.parsed;
+        let mut in_part = |re: &Expression, part: Option<&str>| match part {
+            Some(text) => re.is_match(text, budget),
+            None => Ok(false),
+        };
+        Ok(match self {
+            Test::Title(re) => in_part(re, Some(c.name))?,
+            Test::Group(re) => in_part(re, p.group.as_deref())?,
+            Test::Edition(re) => in_part(re, p.edition.as_deref())?,
+            Test::Language(l) => tested.speaks(l),
+            // A release that says no language is in the original one, also
+            // when nobody knows which that is.
+            Test::OriginalLanguage => tested
+                .original
+                .map_or(tested.languages.is_empty(), |l| tested.speaks(l)),
             Test::Source(s) => p.source == *s,
             Test::Resolution(r) => p.resolution == Some(*r),
             Test::Modifier(m) => p.modifier == *m,
@@ -370,13 +422,15 @@ impl Test {
                 .is_some_and(|y| min.is_none_or(|m| y >= m) && max.is_none_or(|m| y <= m)),
             Test::Flag(f) => c.flags.iter().any(|x| x.eq_ignore_ascii_case(f)),
             Test::ReleaseType(t) => ReleaseType::of(&p.episodes) == Some(*t),
-        }
+        })
     }
 }
 
 /// A format ready to match: it is validated and its expressions are built.
 #[derive(Debug, Clone)]
 pub struct Compiled {
+    /// For the log.
+    name: String,
     rules: Vec<Rule>,
 }
 
@@ -405,10 +459,13 @@ impl Compiled {
                 }
             };
             let test = match &c.kind {
-                Kind::Title { pattern } => Test::Title(regex(pattern, i)?),
-                Kind::Group { pattern } => Test::Group(regex(pattern, i)?),
-                Kind::Edition { pattern } => Test::Edition(regex(pattern, i)?),
-                Kind::Language { value } => Test::Language(text(value)?),
+                Kind::Title { pattern } => Test::Title(expression(pattern, i)?),
+                Kind::Group { pattern } => Test::Group(expression(pattern, i)?),
+                Kind::Edition { pattern } => Test::Edition(expression(pattern, i)?),
+                Kind::Language { value } => match text(value)? {
+                    l if l.eq_ignore_ascii_case(ORIGINAL) => Test::OriginalLanguage,
+                    l => Test::Language(l),
+                },
                 Kind::Source { value } => {
                     Test::Source(Source::from_key(value).ok_or(FormatError::UnknownKey(i))?)
                 }
@@ -452,24 +509,81 @@ impl Compiled {
                 required: c.required,
             });
         }
-        Ok(Compiled { rules })
+        Ok(Compiled {
+            name: format.name.trim().to_string(),
+            rules,
+        })
     }
 
-    /// Whether the release matches: every type group matches.
-    pub fn matches(&self, release: &Candidate<'_>) -> bool {
-        // Per type: (a required condition failed, a condition matched).
-        let mut groups: BTreeMap<&str, (bool, bool)> = BTreeMap::new();
-        for rule in &self.rules {
-            let hit = rule.test.holds(release) != rule.negate;
-            let g = groups.entry(rule.group).or_default();
-            if rule.required && !hit {
-                g.0 = true;
+    /// Whether the release matches: every type group matches. A format with a
+    /// pattern that gives up does not match, whatever the pattern is for: a
+    /// negated one that gives up is not a match either. `original` is the
+    /// original language of the title, when it is known.
+    pub fn matches(&self, release: &Candidate<'_>, original: Option<&str>) -> bool {
+        self.matches_within(&Tested::new(release, original), &mut release_budget())
+    }
+
+    /// The memory its patterns take, in bytes.
+    pub fn size(&self) -> usize {
+        self.rules.iter().map(|r| r.test.size()).sum()
+    }
+
+    fn matches_within(&self, release: &Tested<'_>, budget: &mut Budget) -> bool {
+        let mut groups: BTreeMap<&str, Group> = BTreeMap::new();
+        let (slow, fast): (Vec<&Rule>, Vec<&Rule>) =
+            self.rules.iter().partition(|r| r.test.limited().is_some());
+        for rule in fast {
+            // Only a pattern with a limit can give up.
+            let hit = rule.test.holds(release, budget).unwrap_or(false);
+            groups.entry(rule.group).or_default().add(rule, hit);
+        }
+        for rule in &slow {
+            groups.entry(rule.group).or_default().waiting += 1;
+        }
+        // The patterns with a limit go last, and only while they count.
+        for rule in slow {
+            if groups.values().any(Group::lost) {
+                return false;
             }
-            if hit {
-                g.1 = true;
+            let group = groups.entry(rule.group).or_default();
+            group.waiting -= 1;
+            if group.matched && !rule.required {
+                continue;
+            }
+            match rule.test.holds(release, budget) {
+                Ok(hit) => group.add(rule, hit),
+                Err(why) => {
+                    let pattern = rule.test.limited().map_or("", Expression::as_str);
+                    log_give_up("custom format", &self.name, pattern, why);
+                    return false;
+                }
             }
         }
-        !groups.is_empty() && groups.values().all(|(failed, matched)| !failed && *matched)
+        !groups.is_empty() && !groups.values().any(Group::lost)
+    }
+}
+
+/// The results of the conditions of one type.
+#[derive(Debug, Default)]
+struct Group {
+    /// A required condition did not match.
+    failed: bool,
+    /// A condition matched.
+    matched: bool,
+    /// Conditions still to test.
+    waiting: usize,
+}
+
+impl Group {
+    fn add(&mut self, rule: &Rule, found: bool) {
+        let hit = found != rule.negate;
+        self.failed |= rule.required && !hit;
+        self.matched |= hit;
+    }
+
+    /// Whether the group cannot match any more.
+    fn lost(&self) -> bool {
+        self.failed || (!self.matched && self.waiting == 0)
     }
 }
 
@@ -485,29 +599,60 @@ pub struct FormatScore {
 /// The largest score of one format, in either direction.
 pub const MAX_SCORE: i32 = 1_000_000;
 
-/// Every stored format, built once, so many releases can be scored.
+/// Every stored format with its patterns built, so many releases can be
+/// scored. A copy is cheap: all copies share one set.
+#[derive(Debug, Clone, Default)]
+pub struct CompiledFormats {
+    formats: Arc<[(String, Arc<Compiled>)]>,
+}
+
+impl CompiledFormats {
+    /// Builds a set from `(id, format)` pairs. A format that is not valid is
+    /// skipped: a stored row must not stop every search.
+    pub fn new<'a>(
+        formats: impl IntoIterator<Item = (&'a str, &'a CustomFormat)>,
+    ) -> CompiledFormats {
+        formats
+            .into_iter()
+            .filter_map(|(id, f)| Some((id.to_string(), Arc::new(Compiled::new(f).ok()?))))
+            .collect()
+    }
+
+    /// The set for a title with this original language (its English name),
+    /// `None` when it is not known or the release is for no title.
+    pub fn for_title(&self, original_language: Option<&str>) -> FormatSet {
+        FormatSet {
+            formats: self.clone(),
+            original_language: original_language.map(str::to_string),
+        }
+    }
+}
+
+impl FromIterator<(String, Arc<Compiled>)> for CompiledFormats {
+    fn from_iter<T: IntoIterator<Item = (String, Arc<Compiled>)>>(formats: T) -> CompiledFormats {
+        CompiledFormats {
+            formats: formats.into_iter().collect(),
+        }
+    }
+}
+
+/// The formats as they apply to one title. The original language of the title
+/// is part of it, so a held file and a new release are always scored the same.
 #[derive(Debug, Clone, Default)]
 pub struct FormatSet {
-    formats: Vec<(String, Compiled)>,
+    formats: CompiledFormats,
+    original_language: Option<String>,
 }
 
 impl FormatSet {
-    /// A set from `(id, format)` pairs. A format that is not valid is
-    /// skipped: a stored row must not stop every search.
-    pub fn new<'a>(formats: impl IntoIterator<Item = (&'a str, &'a CustomFormat)>) -> FormatSet {
-        FormatSet {
-            formats: formats
-                .into_iter()
-                .filter_map(|(id, f)| Compiled::new(f).ok().map(|c| (id.to_string(), c)))
-                .collect(),
-        }
-    }
-
     /// The ids of the formats the release matches.
     pub fn matching(&self, release: &Candidate<'_>) -> Vec<&str> {
+        let mut budget = release_budget();
+        let tested = Tested::new(release, self.original_language.as_deref());
         self.formats
+            .formats
             .iter()
-            .filter(|(_, c)| c.matches(release))
+            .filter(|(_, c)| c.matches_within(&tested, &mut budget))
             .map(|(id, _)| id.as_str())
             .collect()
     }

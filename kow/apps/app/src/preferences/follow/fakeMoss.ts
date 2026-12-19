@@ -8,6 +8,14 @@ const SCHEMES = ['moss', 'ocean', 'canyon', 'nebula', 'blossom']
 const SIZES = ['compact', 'medium', 'large', 'x-large']
 const ACTIONS = ['none', 'play', 'restart', 'watched', 'search']
 
+const named = (v: unknown, most: number) => typeof v === 'string' && v.length <= most && /^[A-Za-z0-9_-]+$/.test(v)
+/** One widget of the admin Dashboard: an id, a size and, when it has one, its range. */
+const isWidget = (v: unknown) => {
+  if (typeof v !== 'object' || v === null) return false
+  const { id, size, option, ...rest } = v as Record<string, unknown>
+  return named(id, 32) && named(size, 32) && (option === undefined || named(option, 128)) && Object.keys(rest).length === 0
+}
+
 /** The fields each key names, and whether a value fits (the same limits as `docs/user-preferences.md` lists). */
 const SHAPES: Record<string, Record<string, (v: unknown) => boolean>> = {
   appearance: {
@@ -31,6 +39,7 @@ const SHAPES: Record<string, Record<string, (v: unknown) => boolean>> = {
   'admin-portal': {
     refreshSeconds: (v) => v === 0 || v === 5 || v === 15 || v === 60,
     showAdvancedSettings: (v) => typeof v === 'boolean',
+    dashboard: (v) => Array.isArray(v) && v.length <= 60 && v.every(isWidget),
   },
 }
 

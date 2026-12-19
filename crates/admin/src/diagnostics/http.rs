@@ -58,7 +58,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
     let query = Query::parse(request.uri().query().unwrap_or_default())?;
     let filter = parse_filter(&query)?;
     let limit = filter.limit;
-    let rows = h.svc.query(filter).await?;
+    let read::Page { rows, total } = h.svc.page(filter).await?;
     let next_cursor = if rows.len() as i64 == limit {
         rows.last().map(|r| r.id.to_string())
     } else {
@@ -69,6 +69,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
         &LogPage {
             items: rows.iter().map(row_json).collect(),
             next_cursor,
+            total,
         },
     ))
 }
@@ -221,7 +222,8 @@ fn text_response(text: String, attachment: Option<&str>) -> Response {
 }
 
 /// The filter from the query: `level`, `priority`, `from`, `to`,
-/// `request_id`, `job`, `task`, `q`, `cursor`, `limit`.
+/// `request_id`, `job`, `task`, `q`, `cursor`, `offset`,
+/// `limit`.
 pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
     let value = |name: &str| query.get(name).filter(|v| !v.is_empty());
     let mut filter = read::Filter {
@@ -287,6 +289,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
             _ => return Err(api::invalid_cursor().into()),
         }
     }
+    filter.offset = moss_catalog::browse::parse_offset(query, filter.before_id.is_some())?;
     if let Some(raw) = value("limit") {
         filter.limit = parse_int(raw, "limit", 1, read::MAX_LIMIT, api::codes::INVALID_LIMIT)?;
     }
@@ -344,6 +347,7 @@ fn parse_id(query: &Query, field: &'static str) -> Result<Option<String>, Failur
 struct LogPage {
     items: Vec<RowJson>,
     next_cursor: Option<String>,
+    total: i64,
 }
 
 /// One stored row on the wire.

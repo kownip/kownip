@@ -10,4 +10,5 @@ export const acquisitionKeys = {
   history: ['download-history'],
   libraryProfiles: ['library-profiles'],
   defaults: ['acquisition-defaults'],
+  delays: ['delay-profiles'],
 }

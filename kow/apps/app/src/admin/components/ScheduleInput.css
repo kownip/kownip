@@ -1,4 +1,6 @@
 :where(html[data-app="admin"]) {
+/* In a dialog of its own it is as wide as the other fields there. */
+.schedule-edit-modal .schedule-input { max-width: none; }
 /* A preset menu, then the custom text and what it means. */
 .schedule-input { display: flex; flex-direction: column; gap: 8px; min-width: 0; max-width: 420px; }
 .schedule-input .kow-select, .schedule-input .kow-input { width: 100%; }

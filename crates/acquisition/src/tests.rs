@@ -105,6 +105,7 @@ fn settings(name: &str, kind: &str, url: &str) -> IndexerSettings {
         download_client_id: None,
         tags: Vec::new(),
         rss: true,
+        multi_languages: Vec::new(),
     }
 }
 
@@ -143,6 +144,7 @@ fn movie_input() -> SearchInput {
         },
         profile_id: "p1".into(),
         runtime_minutes: Some(100.0),
+        original_language: None,
         anime: false,
         interactive: true,
         refresh: false,
@@ -1742,6 +1744,7 @@ mod request_flow {
                     imdb_id: with_ids.then(|| "tt0133093".into()),
                     tvdb_id: None,
                     detailed: fetched.is_some(),
+                    original_language: None,
                     anime: false,
                 }),
                 "t_hit_show" => Some(TitleFacts {
@@ -1753,6 +1756,7 @@ mod request_flow {
                     imdb_id: with_ids.then(|| "tt0903747".into()),
                     tvdb_id: with_ids.then_some(81189),
                     detailed: fetched.is_some(),
+                    original_language: None,
                     anime: false,
                 }),
                 "t_movie" => Some(TitleFacts {
@@ -1764,6 +1768,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    original_language: None,
                     anime: false,
                 }),
                 "t_show" => Some(TitleFacts {
@@ -1775,6 +1780,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    original_language: None,
                     anime: false,
                 }),
                 "t_anime" => Some(TitleFacts {
@@ -1786,6 +1792,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    original_language: None,
                     anime: true,
                 }),
                 // A show only the details make known: its seasons, and that
@@ -1799,6 +1806,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: with_ids.then_some(90001),
                     detailed: fetched.is_some(),
+                    original_language: None,
                     anime: fetched.is_some(),
                 }),
                 "t_episode" => Some(TitleFacts {
@@ -1810,6 +1818,7 @@ mod request_flow {
                     imdb_id: None,
                     tvdb_id: None,
                     detailed: true,
+                    original_language: None,
                     anime: false,
                 }),
                 _ => None,
@@ -2636,3 +2645,86 @@ mod on_demand {}
 // --- D8: approval switch and library defaults ---------------------------
 
 mod request_settings {}
+
+/// The title is English and the profile refuses every other language, as the
+/// public guides do it.
+#[tokio::test]
+async fn a_release_with_no_language_counts_as_one_in_the_original_language() {
+    const NAMES: [(&str, &str); 6] = [
+        ("The.Movie.2021.1080p.WEB-DL.H.264-PLAIN", ""),
+        ("The.Movie.2021.GERMAN.1080p.WEB-DL.H.264-NAMED", ""),
+        ("The.Movie.2021.GERMAN.DL.1080p.WEB-DL.H.264-DUAL", ""),
+        ("The.Movie.2021.1080p.WEB-DL.H.264-GIVEN", "German"),
+        // What the indexer gives wins over the name.
+        ("The.Movie.2021.GERMAN.1080p.WEB-DL.H.264-WRONG", "English"),
+        ("The.Movie.2021.FRENCH.MULTi.1080p.WEB-DL.H.264-MANY", ""),
+    ];
+    let nzb = FakeHttp::start(|seen: &Seen| match seen.q("t") {
+        "caps" => ok(CAPS),
+        _ => ok(feed(&NAMES.map(|(name, language)| {
+            let attr = format!(r#"<newznab:attr name="language" value="{language}"/>"#);
+            item(name, 4 * GIB, if language.is_empty() { "" } else { &attr })
+        }))),
+    })
+    .await;
+    let s = setup().await;
+    let quality = QualityStore::new(s._db.db().clone());
+    let format = serde_json::from_value(json!({
+        "name": "Not Original",
+        "conditions": [{"type": "language", "value": "Original", "negate": true, "required": true}],
+    }))
+    .unwrap();
+    let now = Timestamp::now();
+    quality.create_format("no", &format, now).await.unwrap();
+    let mut strict = profile();
+    strict.scores = vec![moss_release::FormatScore {
+        format: "no".into(),
+        score: -10_000,
+    }];
+    quality.update_profile("p1", &strict, now).await.unwrap();
+    let mut indexer = settings("Usenet", "newznab", &nzb.url());
+    let key = Secret::new("k");
+    s.indexers
+        .create_indexer("i1", &indexer, &key, Some(true), now)
+        .await
+        .unwrap();
+
+    let groups = |original: Option<&str>| {
+        let input = SearchInput {
+            original_language: original.map(str::to_string),
+            ..movie_input()
+        };
+        let searcher = &s.searcher;
+        async move {
+            let outcome = searcher.search(&input).await.unwrap();
+            assert_eq!(outcome.found.len(), NAMES.len());
+            let mut taken: Vec<String> = outcome
+                .found
+                .iter()
+                .filter(|f| f.accepted())
+                .map(|f| f.item.title.rsplit('-').next().unwrap().to_string())
+                .collect();
+            taken.sort();
+            taken
+        }
+    };
+    assert_eq!(groups(Some("English")).await, ["DUAL", "PLAIN", "WRONG"]);
+    assert_eq!(
+        groups(Some("German")).await,
+        ["DUAL", "GIVEN", "NAMED", "PLAIN"]
+    );
+    // Nobody knows the original language: a release that says none is taken,
+    // else such a title would never get one.
+    assert_eq!(groups(None).await, ["PLAIN"]);
+
+    // The administrator says what MULTi stands for at this indexer.
+    indexer.multi_languages = vec!["Original".into()];
+    s.indexers
+        .update_indexer("i1", &indexer, None, Some(true), now)
+        .await
+        .unwrap();
+    assert_eq!(
+        groups(Some("English")).await,
+        ["DUAL", "MANY", "PLAIN", "WRONG"]
+    );
+}

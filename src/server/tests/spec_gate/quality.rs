@@ -156,6 +156,8 @@ pub(super) async fn run() -> Report {
     g.send(change.clone().json(hd), 409).await;
     g.send(change.json(json!({"name": "Empty", "items": []})), 400)
         .await;
+    rule_files(&w, &format, &id).await;
+    rule_presets(&w).await;
 
     let library = "/api/v1/admin/libraries/{id}/quality-profile";
     g.send(get(library).p("id", &w.films), 200).await;
@@ -232,4 +234,123 @@ pub(super) async fn run() -> Report {
     )
     .await;
     w.g.report()
+}
+
+/// Export, reading and import of the three kinds of rule file. `format` and
+/// `profile` are ids; the profile scores the format.
+async fn rule_files(w: &World, format: &str, profile: &str) {
+    let g = &w.g;
+    let file = "/api/v1/admin/rule-files/{kind}";
+    let read = post("/api/v1/admin/rule-file-readings");
+    let import = post("/api/v1/admin/rule-file-imports");
+    for (kind, id) in [
+        ("custom-formats", Some(format)),
+        ("quality-profiles", Some(profile)),
+        ("quality-definitions", None),
+    ] {
+        let mut export = get(file).p("kind", kind);
+        if let Some(id) = id {
+            export = export.q(&format!("ids={id}"));
+        }
+        let text = g.send(export, 200).await.json.to_string();
+        g.send(read.clone().json(json!({"kind": kind, "text": text})), 200)
+            .await;
+    }
+    g.send(get(file).p("kind", "moon-phases"), 404).await;
+    g.send(get(file).p("kind", "custom-formats").q("ids=nope"), 404)
+        .await;
+
+    // Sonarr and Radarr: a format that needs a choice and one with a note.
+    let spec = |implementation: &str, value: Value| {
+        json!({"name": "c", "implementation": implementation, "negate": false,
+               "required": false, "fields": {"value": value}})
+    };
+    let radarr = json!([
+        {"name": "Choice", "specifications": [
+            spec("QualityModifierSpecification", json!(1)),
+            spec("QualityModifierSpecification", json!(5)),
+        ]},
+        {"name": "Out", "specifications": [spec("ReleaseTitleSpecification", json!("a(b"))]},
+        {"name": "Everything", "specifications": [spec("ReleaseTitleSpecification", json!("a"))]},
+    ]);
+    g.send(
+        read.clone()
+            .json(json!({"kind": "custom-formats", "text": radarr.to_string(), "app": "radarr"})),
+        200,
+    )
+    .await;
+    let unclear = json!({"name": "F", "specifications": [spec("SourceSpecification", json!(7))]});
+    g.send(
+        read.clone()
+            .json(json!({"kind": "custom-formats", "text": unclear.to_string()})),
+        200,
+    )
+    .await;
+    let starr_profile = json!({"name": "HD", "cutoff": 3, "upgradeAllowed": true,
+        "items": [{"quality": {"id": 3, "name": "WEBDL-1080p"}, "items": [], "allowed": true}],
+        "formatItems": [{"format": 1, "name": "Gone", "score": 5}]});
+    g.send(
+        read.clone()
+            .json(json!({"kind": "quality-profiles", "text": starr_profile.to_string()})),
+        200,
+    )
+    .await;
+    let sizes =
+        json!([{"quality": {"id": 900, "name": "Holo-8K"}, "title": "Holo-8K", "weight": 1}]);
+    g.send(
+        read.clone()
+            .json(json!({"kind": "quality-definitions", "text": sizes.to_string()})),
+        200,
+    )
+    .await;
+    g.send(
+        read.json(json!({"kind": "custom-formats", "text": "{"})),
+        400,
+    )
+    .await;
+
+    let mut scored = profile_with("Imported", "file:1");
+    let formats = json!([{"ref": "file:1", "format":
+        {"name": "Imported", "conditions": [{"type": "title", "pattern": "a"}]}}]);
+    let qualities = json!([{"quality": "dvd", "title": "Disc",
+        "limits": {"min": 1.0, "preferred": null, "max": 9.0}}]);
+    let body = json!({"formats": formats, "profiles": [scored], "qualities": qualities});
+    g.send(import.clone().json(body.clone()), 200).await;
+    g.send(import.clone().json(body), 409).await;
+    scored = profile_with("Bad", "nope");
+    g.send(import.clone().json(json!({"profiles": [scored]})), 400)
+        .await;
+    g.send(import.json(json!({})), 400).await;
+}
+
+/// The presets of the public guide, and adding one with its formats.
+async fn rule_presets(w: &World) {
+    let g = &w.g;
+    let one = get("/api/v1/admin/rule-presets/{id}");
+    let list = g.send(get("/api/v1/admin/rule-presets"), 200).await.json;
+    let id = list["items"][0]["id"].as_str().expect("a preset");
+    g.send(one.clone().p("id", "nope"), 404).await;
+    let one = one.p("id", id);
+    let reading = g.send(one.clone(), 200).await.json["reading"].clone();
+    let formats: Vec<Value> = reading["formats"]
+        .as_array()
+        .expect("formats")
+        .iter()
+        .map(|f| json!({"ref": f["ref"], "format": f["format"], "guide_id": f["guide_id"]}))
+        .collect();
+    let mut profile = reading["profiles"][0]["profile"].clone();
+    profile["guide_id"] = reading["profiles"][0]["guide_id"].clone();
+    let import = json!({"formats": formats, "profiles": [profile]});
+    g.send(post("/api/v1/admin/rule-file-imports").json(import), 200)
+        .await;
+    // Each with its origin, and the preset with formats that are here.
+    g.send(get("/api/v1/admin/custom-formats"), 200).await;
+    g.send(get("/api/v1/admin/quality-profiles"), 200).await;
+    g.send(one, 200).await;
+}
+
+fn profile_with(name: &str, format: &str) -> Value {
+    let mut body = profile(name);
+    body["scores"] = json!([{"format": format, "score": 5}]);
+    body
 }

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{invalid_string, session_refused, signed_in, Deps};
 use moss_accounts::passkeys::{self, Info};
+use moss_accounts::ways_in::Remover;
 use moss_accounts::{auth, users};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::http::client_addr;
@@ -186,7 +187,7 @@ fn failure(e: passkeys::Error, passkey_id: &str) -> Failure {
         ),
         passkeys::Error::LastSignInMethod => api::error(
             crate::codes::LAST_SIGN_IN_METHOD,
-            "the change would leave the account with no way to sign in",
+            "the change would leave the account, or every administrator, with no way to sign in",
         ),
         passkeys::Error::NotFound => api::not_found("passkey", passkey_id, "passkey not found"),
         e => return Failure::internal(e),
@@ -393,7 +394,7 @@ async fn delete_mine(
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
     ctx.passkeys
-        .delete(&user.id, &id)
+        .delete(&user.id, &id, Remover::Owner)
         .await
         .map_err(|e| failure(e, &id))?;
     Ok(auth::no_content())
@@ -436,11 +437,12 @@ struct UserPasskey {
 
 async fn delete_for_user(
     State(ctx): State<Ctx>,
+    CurrentUser(caller): CurrentUser,
     Path(UserPasskey { id, passkey_id }): Path<UserPasskey>,
 ) -> Result<Response, Failure> {
     require_user(&ctx, &id).await?;
     ctx.passkeys
-        .admin_delete(&id, &passkey_id)
+        .delete(&id, &passkey_id, Remover::Admin(&caller.id))
         .await
         .map_err(|e| failure(e, &passkey_id))?;
     Ok(auth::no_content())

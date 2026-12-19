@@ -2,6 +2,7 @@
    the changes the editor makes, the checks moss repeats, and the plain-language line for a condition. */
 import { ApiError, describeError } from '@kow/shared'
 import type { CustomFormat, CustomFormatInput, FormatCondition } from '../api/queries/formats'
+import { LANGUAGE_CHOICES } from './releaseLanguages'
 
 export type ConditionType = FormatCondition['type']
 type SourceKey = Extract<FormatCondition, { type: 'source' }>['value']
@@ -21,6 +22,8 @@ interface TypeInfo {
   field: string
   choices?: { value: string; label: string }[]
   placeholder?: string
+  /** A line under the field. */
+  hint?: string
   /** The unit shown after a range field. */
   unit?: string
 }
@@ -40,7 +43,8 @@ export const TYPES: TypeInfo[] = [
   { type: 'title', label: 'Release title', entry: 'pattern', field: 'Pattern', placeholder: 'for example \\bHDR10\\b' },
   { type: 'group', label: 'Release group', entry: 'pattern', field: 'Pattern', placeholder: 'for example ^(group1|group2)$' },
   { type: 'edition', label: 'Edition', entry: 'pattern', field: 'Pattern', placeholder: "for example director'?s cut" },
-  { type: 'language', label: 'Language', entry: 'text', field: 'Language', placeholder: 'for example French' },
+  { type: 'language', label: 'Language', entry: 'choice', field: 'Language', choices: LANGUAGE_CHOICES.map((name) => ({ value: name, label: name })),
+    hint: 'Original is the original language of the title. A release that names no language counts as one in that language.' },
   { type: 'source', label: 'Source', entry: 'choice', field: 'Source', choices: choices(SOURCES) },
   { type: 'resolution', label: 'Resolution', entry: 'number', field: 'Lines', placeholder: '1080' },
   { type: 'modifier', label: 'Modifier', entry: 'choice', field: 'Modifier', choices: choices(MODIFIERS) },
@@ -87,7 +91,7 @@ export function newCondition(type: ConditionType): DraftCondition {
 
 export const newDraft = (): Draft => ({ name: '', conditions: [newCondition('title')] })
 
-export function fromFormat(format: CustomFormat): Draft {
+export function fromFormat(format: CustomFormatInput): Draft {
   return {
     name: format.name,
     includeInName: format.include_in_name,
@@ -98,6 +102,8 @@ export function fromFormat(format: CustomFormat): Draft {
         case 'year': return { ...base, min: c.min === undefined ? '' : String(c.min), max: c.max === undefined ? '' : String(c.max) }
         case 'resolution': return { ...base, value: String(c.value) }
         case 'title': case 'group': case 'edition': return { ...base, value: c.pattern }
+        // moss does not look at the case of a language, and the list has one way to write it.
+        case 'language': return { ...base, value: LANGUAGE_CHOICES.find((name) => name.toLowerCase() === c.value.toLowerCase()) ?? c.value }
         default: return { ...base, value: c.value }
       }
     }),
@@ -138,7 +144,7 @@ export function toCondition(c: DraftCondition): FormatCondition {
 
 export const toInput = (draft: Draft): CustomFormatInput => ({ name: draft.name.trim(), include_in_name: draft.includeInName ?? false, conditions: draft.conditions.map(toCondition) })
 
-export const MAX_CONDITIONS = 40
+export const MAX_CONDITIONS = 200
 
 /** `index` is the condition at fault, when one is. */
 export interface Problem { field?: 'name' | 'conditions'; index?: number; text: string }
@@ -250,6 +256,12 @@ export function conditionValue(c: DraftCondition): string {
   return info.choices?.find((x) => x.value === value)?.label ?? value
 }
 
+/** What a picked condition can be. A value that is not in the list (a language kownip does not read) stays as it is. */
+export function choicesOf(c: DraftCondition): { value: string; label: string }[] {
+  const list = typeInfo(c.type).choices ?? []
+  return !c.value || list.some((x) => x.value === c.value) ? list : [...list, { value: c.value, label: c.value }]
+}
+
 /** The name of a condition's card and chip: the name the person gave it, else what it looks for, else its type. */
 export const conditionTitle = (c: DraftCondition): string => c.name.trim() || conditionValue(c) || typeInfo(c.type).label
 
@@ -265,29 +277,4 @@ export function cloneCondition(draft: Draft, index: number): Draft {
 /** A new format that starts as a copy of `format`, named "<name> - Copy". */
 export function cloneFormat(format: CustomFormat): Draft {
   return { ...fromFormat(format), name: `${format.name} - Copy` }
-}
-
-/** The format as text to keep or share: the same JSON that moss takes to add a format. */
-export const exportJson = (format: CustomFormat): string => JSON.stringify(toInput(fromFormat(format)), null, 2)
-
-/** Reads text from `exportJson` back into a draft, or says why it is not one. */
-export function parseImport(text: string): { draft: Draft } | { error: string } {
-  let data: unknown
-  try {
-    data = JSON.parse(text)
-  } catch {
-    return { error: 'This is not JSON.' }
-  }
-  if (typeof data !== 'object' || data === null || Array.isArray(data)) return { error: 'Expected one custom format as a JSON object.' }
-  const { name, conditions } = data as { name?: unknown; conditions?: unknown }
-  if (typeof name !== 'string') return { error: 'The format has no name.' }
-  if (!Array.isArray(conditions)) return { error: 'The format has no list of conditions.' }
-  for (const [index, c] of conditions.entries()) {
-    const type = (c as { type?: unknown } | null)?.type
-    if (!TYPES.some((t) => t.type === type)) return { error: `Condition ${index + 1} has an unknown type.` }
-  }
-  const draft = fromFormat({ id: '', name, conditions } as CustomFormat)
-  const found = problemWith(draft)
-  if (found) return { error: found.index === undefined ? found.text : `Condition ${found.index + 1}: ${found.text}` }
-  return { draft }
 }

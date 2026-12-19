@@ -884,29 +884,43 @@ pub fn history_key(row: &Row) -> HistoryCursor {
     (row.started_at, row.session_id.clone())
 }
 
+/// A page of the history list.
+pub struct HistoryPage<'a> {
+    /// The sessions of the page, newest first by `(started_at, session_id)`.
+    pub rows: Vec<&'a Row>,
+    /// Whether more follow.
+    pub more: bool,
+    /// Every session the filter admits, on any page.
+    pub total: usize,
+}
+
 /// A page of the history list: of `sessions` those `filter` admits, newest
-/// first by `(started_at, session_id)`, the `limit` after `after`, and
-/// whether more follow.
+/// first by `(started_at, session_id)`, the `limit` after `after` and after
+/// `skip` more.
 ///
 /// Invariants: at most `limit` sessions; strictly descending by key, all
-/// below `after`; following the cursor of each page's last session visits
-/// every admitted session exactly once.
+/// below `after`; following the cursor of each page's last session, or
+/// skipping `limit` more for each page, visits every admitted session exactly
+/// once; `total` is the same on every page.
 pub fn history_page<'a>(
     sessions: &[&'a Row],
     filter: &HistoryFilter,
     after: Option<&HistoryCursor>,
+    skip: usize,
     limit: usize,
-) -> (Vec<&'a Row>, bool) {
+) -> HistoryPage<'a> {
     let mut rows: Vec<&'a Row> = sessions
         .iter()
         .copied()
         .filter(|row| filter.admits(row))
-        .filter(|row| after.is_none_or(|after| history_key(row) < *after))
         .collect();
+    let total = rows.len();
+    rows.retain(|row| after.is_none_or(|after| history_key(row) < *after));
     rows.sort_by_key(|row| std::cmp::Reverse(history_key(row)));
+    rows.drain(..skip.min(rows.len()));
     let more = rows.len() > limit;
     rows.truncate(limit);
-    (rows, more)
+    HistoryPage { rows, more, total }
 }
 
 #[cfg(test)]

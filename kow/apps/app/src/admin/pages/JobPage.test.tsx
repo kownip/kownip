@@ -105,26 +105,28 @@ test('an active job shows a failed attempt waiting for backoff separately from f
 })
 
 test('a running job lists only its own running tasks and points the live log at one', async () => {
+  const task = { kind: 'probe', work: 'files', priority: 'normal', started_at: ago(1) }
   const queue = {
-    lanes: [{ name: 'workers', used: 2, capacity: 4 }], pending: { idle: 0, background: 0, normal: 0, requested: 0 }, running: 2,
+    work: [], lanes: [], pending: { idle: 0, background: 0, normal: 0, requested: 0 }, running: 2, next: [], finished: [],
     running_tasks: [
-      { id: 't-mine', job_id: 'j-run', kind: 'probe', key: 'film-a' },
-      { id: 't-other', job_id: 'j-other', kind: 'probe', key: 'film-b' },
+      { ...task, id: 't-mine', job_id: 'j-run', key: 'f-1@9', subject: 'Film A' },
+      { ...task, id: 't-other', job_id: 'j-other', key: 'f-2@9', subject: 'Film B' },
     ],
   }
   const fetchMock = serve('j-run', runningJob, undefined, { 'GET /api/v1/admin/queue': () => json(queue) })
   renderJob('/jobs/j-run')
 
   const panel = await screen.findByRole('region', { name: 'Running now' })
-  expect(await within(panel).findByText('film-a')).toBeInTheDocument()
-  expect(within(panel).queryByText('film-b')).toBeNull()
-  expect(within(panel).getByRole('link', { name: 'Details for probe film-a' })).toHaveAttribute('href', '/admin/tasks/t-mine')
+  expect(await within(panel).findByText('Reading Film A')).toBeInTheDocument()
+  expect(within(panel).queryByText(/Film B/)).toBeNull()
+  expect(panel).not.toHaveTextContent(/probe|f-1@9/)
+  expect(within(panel).getByRole('link', { name: 'Details: Reading Film A' })).toHaveAttribute('href', '/admin/tasks/t-mine')
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/admin/queue/logs/stream?job=j-run')).toBe(true))
 
-  fireEvent.click(within(panel).getByRole('button', { name: 'Task log for probe film-a' }))
+  fireEvent.click(within(panel).getByRole('button', { name: 'Task log: Reading Film A' }))
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/admin/queue/logs/stream?task=t-mine')).toBe(true))
   const log = screen.getByRole('region', { name: 'Live task log' })
-  expect(log).toHaveTextContent('probe · film-a')
+  expect(log).toHaveTextContent('Reading Film A')
   fireEvent.click(within(log).getByRole('button', { name: 'Show job task logs' }))
   expect(screen.getByRole('region', { name: 'Live task log' })).toHaveTextContent('All tasks in this job')
 })

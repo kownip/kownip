@@ -20,6 +20,16 @@ test('Escape uses the exit action unless a menu or dialog is open', () => {
   view.unmount()
 })
 
+test('Escape in a text field stays on the page; on a switch it leaves', () => {
+  const exit = vi.fn()
+  render(<MemoryRouter><Shell groups={[]} exit={{ href: '#/', label: 'Back', onSelect: exit }} exitOnEscape
+    brandHref="#/" brandLabel="Home" account={null}><input aria-label="Delay" /><input type="checkbox" aria-label="On" /></Shell></MemoryRouter>)
+  fireEvent.keyDown(screen.getByLabelText('Delay'), { key: 'Escape' })
+  expect(exit).not.toHaveBeenCalled()
+  fireEvent.keyDown(screen.getByLabelText('On'), { key: 'Escape' })
+  expect(exit).toHaveBeenCalledOnce()
+})
+
 test('on a page below another, Escape goes up to it instead of leaving', () => {
   const exit = vi.fn()
   const up = vi.fn()

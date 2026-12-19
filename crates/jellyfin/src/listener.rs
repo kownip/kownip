@@ -1,7 +1,7 @@
 //! The listener for Jellyfin apps. Its settings apply at once: turning it on
 //! binds the port and starts serving, turning it off stops it and every
-//! connection, and a new port moves it. Its state is the `export.jellyfin`
-//! entry of the server timers (`listener`: listening, port, error).
+//! connection, and a new port moves it. Its state is the `jellyfin` entry of the
+//! services ([`moss_jobs::services::Services`]: listening, port, error).
 //!
 //! The listener binds the port; how connections are served (limits, idle
 //! timeouts, the router) is the [`Serve`] the app gives, so every port of moss
@@ -11,15 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use futures_util::future::BoxFuture;
-use moss_jobs::schedules::{ListenerStatus, Registry};
+use moss_jobs::services::{ListenerStatus, Services};
 use moss_platform::background::Background;
 use moss_platform::config::jellyfin::{DEFAULT_PORT, ENABLED_KEY, PORT_KEY};
 use moss_platform::config::{Resolved, SettingValue};
 use tokio::net::TcpListener;
 use tokio_util::sync::CancellationToken;
-
-/// The server timers' id of the listener.
-pub const SCHEDULE_ID: &str = "export.jellyfin";
 
 /// Serves the connections of a bound port until the token is cancelled, then
 /// ends them.
@@ -86,7 +83,7 @@ pub struct Listener {
     /// after it starts nothing.
     closed: AtomicBool,
     status: Mutex<ListenerStatus>,
-    schedules: OnceLock<Arc<Registry>>,
+    services: OnceLock<Arc<Services>>,
     background: Background,
 }
 
@@ -106,22 +103,15 @@ impl Listener {
             settings: Mutex::new(settings),
             running: tokio::sync::Mutex::new(None),
             closed: AtomicBool::new(false),
-            schedules: OnceLock::new(),
+            services: OnceLock::new(),
             background,
         }
     }
 
-    /// Reports the listener's state as the `export.jellyfin` server timer. A
-    /// second call is ignored.
-    pub fn set_schedules(&self, schedules: Arc<Registry>) {
-        schedules.register(
-            SCHEDULE_ID,
-            "Jellyfin apps",
-            &moss_platform::schedule::Schedule::Manual,
-            false,
-        );
-        schedules.set_listener(SCHEDULE_ID, self.status());
-        let _ = self.schedules.set(schedules);
+    /// Reports the listener's state to `services`. A second call is ignored.
+    pub fn set_services(&self, services: Arc<Services>) {
+        services.set_jellyfin(self.status());
+        let _ = self.services.set(services);
     }
 
     /// The settings in effect.
@@ -213,8 +203,8 @@ impl Listener {
 
     fn report(&self, status: ListenerStatus) {
         *self.status.lock().expect("jellyfin status") = status.clone();
-        if let Some(schedules) = self.schedules.get() {
-            schedules.set_listener(SCHEDULE_ID, status);
+        if let Some(services) = self.services.get() {
+            services.set_jellyfin(status);
         }
     }
 }
@@ -321,5 +311,28 @@ mod tests {
         assert!(!status.listening);
         assert_eq!(status.port, port);
         assert!(status.error.is_some_and(|e| e.contains("cannot listen")));
+    }
+
+    #[tokio::test]
+    async fn the_state_reaches_the_services() {
+        let taken = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = taken.local_addr().expect("addr").port();
+        let services = Arc::new(Services::new());
+        let listener = Listener::new(
+            "127.0.0.1",
+            Settings {
+                enabled: true,
+                port,
+            },
+            hello(),
+            Background::new(),
+        );
+        listener.set_services(Arc::clone(&services));
+        assert_eq!(services.snapshot().jellyfin, Some(listener.status()));
+        listener.apply().await;
+        let reported = services.snapshot().jellyfin.expect("reported");
+        assert!(!reported.listening);
+        assert!(reported.error.is_some_and(|e| e.contains("cannot listen")));
+        assert!(services.snapshot().nfs.is_none());
     }
 }

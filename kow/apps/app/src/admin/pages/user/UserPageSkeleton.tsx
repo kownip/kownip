@@ -6,7 +6,7 @@ export function UserPageSkeleton() {
   return (
     <div className="page-head ins-page user-page" role="status" aria-label="Loading the user" aria-busy="true">
       <div className="user-head" aria-hidden="true">
-        <SkeletonBar className="user-sk-crumb" />
+        <SkeletonBar className="crumb user-sk-crumb" />
         <div className="user-head-row">
           <span className="user-avatar"><SkeletonBar className="user-sk-avatar" /></span>
           <div className="user-head-text">

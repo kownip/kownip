@@ -40,6 +40,9 @@ pub enum When {
     /// after it when the schedule plans none. A change to the schedule (or
     /// to the server time zone) plans again without a run.
     Live { live: Arc<Live>, fallback: Duration },
+    /// The schedule's next time after the last run ended. While the schedule
+    /// plans none, the timer waits for a change (or a wake) and does not run.
+    Planned(Arc<Live>),
     /// The next multiple of this period on the wall clock.
     Aligned(Duration),
 }
@@ -149,8 +152,20 @@ impl Timer {
         loop {
             let now = (self.now)();
             let fire = match self.plan(first.take(), now) {
-                None => now,
-                Some(at) => {
+                Plan::Now => now,
+                Plan::Never => {
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = self.changed() => continue,
+                        _ = self.woken() => {
+                            if !self.settle(&cancel).await {
+                                return;
+                            }
+                            (self.now)()
+                        }
+                    }
+                }
+                Plan::At(at) => {
                     if let Some(schedules) = &schedules {
                         schedules.planned(self.id, at);
                     }
@@ -180,38 +195,40 @@ impl Timer {
         }
     }
 
-    /// The next run's time, or `None` to run at once.
-    fn plan(&self, first: Option<First>, now: Timestamp) -> Option<Timestamp> {
+    /// When the next run comes.
+    fn plan(&self, first: Option<First>, now: Timestamp) -> Plan {
         match first {
-            Some(First::Now) => None,
-            Some(First::After(delay)) if self.on_interval() => Some(after(now, delay)),
-            _ => Some(self.next(now)),
+            Some(First::Now) => Plan::Now,
+            Some(First::After(delay)) if self.on_interval() => Plan::At(after(now, delay)),
+            _ => self.next(now).map_or(Plan::Never, Plan::At),
         }
     }
 
     fn on_interval(&self) -> bool {
         match &self.when {
             When::Every(_) | When::Aligned(_) => true,
-            When::Live { live, .. } => live.is_interval(),
+            When::Live { live, .. } | When::Planned(live) => live.is_interval(),
         }
     }
 
-    fn next(&self, now: Timestamp) -> Timestamp {
+    /// The planned time after `now`; `None` when the schedule plans none.
+    fn next(&self, now: Timestamp) -> Option<Timestamp> {
         match &self.when {
-            When::Every(every) => after(now, *every),
+            When::Every(every) => Some(after(now, *every)),
             When::Live { live, fallback } => {
-                live.next(now).unwrap_or_else(|| after(now, *fallback))
+                Some(live.next(now).unwrap_or_else(|| after(now, *fallback)))
             }
+            When::Planned(live) => live.next(now),
             When::Aligned(period) => {
                 let period = (period.as_millis() as i64).max(1);
-                Timestamp((now.0.div_euclid(period) + 1) * period)
+                Some(Timestamp((now.0.div_euclid(period) + 1) * period))
             }
         }
     }
 
     async fn changed(&self) {
         match &self.when {
-            When::Live { live, .. } => live.changed().await,
+            When::Live { live, .. } | When::Planned(live) => live.changed().await,
             _ => std::future::pending().await,
         }
     }
@@ -239,6 +256,14 @@ impl Timer {
             }
         }
     }
+}
+
+/// When a timer's next run comes.
+enum Plan {
+    Now,
+    At(Timestamp),
+    /// The schedule plans none.
+    Never,
 }
 
 fn after(now: Timestamp, d: Duration) -> Timestamp {

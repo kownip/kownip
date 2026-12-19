@@ -6,20 +6,20 @@
 use std::path::Path;
 use std::sync::{Arc, RwLock};
 
-use tokio_util::sync::CancellationToken;
-use webauthn_rs::prelude::Webauthn;
-
 use super::oidc::{KeyStore, Provider};
-use super::{passkeys, users};
+use super::passkeys::{self, RelyingParty};
+use super::users;
+use super::ways_in::{Open, Ways};
 use moss_platform::config::publicurl::{Features, PublicUrl};
 use moss_platform::config::{SigninArtwork, SigninMethods};
 use moss_platform::db::Db;
+use tokio_util::sync::CancellationToken;
 
 /// The sign-in settings now and what they turn on.
 struct State {
     public_url: Option<PublicUrl>,
     methods: SigninMethods,
-    webauthn: Option<Arc<Webauthn>>,
+    passkeys: Option<RelyingParty>,
     oidc: Option<Arc<Provider>>,
 }
 
@@ -28,6 +28,8 @@ pub struct SignIn {
     db: Option<Db>,
     keys: Option<Arc<KeyStore>>,
     now: users::Clock,
+    /// Told what each change leaves open, for the rule that keeps a way in.
+    ways: Arc<Ways>,
     state: RwLock<Arc<State>>,
     artwork: RwLock<SigninArtwork>,
 }
@@ -35,9 +37,11 @@ pub struct SignIn {
 impl SignIn {
     /// Opens the OpenID Connect signing keys under `<data_dir>/oidc/` and
     /// applies `public_url` and `methods`. When the keys cannot be
-    /// opened, the provider stays off and passkeys still work.
+    /// opened, the provider stays off and passkeys still work. `users` learns
+    /// which ways in are open ([`Ways`]).
     pub async fn open(
         db: Db,
+        users: &users::Service,
         data_dir: &Path,
         public_url: Option<PublicUrl>,
         methods: SigninMethods,
@@ -54,11 +58,12 @@ impl SignIn {
             db: Some(db),
             keys,
             now,
+            ways: users.ways(),
             artwork: RwLock::new(SigninArtwork::default()),
             state: RwLock::new(Arc::new(State {
                 public_url: None,
                 methods,
-                webauthn: None,
+                passkeys: None,
                 oidc: None,
             })),
         };
@@ -68,21 +73,24 @@ impl SignIn {
 
     /// Fixed settings for tests: `public_url` with both methods on, and `oidc` as
     /// the provider. A later change cannot make a provider (there are no keys).
-    pub fn fixed(public_url: Option<PublicUrl>, oidc: Option<Arc<Provider>>) -> SignIn {
-        let webauthn = public_url
-            .as_ref()
-            .filter(|u| u.features().passkeys)
-            .and_then(passkeys::build_webauthn)
-            .map(Arc::new);
+    pub fn fixed(
+        users: &users::Service,
+        public_url: Option<PublicUrl>,
+        oidc: Option<Arc<Provider>>,
+    ) -> SignIn {
+        let methods = SigninMethods::Both;
+        let ways = users.ways();
+        ways.set_open(Open::of(public_url.as_ref(), methods).with_fallback());
         SignIn {
             db: None,
             keys: None,
             now: Arc::new(moss_platform::timestamp::Timestamp::now),
+            ways,
             artwork: RwLock::new(SigninArtwork::default()),
             state: RwLock::new(Arc::new(State {
+                passkeys: passkeys::relying_party(public_url.as_ref(), methods),
                 public_url,
-                methods: SigninMethods::Both,
-                webauthn,
+                methods,
                 oidc,
             })),
         }
@@ -103,7 +111,7 @@ impl SignIn {
     pub fn features(&self) -> Features {
         let state = self.state();
         Features {
-            passkeys: state.webauthn.is_some(),
+            passkeys: state.passkeys.is_some(),
             oidc_provider: state.oidc.is_some(),
         }
     }
@@ -124,8 +132,7 @@ impl SignIn {
 
     /// Whether `POST /auth/login` takes a password now.
     pub fn password_allowed(&self) -> bool {
-        let state = self.state();
-        state.methods != SigninMethods::Passkey || state.webauthn.is_none()
+        self.ways.open().password
     }
 
     /// What the sign-in page shows beside the form, as set. Backdrops still
@@ -140,8 +147,8 @@ impl SignIn {
     }
 
     /// The WebAuthn relying party; None when passkeys are off.
-    pub fn webauthn(&self) -> Option<Arc<Webauthn>> {
-        self.state().webauthn.clone()
+    pub fn relying_party(&self) -> Option<RelyingParty> {
+        self.state().passkeys.clone()
     }
 
     /// The OpenID Connect provider; None when it is off.
@@ -164,15 +171,10 @@ impl SignIn {
     }
 
     fn set(&self, public_url: Option<PublicUrl>, methods: SigninMethods) {
-        let passkeys_on = methods != SigninMethods::Password;
         let features = Features::of(public_url.as_ref());
         let current = self.state();
-        let webauthn = match &public_url {
-            Some(u) if passkeys_on && features.passkeys => {
-                passkeys::build_webauthn(u).map(Arc::new)
-            }
-            _ => None,
-        };
+        let passkeys = passkeys::relying_party(public_url.as_ref(), methods);
+        let open = Open::of(public_url.as_ref(), methods).with_fallback();
         // Keep the provider when the URL did not change, so sign-ins and
         // logouts in progress survive a change of methods.
         let oidc = if public_url == current.public_url && current.oidc.is_some() {
@@ -188,9 +190,10 @@ impl SignIn {
         *self.state.write().expect("sign-in state") = Arc::new(State {
             public_url,
             methods,
-            webauthn,
+            passkeys,
             oidc,
         });
+        self.ways.set_open(open);
     }
 
     /// Runs the provider's cleanup once shortly after start-up and then every

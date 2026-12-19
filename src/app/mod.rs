@@ -220,6 +220,8 @@ pub struct App {
     pub reindex: Arc<moss_search::tasks::Starter>,
     /// When the server timers last ran and run next.
     pub schedules: Arc<moss_jobs::schedules::Registry>,
+    /// The state of the NFS export, the library mount and the Jellyfin listener.
+    pub services: Arc<moss_jobs::services::Services>,
     /// Issues and checks the `/video/` links.
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
@@ -954,12 +956,14 @@ impl App {
         // metrics scrape already holds its metrics).
         let schedules =
             Arc::new(moss_jobs::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
+        let services = Arc::new(moss_jobs::services::Services::new());
         schedules.register(
             "metadata.changes",
             "Metadata changes feed",
             &cfg.changes_schedule(),
             true,
         );
+        schedules.set_setting("metadata.changes", "KOWNIP_METADATA_CHANGES_SCHEDULE");
         metadata_tasks.set_changes_schedule(cfg.changes_schedule());
         {
             let metadata = Arc::clone(&metadata_tasks);
@@ -980,6 +984,10 @@ impl App {
             moss_platform::schedule::Live::new(cfg.sweep_schedule(), Arc::clone(&server_zone));
         let prune_live_schedule =
             moss_platform::schedule::Live::new(cfg.prune_schedule(), Arc::clone(&server_zone));
+        let snapshot_live =
+            moss_platform::schedule::Live::new(cfg.snapshot_schedule(), Arc::clone(&server_zone));
+        let segments_live =
+            moss_platform::schedule::Live::new(cfg.segments_schedule(), Arc::clone(&server_zone));
         {
             let schedules = Arc::clone(&schedules);
             metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
@@ -1000,13 +1008,13 @@ impl App {
             );
         }
         if let Some(t) = segments_tasks.clone() {
-            let schedule = cfg.segments_schedule();
             schedules.register(
                 "segments.detect",
                 "Intro and credits detection",
-                &schedule,
+                &segments_live.get(),
                 true,
             );
+            schedules.set_setting("segments.detect", "KOWNIP_SEGMENTS_SCHEDULE");
             let scanned = Arc::new(tokio::sync::Notify::new());
             {
                 let scanned = Arc::clone(&scanned);
@@ -1019,7 +1027,7 @@ impl App {
                 );
             }
             t.start_timed(
-                moss_platform::schedule::Live::new(schedule, Arc::clone(&server_zone)),
+                Arc::clone(&segments_live),
                 scanned,
                 Arc::clone(&schedules),
                 &background,
@@ -1095,7 +1103,7 @@ impl App {
             Arc::clone(&schedules),
             &background,
         );
-        nfs.set_schedules(Arc::clone(&schedules));
+        nfs.set_services(Arc::clone(&services));
         nfs.apply().await;
 
         // 24. the signer.
@@ -1171,6 +1179,7 @@ impl App {
         let signin = Arc::new(
             moss_accounts::signin::SignIn::open(
                 database.clone(),
+                &user_service,
                 std::path::Path::new(&cfg.data_dir),
                 cfg.public_url(),
                 cfg.signin_methods,
@@ -1278,7 +1287,7 @@ impl App {
                 .await);
             }
         };
-        jellyfin.set_schedules(Arc::clone(&schedules));
+        jellyfin.set_services(Arc::clone(&services));
         jellyfin.apply().await;
 
         // 29. the settings service with the applier: every setter from
@@ -1309,12 +1318,15 @@ impl App {
             metadata_service: Arc::clone(&service),
             sweep: Arc::clone(&sweep_live),
             prune: Arc::clone(&prune_live_schedule),
+            snapshot: Arc::clone(&snapshot_live),
+            segments: Arc::clone(&segments_live),
             schedules: Arc::clone(&schedules),
             engine: Arc::clone(&engine),
             tmdb: Arc::clone(&provider),
             tvdb: Arc::clone(&tvdb_client),
             routing: Arc::clone(&routing),
             requests: acquisition.as_ref().map(|a| Arc::clone(&a.requests)),
+            releases: acquisition.as_ref().map(|a| Arc::clone(&a.releases)),
             export_strm: Arc::clone(&export_strm),
             webdav: Arc::clone(&webdav),
             sabnzbd: Arc::clone(&sabnzbd),
@@ -1347,6 +1359,10 @@ impl App {
                     Arc::clone(&nfs) as _,
                     Arc::clone(&tls) as _,
                 ],
+                sign_in: Some(settings::service::SignInRule {
+                    ways: user_service.ways(),
+                    db: database.clone(),
+                }),
             },
         ));
 
@@ -1388,6 +1404,7 @@ impl App {
             upkeep::Plans {
                 prune: Arc::clone(&prune_live_schedule),
                 sweep: Arc::clone(&sweep_live),
+                snapshot: Arc::clone(&snapshot_live),
             },
             has_snapshots,
             &background,
@@ -1489,6 +1506,7 @@ impl App {
             )),
             reindex,
             schedules,
+            services,
             tasks: scheduler,
             signer,
             progress: progress_store,
@@ -1718,6 +1736,10 @@ struct SettingsApplier {
     sweep: Arc<moss_platform::schedule::Live>,
     /// The job history prune's schedule.
     prune: Arc<moss_platform::schedule::Live>,
+    /// The database snapshot's schedule.
+    snapshot: Arc<moss_platform::schedule::Live>,
+    /// The intro and credits detection's schedule.
+    segments: Arc<moss_platform::schedule::Live>,
     schedules: Arc<moss_jobs::schedules::Registry>,
     engine: Arc<dyn moss_vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
@@ -1725,6 +1747,8 @@ struct SettingsApplier {
     routing: Arc<moss_metadata::Routing>,
     /// `None` while acquisition is off.
     requests: Option<Arc<moss_acquisition::requests::Requests>>,
+    /// `None` while acquisition is off.
+    releases: Option<Arc<acquisition::ReleaseSettings>>,
     export_strm: Arc<moss_files::jobs::strm::Export>,
     webdav: Arc<moss_files::serve::dav::Switch>,
     sabnzbd: Arc<moss_files::serve::dav::Switch>,
@@ -1767,6 +1791,12 @@ impl live_settings::Components for SettingsApplier {
     fn set_requests_need_approval(&self, on: bool) {
         if let Some(requests) = &self.requests {
             requests.set_approval(on);
+        }
+    }
+
+    fn set_release_setting(&self, key: &str, value: i64) {
+        if let Some(releases) = &self.releases {
+            releases.set(key, value);
         }
     }
 
@@ -1876,6 +1906,8 @@ impl live_settings::Components for SettingsApplier {
                 self.changes.zone_changed();
                 self.sweep.zone_changed();
                 self.prune.zone_changed();
+                self.snapshot.zone_changed();
+                self.segments.zone_changed();
                 self.dispatch_wake.notify_one();
             }
             _ => {}
@@ -1895,6 +1927,12 @@ impl live_settings::Components for SettingsApplier {
             "KOWNIP_JOBS_PRUNE_SCHEDULE" => {
                 Some(("tasks.prune", moss_config::DEFAULT_JOBS_PRUNE_SCHEDULE))
             }
+            "KOWNIP_JOBS_SNAPSHOT_SCHEDULE" => {
+                Some(("db.backup", moss_config::DEFAULT_JOBS_SNAPSHOT_SCHEDULE))
+            }
+            "KOWNIP_SEGMENTS_SCHEDULE" => {
+                Some(("segments.detect", moss_config::DEFAULT_SEGMENTS_SCHEDULE))
+            }
             _ => None,
         };
         if let Some((id, default)) = timer {
@@ -1907,6 +1945,8 @@ impl live_settings::Components for SettingsApplier {
             match id {
                 "metadata.changes" => self.changes.set_changes_schedule(schedule),
                 "metadata.sweep" => self.sweep.set(schedule),
+                "db.backup" => self.snapshot.set(schedule),
+                "segments.detect" => self.segments.set(schedule),
                 _ => self.prune.set(schedule),
             }
             return;
@@ -2270,7 +2310,7 @@ async fn clear_debug_window(
             config::LOGS_DEBUG_UNTIL.to_string(),
             serde_json::value::RawValue::from_string("null".to_string()).expect("null is JSON"),
         )]);
-        if let Err(e) = settings.patch(patch).await {
+        if let Err(e) = settings.patch(settings::service::SERVER, patch).await {
             tracing::warn!(error = ?e, "logs: cannot clear the debug window");
         }
     }

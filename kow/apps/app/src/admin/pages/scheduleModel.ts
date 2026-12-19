@@ -27,9 +27,46 @@ export function presetFor(text: string, allowManual: boolean): string {
   return SCHEDULE_PRESETS.find((p) => p.value === t)?.value ?? CUSTOM
 }
 
-/** A schedule in the words the library list uses: a preset label, or the text as stored. */
+const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
+
+/** The seconds of a duration as moss writes it ("24h0m0s", "1h30m0s", "5m0s") or as typed ("6h", "90m"); null when the
+    text is not one. */
+export function durationSeconds(text: string): number | null {
+  const m = /^(?:(\d+)h)?(?:(\d+)m)?(?:(\d+)s)?$/.exec(text.trim())
+  if (!m || !(m[1] || m[2] || m[3])) return null
+  return Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3] ?? 0)
+}
+
+/** An interval in words, in its largest whole unit: "Every day", "Every 6 hours", "Every 90 minutes". */
+export function describeInterval(seconds: number): string {
+  if (seconds % 86_400 === 0) return seconds === 86_400 ? 'Every day' : `Every ${plural(seconds / 86_400, 'day')}`
+  if (seconds % 3600 === 0) return seconds === 3600 ? 'Every hour' : `Every ${plural(seconds / 3600, 'hour')}`
+  if (seconds % 60 === 0) return seconds === 60 ? 'Every minute' : `Every ${plural(seconds / 60, 'minute')}`
+  return `Every ${plural(seconds, 'second')}`
+}
+
+const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']
+const clock = (hour: string, minute: string) => `${hour.padStart(2, '0')}:${minute.padStart(2, '0')}`
+
+/** The cron texts people pick most, in words; null for any other. */
+function describeCron(text: string): string | null {
+  const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(text)
+  if (daily) return daily[1] === '0' && daily[2] === '0' ? 'Every day at midnight' : `Every day at ${clock(daily[2]!, daily[1]!)}`
+  const weekly = /^(\d{1,2}) (\d{1,2}) \* \* ([0-6])$/.exec(text)
+  if (weekly) return `Every ${WEEKDAYS[Number(weekly[3])]} at ${clock(weekly[2]!, weekly[1]!)}`
+  const hourly = /^(\d{1,2}) \* \* \* \*$/.exec(text)
+  if (hourly) return hourly[1] === '0' ? 'Every hour' : `Every hour at :${hourly[1]!.padStart(2, '0')}`
+  return null
+}
+
+/** A schedule in words, whatever form moss sends: "Every day" for "24h0m0s" and for "24h", "Every 6 hours", "Every day at
+    03:00" for "0 3 * * *", "Manual only". A cron text with no plain words is shown as stored. */
 export function describeSchedule(text: string): string {
-  const t = shortText(text)
+  const t = text.trim()
   if (t === MANUAL_PRESET.value || t === '') return MANUAL_PRESET.label
+  const seconds = durationSeconds(t)
+  if (seconds !== null && seconds > 0) return describeInterval(seconds)
+  const cron = describeCron(t.replace(/\s+/g, ' '))
+  if (cron) return cron
   return SCHEDULE_PRESETS.find((p) => p.value === t)?.label ?? t
 }

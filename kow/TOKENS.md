@@ -188,9 +188,9 @@ Components on top:
 - **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,
   also the region name). The old `header` vignette and fading divider are gone;
   a table panel draws one plain hairline under its header row instead.
-- **`Tile`** (`Tile.tsx`) — a `tile` surface with a label, value and optional note, and an optional `icon` at the top
-  right (decoration; the dashboard's figures use it). The dashboard's widgets are `panel` surfaces (`Widget`, with the
-  Insights card look) and its Now playing cards are `tile` surfaces.
+- **`Tile`** (`Tile.tsx`) — a `data` surface at `--radius-tile` with a label, value and optional note, and an optional
+  `icon` at the top right (decoration; the dashboard's figures use it). It is only read, so it has no sheen. Cards that
+  hold charts are `data` surfaces too (Insights' `Card`). The dashboard's Now playing cards are `tile` surfaces.
   A "Not available yet" figure is a `Surface` with `variant="pending"`.
 - **`Hero`** (`Hero.tsx`, with `HeroActions`, `HeroButton`, `HeroIconButton`, `HeroMenu`,
   `HeroSelector`, `HeroDivider`) — the billboard at the top of Home and of a movie's and a
@@ -355,14 +355,14 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 - Panels: padding 16px. No panel inside a panel.
 - Density levels (between Grafana and Sonarr): table row 32px by default, 28px
   compact. Controls 32px tall. Page padding 16px on narrow screens, 24px above. The client's pages (`.hm`: Home,
-  the title page, Watch Party) set their side margin as `--page-x`. On an ultrawide screen (21:9 and wider, above 820px)
-  it is `--page-x-wide` (3% of the width, 24px to 96px), so the text and the rows are not against the edges. The header
-  bar keeps `--pad` from the edges, so it is wider than the page under it. The art and the rows that run to the
-  window's edges bleed by `--page-x`.
+  the title page, Watch Party) set their side margin as `--page-x`. It is at least `--page-edge`: `--pad`, or on an ultrawide screen (21:9 and wider,
+  above 820px) `--page-x-wide` (3% of the width, 24px to 96px), so the text and the rows are not against the edges. On a
+  window wider than the page's body it grows, so the body is at most `--page-w` wide and centred (see Content width). The
+  header bar keeps `--pad` from the edges, so it can be wider than the page under it. The art bleeds by `--page-x`.
 - Poster cards grow with the window. `--card-px` is 1px up to a 1600x900 window, then the smaller of width / 1600 and
   height / 900, at most 2px. A card's size is a count of it (`168 * var(--card-px) * var(--cs)` for a Home poster), and
   `cardSize.ts` uses the same rule for the width of the image it asks for. The library grid's least column width is
-  `148 * var(--card-px)` on the screen. `--hero-scale` (set on the root by `installHeroScale` in `cardSize.ts`) grows at 60% of the
+  `168 * var(--card-px) * var(--cs)` on the screen. `--hero-scale` (set on the root by `installHeroScale` in `cardSize.ts`) grows at 60% of the
   card scale's rate, at most 1.2. Every page grows by it above the phone layout, so nothing on a screen is left at a
   different size: the shell's header, side rail and page (`Shell.css`), the Home and title page header bar, hero text and
   buttons, season chips and episode list, the Watch Party pages and the sign-in column. A menu or dropdown takes the
@@ -381,8 +381,13 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
   so on a wide screen a control stays near its name.
   A title page's season chips and episode rows cap at `--title-list-w` (1440px) and are centred the same way. Their side
   padding grows, not a max-width, so the list still scrolls when the pointer is beside the rows.
-  Above the phone layout the title page's top section (Back, the breadcrumbs, the hero text and buttons) caps at
-  `--title-top-w` (2200px, wider than the list) and is centred the same way. The hero's art still fills the hero.
+  Every client page's body caps at `--page-w` (2200px) and is centred. Home, a title and Watch Party (`.hm`) get it from
+  `--page-x`, which grows; Search, Discover, the Libraries list and Preferences get it from the Shell (`.canvas > .page`).
+  One page has no limit: a library's own grid (`/library/:id`, `Shell`'s `wide`). Do not write a max-width of this kind in a
+  page. The art and the header bar are not body: they keep the window's width. Where the body has its full width, the hero's
+  text, the headings, the Details and the first card of each row share its left edge (`--td-inset`, `--hero-copy-left`).
+  A row of cards (`.hm-row`) runs to the window's edges; where the body is narrower than the window it ends `--row-fade`
+  (96px) past the body and its cards fade out over that, so no card is cut in the middle of an empty window.
 
 ## Motion
 
@@ -665,15 +670,37 @@ DataTable with the `dl-table` class:
 
 ## Added with the Insights charts
 
-- `--chart-1` (#338ced) and `--chart-2` (#e76624): the two hues of a chart that splits a figure in two (movies and
-  episodes, direct play and transcode), in that order. They pass the dataviz palette checks on the content surface.
-  A chart of one series and the heatmap use `--accent`. Marks only, never text.
-- `--chart-3` (#34b98a): the third hue, for a split in three (direct play, direct stream and transcode, in that
-  order, in the Insights playback chart and the Dashboard's playback activity). Marks only, never text.
-- `--chart-h` (200px): the plot height of a column or line chart. `--chart-bar-h` (8px): the bar of a ranked list.
+- `--chart-1` to `--chart-6`: the hues for kinds of things. They are the hue families of the colour palettes
+  (`schemes.css`), a step darker, so they sit with every `--accent`, and they do not change with the palette.
+
+  | Token | Value | Hue | Means (`CHART_COLOR`) |
+  |---|---|---|---|
+  | `--chart-1` | #09846f | teal | direct play |
+  | `--chart-2` | #ae6408 | canyon | transcode |
+  | `--chart-3` | #16a1e9 | ocean | direct stream; issues reported |
+  | `--chart-4` | #7268cd | nebula | movies |
+  | `--chart-5` | #65ac4b | moss | shows and episodes |
+  | `--chart-6` | #c678b0 | blossom | free |
+
+  Any two can touch. The dataviz validator passes all pairs on the `data` surface over every palette's backdrop
+  (#141415 to #1a1718): lightness band, chroma, colour blindness (worst ΔE 9.6, target 8), normal vision (worst 15.4,
+  floor 15), contrast at least 3:1. After a change to a hue or to `--surface-data`, run it again:
+  `validate_palette.js "<the six>" --mode dark --surface "#1a1718" --pairs all`.
+- A chart of one series, and a total, uses `--accent`. `--positive`, `--warning` and `--negative` keep their meaning: in a
+  chart only `failed` takes one (`--negative`), always with its own shape or a name beside it.
+- Marks only: text never takes a chart colour.
+- `--chart-scale-1` to `--chart-scale-5`: how much (the heatmap). The accent at 42, 56, 70, 85 and 100% over #111, so it
+  follows the palette. Every step is visibly brighter than the one before, and step 1 is at least 2:1 on the surface, in
+  all five palettes. `--chart-track`: an empty cell, and the unfilled part of a bar.
+- `--chart-h` (200px): the plot height of a chart on a page (columns, lines, the heatmap's grid). `--chart-h-min` (72px): the smallest plot of a
+  compact chart, which fills its box. `--chart-bar-h` (6px): a thin bar (a ranked list, a meter, a job's progress);
+  `--chart-bar-h-dense` (4px) in a dense row.
+- `--widget-row` (160px): one row of the Dashboard's grid, the height of a 1 × 1 widget. One of two rows has the gap too.
 - `--chart-tip-w` (240px): the widest a chart tooltip grows. `--chart-gap` (2px): the gap between touching marks
-  (stacked parts, heatmap cells). `--chart-key` (10px): a legend swatch. `--radius-mark` (4px): the rounded end of a
-  mark (a column top, a heatmap cell, a swatch).
+  (stacked parts, heatmap cells). `--chart-line-w` (2px): the line of a line chart and its key. `--chart-key` (10px): a
+  colour key. `--radius-mark` (4px): the rounded end of a mark (a column top, a heatmap cell, a key). The SVG needs
+  numbers: `MARK` in `chartScale.ts` repeats three of these, and a test keeps them equal.
+- `--surface-data`: the fill of the `data` material role (MATERIALS.md), rgba(22, 22, 23, 0.9).
 
 ## Added with the Insights page layout
 
@@ -694,7 +721,8 @@ DataTable with the `dl-table` class:
 ## Added with the Libraries card redesign
 
 - `--fs-xl`: `22.5px`, between `--fs-lg` and `--fs-title`. The number strip in a library's unfolded details.
-- `ProgressBar` (`admin/components/ProgressBar.tsx`) takes `variant="line"`: only the track (2px, `--glass-line`), the fill in
+- `ProgressBar` (`admin/components/ProgressBar.tsx`) draws the thin bar (`--chart-bar-h` on `--chart-track`, the fill in
+  `--accent`) and its text line by itself; a page's own rules win over it. It takes `variant="line"`: only the track (2px, `--glass-line`), the fill in
   `--accent`, with no text line. With `indeterminate` the ARIA value is left out and a 40% segment crosses the track with
   `kow-bar-sweep` (reduced motion pulses the whole track with `--reduced-pulse`). The Libraries card uses it as the
   header's lower edge.

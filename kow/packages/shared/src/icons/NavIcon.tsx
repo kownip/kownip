@@ -3,6 +3,7 @@ import { AcquisitionIcon } from './AcquisitionIcon'
 import { ApiDocsIcon } from './ApiDocsIcon'
 import { AppsIcon } from './AppsIcon'
 import { DashboardIcon } from './DashboardIcon'
+import { GlobeIcon } from './GlobeIcon'
 import type { IconProps } from './Icon'
 import { HistoryIcon } from './HistoryIcon'
 import { InsightsIcon } from './InsightsIcon'
@@ -28,6 +29,7 @@ const NAV_ICONS = {
   inspector: InspectorIcon,
   jobs: JobsIcon,
   policy: PolicyIcon,
+  network: GlobeIcon,
   playback: PlayIcon,
   acquisition: AcquisitionIcon,
   requests: RequestsIcon,

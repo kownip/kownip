@@ -8,6 +8,8 @@ use std::sync::Arc;
 
 use moss_accounts::access;
 use moss_acquisition::clients::store::Store as ClientStore;
+use moss_acquisition::holds::{self, Holds};
+use moss_acquisition::live_rules::LiveRules;
 use moss_acquisition::poll::{self, PollWaker};
 use moss_acquisition::requests::Requests;
 use moss_acquisition::usenet_health::{self, UsenetHealth};
@@ -44,12 +46,13 @@ const ONLY_SETTINGS: [&str; 7] = [
 ];
 
 /// The job kinds that only acquisition starts.
-pub const JOB_KINDS: [&str; 7] = [
+pub const JOB_KINDS: [&str; 8] = [
     titles::JOB_KIND,
     moss_acquisition::requests::JOB_KIND,
     wanted::JOB_MISSING,
     wanted::JOB_CUTOFF,
     wanted::JOB_RSS,
+    holds::HELD.job,
     usenet_health::JOB,
     client_redownload::JOB,
 ];
@@ -70,6 +73,43 @@ pub struct Acquisition {
     pub poll_waker: PollWaker,
     /// The downloads of other apps on the built-in Usenet downloaders.
     pub usenet_jobs: Arc<moss_usenet_api::jobs::Jobs>,
+    /// What the settings of the Downloads page change without a restart.
+    pub releases: Arc<ReleaseSettings>,
+}
+
+/// The limits every release must pass, and when the RSS sync runs.
+pub struct ReleaseSettings {
+    pub rules: LiveRules,
+    rss: wanted::RssTimer,
+}
+
+impl ReleaseSettings {
+    /// Applies the new value of one of the settings.
+    pub fn set(&self, key: &str, value: i64) {
+        if key == wanted::RSS_SETTING {
+            self.rss.set_minutes(value);
+            return;
+        }
+        let mut limits = self.rules.limits();
+        let value = limit(value);
+        match key {
+            MINIMUM_AGE => limits.minimum_age_minutes = value,
+            RETENTION => limits.retention_days = value,
+            MAXIMUM_SIZE => limits.maximum_size_mb = value,
+            _ => return,
+        }
+        self.rules.set_limits(limits);
+    }
+}
+
+/// The settings with the limits every release must pass.
+pub const MINIMUM_AGE: &str = "KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES";
+pub const RETENTION: &str = "KOWNIP_ACQUISITION_RETENTION_DAYS";
+pub const MAXIMUM_SIZE: &str = "KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB";
+
+/// A limit as the release rules take it. The registry keeps it in range.
+fn limit(value: i64) -> u32 {
+    u32::try_from(value.max(0)).unwrap_or(u32::MAX)
 }
 
 /// What [`start`] builds on.
@@ -150,8 +190,14 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
     // New grabs and finished built-in Usenet jobs wake the download poller,
     // so their state and import follow at once.
     let poll_waker = PollWaker::default();
+    let rules = LiveRules::new(moss_release::ReleaseLimits {
+        minimum_age_minutes: limit(cfg.acquisition_minimum_age_minutes),
+        retention_days: limit(cfg.acquisition_retention_days),
+        maximum_size_mb: limit(cfg.acquisition_maximum_size_mb),
+    });
     let title_search = Arc::new(
         titles::TitleSearch::from_db(db.clone(), poll_waker.clone())
+            .with_rules(rules.clone())
             .with_usenet(Arc::clone(usenet)),
     );
     titles::register(scheduler, &title_search)?;
@@ -202,6 +248,7 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
             background.clone(),
             poll_waker.clone(),
         )
+        .with_rules(rules.clone())
         .with_title_details(Arc::clone(metadata) as _)
         .with_title_art(Arc::clone(metadata_tasks) as _)
         .with_access(access())
@@ -210,6 +257,9 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
     );
     requests.register_jobs()?;
     requests.set_approval(!cfg.acquisition_approval_off);
+    // The releases the delay profile or the minimum age holds back.
+    let holds = Holds::new(Arc::clone(&title_search), Arc::clone(&requests));
+    holds.register(scheduler)?;
 
     // The built-in engines start on first use; on-demand files read through
     // them.
@@ -264,7 +314,13 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
     poller.start(Arc::clone(scheduler), Arc::clone(schedules), background);
     Arc::clone(&requests).start_sweep(Arc::clone(scheduler), Arc::clone(schedules));
     // The wanted engine's timers (missing, cutoff, RSS sync).
-    wanted::start_timers(Arc::clone(scheduler), Arc::clone(schedules), background);
+    let rss = wanted::start_timers(
+        Arc::clone(scheduler),
+        Arc::clone(schedules),
+        cfg.acquisition_rss_interval_minutes,
+        background,
+    );
+    holds.start(Arc::clone(scheduler), Arc::clone(schedules), background);
     usenet_health::start_timer(
         Arc::clone(scheduler),
         Arc::clone(schedules),
@@ -281,5 +337,6 @@ pub(super) async fn start(parts: Parts<'_>) -> Result<Acquisition> {
             Arc::clone(usenet),
             &cfg.export_sabnzbd_categories,
         )),
+        releases: Arc::new(ReleaseSettings { rules, rss }),
     })
 }

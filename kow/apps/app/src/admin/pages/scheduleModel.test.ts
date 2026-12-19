@@ -16,3 +16,28 @@ test('reads whole hours written as 6h0m0s as the same preset', () => {
 test('keeps a time that is not whole hours as custom', () => {
   expect(presetFor('1h30m0s', false)).toBe('custom')
 })
+
+// Every form moss sends in `schedule`: an interval as a Go duration, a cron text, or manual. A scan timer
+// can also carry what the library's own schedule holds.
+test.each([
+  ['24h0m0s', 'Every day'],
+  ['24h', 'Every day'],
+  ['168h0m0s', 'Every 7 days'],
+  ['12h0m0s', 'Every 12 hours'],
+  ['6h0m0s', 'Every 6 hours'],
+  ['1h0m0s', 'Every hour'],
+  ['1h30m0s', 'Every 90 minutes'],
+  ['15m0s', 'Every 15 minutes'],
+  ['5m0s', 'Every 5 minutes'],
+  ['1m0s', 'Every minute'],
+  ['manual', 'Manual only'],
+  ['0 3 * * *', 'Every day at 03:00'],
+  ['30 4 * * *', 'Every day at 04:30'],
+  ['0 0 * * *', 'Every day at midnight'],
+  ['0 3 * * 0', 'Every Sunday at 03:00'],
+  ['30 * * * *', 'Every hour at :30'],
+  ['0 * * * *', 'Every hour'],
+  ['*/5 * * * *', '*/5 * * * *'],
+])('the schedule text %s reads as "%s"', (text, words) => {
+  expect(describeSchedule(text)).toBe(words)
+})

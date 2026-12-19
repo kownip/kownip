@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { areaOf, draftOf, parseDraft, settingsKey, settingLabel } from './settingsModel'
+import { areaOf, draftOf, optionLabels, parseDraft, settingsKey, settingLabel } from './settingsModel'
 
 /* moss renamed its settings (`MOSS_TASK_WORKERS` is now `KOWNIP_JOBS_WORKERS`); both spellings must land in the same
    place with the same label, or a tab comes up empty. */
@@ -26,7 +26,14 @@ test.each([
   ['KOWNIP_METRICS_TOKEN', 'general'],
   ['KOWNIP_ACQUISITION_ENABLED', 'general'],
   ['KOWNIP_ACQUISITION_REQUIRE_APPROVAL', 'requests'],
-  ['KOWNIP_SERVER_PUBLIC_URL', 'signin'],
+  ['KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES', 'downloads'],
+  ['KOWNIP_ACQUISITION_RETENTION_DAYS', 'downloads'],
+  ['KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB', 'downloads'],
+  ['KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES', 'downloads'],
+  ['KOWNIP_SERVER_PUBLIC_URL', 'network'],
+  ['KOWNIP_SERVER_TLS', 'network'],
+  ['KOWNIP_SERVER_TLS_PORT', 'network'],
+  ['KOWNIP_SERVER_TRUSTED_PROXIES', 'network'],
   ['KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'signin'],
   ['KOWNIP_SIGNIN_ARTWORK', 'signin'],
   ['KOWNIP_EXPORT_STRM_ENABLED', 'sharing'],
@@ -81,4 +88,10 @@ test.each([
 
 test.each(['512', 'lots', '', '-1G', '0', '0G', '99999999T'])('a size typed as "%s" is refused', (text) => {
   expect(parseDraft(cache(1), text).ok).toBe(false)
+})
+
+test('an enum that is only true or false reads On and Off', () => {
+  const tls = { key: 'KOWNIP_SERVER_TLS', type: 'enum', options: ['false', 'true'] } as const
+  expect(optionLabels({ ...tls, options: [...tls.options] })).toEqual({ true: 'On', false: 'Off' })
+  expect(optionLabels({ key: 'KOWNIP_SOMETHING', type: 'enum', options: ['false', 'true', 'auto'] })).toBeUndefined()
 })

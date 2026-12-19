@@ -77,7 +77,7 @@
      section shows. On a wide dialog the others keep their space, so the body has the height of the tallest.
      On a phone the side and main columns let go of their boxes, so the order is aside, head, tabs, body. */
   .mform-frame { container-type: inline-size; }
-  .mform-layout { display: grid; gap: var(--space-md); }
+  .mform-layout { display: grid; gap: var(--space-md); padding-top: var(--space-2xs); }
   .mform-side, .mform-main { display: contents; }
   .mform-aside { order: -2; min-width: 0; }
   .mform-head { order: -1; min-width: 0; }
@@ -95,21 +95,33 @@
   .mform-panel { grid-area: 1 / 1; min-width: 0; }
   .mform-panel[aria-hidden] { display: none; }
   @container (min-width: 720px) {
-    .mform-layout { grid-template-columns: 176px minmax(0, 1fr); gap: 0 40px; }
+    .mform-layout { grid-template-columns: 176px minmax(0, 1fr); gap: 0 40px; padding-top: var(--space-md); }
     /* An aside (a card) needs more room than the names of the sections. */
     .mform-layout:has(.mform-aside) { grid-template-columns: 224px minmax(0, 1fr); }
-    .mform-side { display: grid; gap: var(--space-lg); align-content: start; position: sticky; top: 0; align-self: start; min-width: 0; padding-top: 12px; }
+    .mform-side { display: grid; gap: var(--space-lg); align-content: start; position: sticky; top: 0; align-self: start; min-width: 0; }
     .mform-main { display: grid; gap: var(--space-md); align-content: start; min-width: 0; }
     .mform-aside, .mform-head { order: 0; }
     .mform-nav { flex-direction: column; gap: 2px; overflow: visible; padding-top: 0; }
+    /* A tab is 38px high and a section's title 26px: the first title stands level with the first tab. */
+    .mform-side:not(:has(.mform-aside)) + .mform-main:not(:has(.mform-head)) .mform-panel { padding-top: 6px; }
     .mform-panel[aria-hidden] { display: block; visibility: hidden; }
     /* Reduced motion fades `visibility` too. Here the controls of the old section would show over the new one. */
     &[data-reduced-motion] .mform-panel[aria-hidden] * { transition-duration: 0s; }
   }
-  .mform-panel .mform-group { gap: 20px; padding: var(--space-md) 0 0; border-top: 0; }
+  /* The rhythm of a section: 6px from a title to its line of text, 20px to the fields and between them, 32px between
+     two groups. The space over the first group is the layout's. */
+  .mform-panel .mform-group { gap: 20px; padding: 0; border-top: 0; }
+  .mform-panel .mform-group + .mform-group { margin-top: calc(2 * var(--space-md)); }
+  .mform-panel .mform-notice + .mform-group { margin-top: 20px; }
   .mform-panel .mform-title { font-size: var(--fs-lg); line-height: 26px; letter-spacing: -0.01em; }
   .mform-panel .mform-body { gap: 20px; }
-  .mform-panel .mform-lead { margin-top: -16px; font-size: var(--fs-md); line-height: 22px; }
+  .mform-panel .mform-lead { margin-top: -14px; font-size: var(--fs-md); line-height: 22px; }
+
+  /* The way back over a form (FormBack): the chevron's line is on the edge of the fields under it. */
+  .mform-back { display: inline-flex; align-items: center; justify-self: start; gap: 4px; margin: 0 0 var(--space-md) -5px; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; line-height: 26px; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }
+  .mform-back:hover { color: var(--text); }
+  .mform-back:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; border-radius: var(--radius-item); }
+  .mform-back svg { width: 16px; height: 16px; }
 
   /* A status line: a test result, a pause, a refusal. In the dialog footer it takes the whole first row. */
   .mform-notice { display: grid; gap: 6px; margin: 0; padding: 12px 16px; border-radius: var(--radius-nested); font-size: var(--fs-sm); line-height: 21px; overflow-wrap: anywhere; }

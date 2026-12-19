@@ -61,7 +61,11 @@ postgres = "0.19"
 # Unpack compressed archives of the Usenet engine (usenet::unpack); both pure Rust.
 rars = { version = "0.13.4", default-features = false, features = ["encryption", "parallel"] }
 sevenz-rust2 = { version = "0.28.0", default-features = false, features = ["aes256", "bzip2", "deflate", "ppmd"] }
+# Only in tests: what the matcher of crates/release/src/around.rs is compared with.
+fancy-regex = "0.20"
 regex = "1"
+regex-automata = "0.4"
+regex-syntax = "0.8"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "charset", "http2", "multipart", "json"] }
 rusqlite = "0.37"
 rustix = { version = "1", features = ["fs", "process"] }
@@ -299,6 +303,18 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.image-webp]
+opt-level = 3
+
+# The engine of most custom format patterns. Tests build the thousands of
+# patterns of the public guides.
+[profile.dev.package.regex-automata]
+opt-level = 3
+
+[profile.dev.package.regex-syntax]
+opt-level = 3
+
+# What the tests of kownip's own look-around matcher compare it with.
+[profile.dev.package.fancy-regex]
 opt-level = 3
 
 # SQLite runs under almost every test.

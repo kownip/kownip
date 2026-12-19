@@ -15,6 +15,12 @@ import { SideRail, before } from './SideRail'
     here once, so the admin portal (which cannot import the app) shows the same header. */
 export const ShellBar = createContext<{ middle?: ReactNode; actions?: ReactNode }>({})
 
+/** Whether a key press goes into a field with text. Escape there belongs to the field (a settings field puts the saved
+    value back), so it does not leave the page and lose what is typed elsewhere on it. */
+function inTextField(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.isContentEditable || target.matches('textarea, select, input:not([type="checkbox"], [type="radio"], [type="range"], [type="button"])'))
+}
+
 export function Shell(props: ShellProps & { children?: ReactNode }) {
   const bar = useContext(ShellBar)
   const sidebar = useSidebar()
@@ -28,7 +34,7 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
     const exit = props.exit
     const up = props.up
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+      if (event.key !== 'Escape' || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || inTextField(event.target) ||
           document.querySelector('dialog[open], [role="dialog"], [role="menu"]')) return
       event.preventDefault()
       if (up) up()
@@ -87,7 +93,7 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
       {props.phoneBar?.(headerHidden)}
       <main className="canvas" ref={canvas} tabIndex={-1}>
         {/* keyed by route so each page fades in instead of switching abruptly */}
-        <div className="page" key={props.pageKey ? props.pageKey(pathname) : pathname}>
+        <div className="page" data-wide={props.wide || undefined} key={props.pageKey ? props.pageKey(pathname) : pathname}>
           {props.children ?? <Outlet />}
         </div>
       </main>

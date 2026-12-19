@@ -290,12 +290,5 @@ Merged into moss `main` (spec 0.30.0). KOW's Home reads these rows.
 
 ## Worker detail on running tasks (2026-11-09)
 
-The queue page draws the `workers` lane as slot tiles, but `GET /api/v1/admin/queue` names a running task by
-`id`, `job_id`, `kind` and `key` only, so KOW cannot say which worker holds a task, when it started, or what
-it is called. Asked of moss, on each `running_tasks` item:
-
-- `worker`: the worker's index, stable while the task runs, so a tile can be a real worker.
-- `started_at`: when this attempt began, for an elapsed time per task.
-- `label`: the readable name (a path) that `Task` already has, so a row does not show a raw id.
-
-Until then the Running now rows and slot tiles show kind and key, and tasks fill the tiles in list order.
+Done: each `running_tasks` item of `GET /api/v1/admin/queue` has `started_at` and `subject` (what it works on, in words).
+The Activity page does not draw single workers, so the worker's index is not needed.

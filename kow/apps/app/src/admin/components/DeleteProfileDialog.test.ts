@@ -4,7 +4,7 @@ import { inUseText } from './clientWrites'
 
 test('a profile in use lists each use, and an unused one none', () => {
   expect(usesOf({ server_default: true, libraries: 1, movies: 2, series: 0, requests: 1 }))
-    .toEqual(['the server default', '1 library default', '2 films', '1 request'])
+    .toEqual(['the server default', '1 library default', '2 movies', '1 request'])
   expect(usesOf({ server_default: false, libraries: 0, movies: 0, series: 0, requests: 0 })).toEqual([])
 })
 

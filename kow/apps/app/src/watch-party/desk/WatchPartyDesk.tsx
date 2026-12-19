@@ -35,7 +35,7 @@ function Room() {
       {/* The sizes come from the space left under the head (WatchPartyDesk.css): the screen is the widest 16:9 that leaves the
           rail its least width and the queue its height. The rail takes the rest of the width and the full height. */}
       <div className="dk-body">
-        <div className="dk-grid">
+        <div className="dk-layout">
           <div className="dk-screen"><Stage /></div>
           <aside className="dk-rail" data-material="panel" aria-label={settings ? 'Room Settings' : 'People'}>
             {settings ? (

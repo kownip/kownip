@@ -107,7 +107,7 @@ export function refusalFor(error: unknown): Refusal {
     case 'email_taken':
       return { field: 'email', text: 'Another user has that email.' }
     case 'last_admin':
-      return { text: 'This is the only enabled admin. Make someone else an admin first.' }
+      return { text: 'This is the only admin who can sign in. First make another user an admin, or set a password for another admin.' }
     case 'forbidden':
       return { text: 'Only admins can change users.' }
     case 'unauthenticated':

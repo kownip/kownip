@@ -30,6 +30,37 @@ test('every kind of result reads as what the job did', () => {
     .toBe('4 of 4 files removed · 2 titles searched again')
 })
 
+test('the upkeep jobs report what they did, so a kept one never says "Nothing to do"', () => {
+  const read = (kind: Job['kind'], result: object) => resultSummary(job({ kind, result: result as Job['result'] }))
+  expect(read('db.backup', { path: '/data/backups/moss-20261218T030000-daily.db', removed: 1 }))
+    .toBe('Wrote moss-20261218T030000-daily.db · 1 old snapshot deleted')
+  expect(read('db.backup', { path: '/data/backups/moss-1-daily.db', removed: 0 })).toBe('Wrote moss-1-daily.db')
+  expect(read('tasks.prune', { jobs: 3, tasks: 12, log_lines: 840 })).toBe('Deleted 3 jobs · 12 tasks · 840 log lines')
+  expect(read('tasks.prune', { jobs: 0, tasks: 0, log_lines: 0 })).toBe('Nothing to delete')
+  expect(read('metadata.sweep', { refreshed: 4, deleted: 1, failed: 0 })).toBe('4 titles refreshed · 1 title deleted')
+  expect(read('metadata.sweep', { refreshed: 0, deleted: 0, failed: 0 })).toBe('No stored title data was stale')
+  expect(read('logs.purge', { by_age: 100, by_size: 0, issues: 2 })).toBe('100 log lines deleted for age · 2 resolved issues deleted')
+  expect(read('logs.purge', { by_age: 0, by_size: 0, issues: 0 })).toBe('Nothing to delete')
+  expect(read('usenet.layouts', { kept: 5, removed: 1, adopted: 0, waiting: 2, partials: 0, failed: 0 }))
+    .toBe('5 post lists kept · 1 removed · 2 waiting for their library')
+  // A snapshot that was written is never described as "Nothing to do".
+  expect(jobDescription(job({ kind: 'db.backup', result: { path: '/d/b.db', removed: 0 } as Job['result'] }))).toBe('Wrote b.db')
+})
+
+test('the download and request jobs report what they did, and what still waits', () => {
+  const read = (kind: Job['kind'], result: object) => resultSummary(job({ kind, result: result as Job['result'] }))
+  expect(read('downloads.refresh', { checked: 1, imported: 1, failed: 0, lost: 0 })).toBe('1 open download checked · 1 imported')
+  expect(read('downloads.refresh', { checked: 4, imported: 0, failed: 1, lost: 2 })).toBe('4 open downloads checked · 1 failed · 2 gone from their client')
+  expect(read('downloads.held', { grabbed: 1, failed: 1, dropped: 2, waiting: 3 }))
+    .toBe('1 sent to a download client · 1 did not start and will be tried again · 2 no longer needed · 3 still waiting')
+  expect(read('downloads.held', { grabbed: 0, failed: 0, dropped: 0, waiting: 0 })).toBe('No release waits')
+  expect(read('requests.sweep', { searched: 0, grabbed: 0 })).toBe('No wanted request was due for a search')
+  expect(read('requests.sweep', { searched: 1, grabbed: 0 })).toBe('1 request searched again · 0 grabbed')
+  expect(read('title-search', { wanted: 2, searched: 2, grabbed: 0, held: 2, nothing_found: 0, failed: 0, searches: [] })).toBe('2 waiting before the download')
+  expect(read('rss-sync', { indexers: [], new_items: 5, matched: 1, grabbed: 0, held: 1, nothing_accepted: 0, failed: 0 }))
+    .toContain('1 waiting before the download')
+})
+
 test('a job without a result still says something specific', () => {
   expect(jobDescription(job({ kind: 'segments', state: 'completed' })))
     .toBe(`Nothing to do. ${KIND_ABOUT.segments}.`)

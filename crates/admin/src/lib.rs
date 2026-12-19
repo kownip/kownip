@@ -19,6 +19,7 @@ pub mod metricshistory;
 pub mod naming;
 pub mod quality;
 pub mod schedules;
+pub mod services;
 pub mod settings;
 pub mod streams;
 pub mod titles;

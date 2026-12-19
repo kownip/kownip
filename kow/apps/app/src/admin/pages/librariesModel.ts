@@ -49,24 +49,30 @@ export const hms = (d: Date) => `${hm(d)}:${pad(d.getSeconds())}`
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString()
 
-/** "Today 09:04", "Yesterday 22:10", or the date and time for anything older. */
+/** "Today 09:04", "Yesterday 22:10", "Tomorrow 05:02", or the date and time for any other day. */
 export function when(iso: string, now: Date): string {
   const d = new Date(iso)
   if (Number.isNaN(d.getTime())) return iso
-  const yesterday = new Date(now.getTime() - 864e5)
+  const dayFromNow = (n: number) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + n)
   const day = sameDay(d, now)
     ? 'Today'
-    : sameDay(d, yesterday)
+    : sameDay(d, dayFromNow(-1))
       ? 'Yesterday'
-      : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
+      : sameDay(d, dayFromNow(1))
+        ? 'Tomorrow'
+        : `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
   return `${day} ${hm(d)}`
 }
 
-export function duration(startIso: string, endIso: string): string {
-  const s = Math.max(0, Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 1000))
-  const m = Math.floor(s / 60)
-  return m ? `${m} m ${pad(s % 60)} s` : `${s} s`
+/** A time span in its two largest units: "48 s", "3 m 09 s", "1 h 05 m". */
+export function timeSpan(seconds: number): string {
+  const m = Math.floor(seconds / 60)
+  if (m >= 60) return `${Math.floor(m / 60)} h ${pad(m % 60)} m`
+  return m ? `${m} m ${pad(seconds % 60)} s` : `${seconds} s`
 }
+
+export const duration = (startIso: string, endIso: string) =>
+  timeSpan(Math.max(0, Math.round((new Date(endIso).getTime() - new Date(startIso).getTime()) / 1000)))
 
 /** The most recent finished scan for a library: the latest-scan call, else the jobs list. */
 export function lastFinishedScan(libraryId: string, latest: Job | null | undefined, jobs: Job[]): Job | undefined {

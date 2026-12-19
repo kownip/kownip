@@ -18,3 +18,10 @@ export function useMetrics(window: string, step: Step) {
   const refresh = useRefreshInterval()
   return useQuery({ ...metricsQuery(window, step), refetchInterval: refresh })
 }
+
+/** The same history when another part of the page has read it; it never asks the server. `undefined` until then, and when
+    it is more than five minutes older than `since` (a `dataUpdatedAt`): then nothing on the page reads it any more. */
+export function useLoadedMetrics(window: string, step: Step, since: number): MetricsHistory | undefined {
+  const { data, dataUpdatedAt } = useQuery({ ...metricsQuery(window, step), enabled: false })
+  return since - dataUpdatedAt < 300_000 ? data : undefined
+}

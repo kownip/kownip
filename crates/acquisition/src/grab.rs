@@ -80,7 +80,7 @@ pub fn protocol_key(p: Protocol) -> &'static str {
     }
 }
 
-fn protocol_of(key: &str) -> Protocol {
+pub(super) fn protocol_of(key: &str) -> Protocol {
     if key == "torrent" {
         Protocol::Torrent
     } else {
@@ -230,6 +230,9 @@ pub enum GrabError {
         /// The active grab.
         grab_id: String,
     },
+    /// The request it is for was closed (cancelled, say) meanwhile.
+    #[error("grab: the request it is for is closed")]
+    RequestClosed,
     /// The database failed.
     #[error("grab: {0}")]
     Store(String),
@@ -401,10 +404,13 @@ const COLUMNS: &str = "id, client_id, client_name, client_item_id, protocol, ind
      release_title, guid, info_hash, size, quality, target, state, message, created_at, updated_at, \
      request_id, custom_formats, languages, category, info_url";
 
-/// A JSON column of a grab row, read into `T`.
-fn json_column<T: serde::de::DeserializeOwned>(column: &str, text: &str) -> Result<T, db::Error> {
+/// The JSON `text` of `column` (`table.column`), read into `T`.
+pub(super) fn json_column<T: serde::de::DeserializeOwned>(
+    column: &str,
+    text: &str,
+) -> Result<T, db::Error> {
     serde_json::from_str(text).map_err(|e| db::Error::Query {
-        context: format!("read grabs.{column}"),
+        context: format!("read {column}"),
         detail: e.to_string(),
     })
 }
@@ -427,8 +433,8 @@ fn scan(row: &Row) -> Result<GrabRecord, db::Error> {
         info_hash: row.get("info_hash")?,
         size: size.and_then(|s| u64::try_from(s).ok()),
         quality: row.get("quality")?,
-        custom_formats: json_column("custom_formats", &custom_formats)?,
-        languages: json_column("languages", &languages)?,
+        custom_formats: json_column("grabs.custom_formats", &custom_formats)?,
+        languages: json_column("grabs.languages", &languages)?,
         target: target.and_then(|t| serde_json::from_str(&t).ok()),
         state: row.get("state")?,
         message: row.get("message")?,
@@ -1029,7 +1035,9 @@ impl Grabber {
     /// A grab with a target is for a title: the title's tags (none when it
     /// is not in the library yet) must allow the client. A
     /// grab from an indexer whose grab limit is used up, or that said its
-    /// download limit is reached, is refused before anything is fetched.
+    /// download limit is reached, is refused before anything is fetched. A
+    /// grab for a request that is closed by the time the client would get it
+    /// is refused ([`GrabError::RequestClosed`]).
     pub async fn grab(&self, req: &GrabRequest) -> Result<GrabRecord, GrabError> {
         self.grab_as(req, false).await
     }
@@ -1187,6 +1195,18 @@ impl Grabber {
             source,
             info_hash: req.info_hash.clone(),
         };
+        // Last, because the searches and fetches before take long: a request
+        // closed by now starts no download. One closed after this line finds
+        // the download open, and leaves it.
+        if let Some(id) = &request_id {
+            let open = super::requests::RequestStore::new(self.grabs.db().clone())
+                .wants_downloads(id)
+                .await
+                .map_err(|e| GrabError::Store(e.to_string()))?;
+            if !open {
+                return Err(GrabError::RequestClosed);
+            }
+        }
         let item_id = adapter.add(&grab).await.map_err(GrabError::Client)?;
         let info_hash = match req.protocol {
             Protocol::Torrent => Some(item_id.clone()),
@@ -1250,16 +1270,16 @@ static GRAB_LOCKS: KeyLocks = KeyLocks::new();
 
 /// Async locks by key, made on demand and dropped when no one holds or
 /// waits for them.
-struct KeyLocks(std::sync::Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
+pub(super) struct KeyLocks(std::sync::Mutex<Option<HashMap<String, Arc<tokio::sync::Mutex<()>>>>>);
 
 impl KeyLocks {
-    const fn new() -> KeyLocks {
+    pub(super) const fn new() -> KeyLocks {
         KeyLocks(std::sync::Mutex::new(None))
     }
 
     /// Locks every key in `keys` (sorted, so two callers never wait on
     /// each other in a cycle) and holds them until the guards drop.
-    async fn lock(&self, keys: Vec<String>) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+    pub(super) async fn lock(&self, keys: Vec<String>) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
         let locks: Vec<Arc<tokio::sync::Mutex<()>>> = {
             let mut map = self.0.lock().unwrap_or_else(|e| e.into_inner());
             let map = map.get_or_insert_with(HashMap::new);

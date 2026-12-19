@@ -97,3 +97,15 @@ test.each([
   const rail = renderAt('/library')
   expect(pillY(rail)).toBe(y)
 })
+
+test('in a low window a new page brings its link into view', async () => {
+  const seen: (string | null)[] = []
+  HTMLElement.prototype.scrollIntoView = function (this: HTMLElement) { seen.push(this.textContent) }
+  vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+  vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300)
+  try {
+    renderAt('/download')
+    fireEvent.click(screen.getByRole('link', { name: 'Blocklist' }))
+    await waitFor(() => expect(seen.at(-1)).toBe('Blocklist'))
+  } finally { delete (HTMLElement.prototype as Partial<HTMLElement>).scrollIntoView }
+})

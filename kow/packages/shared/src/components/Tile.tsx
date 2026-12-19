@@ -11,11 +11,11 @@ export interface TileProps {
   icon?: ReactNode
 }
 
-/** A small stat tile on the dashboard. */
+/** A small stat tile: one figure with its name and a note. It is only read, so it has the calm `data` surface and no sheen. */
 export function Tile({ label, value, note, tone, icon }: TileProps) {
   const cls = ['kow-tile', tone ? `kow-tile--${tone}` : ''].filter(Boolean).join(' ')
   return (
-    <Surface variant="tile" className={cls} role="group" aria-label={label}>
+    <Surface variant="data" className={cls} role="group" aria-label={label}>
       {icon ? (
         <span className="kow-tile-head">
           <span className="kow-tile-label">{label}</span>

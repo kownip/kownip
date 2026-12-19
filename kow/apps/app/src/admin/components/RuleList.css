@@ -1,0 +1,8 @@
+:where(html[data-app="admin"]) {
+/* The other way to a first item, beside the Add card. */
+.rule-first { display: grid; align-items: center; justify-items: start; list-style: none; }
+/* The table view of Profiles and Formats (RuleList.tsx). The table itself is DataTable's flat one, and it is there only where
+   that is a table (`useWideTable`). */
+/* The name tells the rules apart, and a guide's names differ only at their end: two lines before it is cut. */
+.rule-table tbody td.name .nm { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; overflow-wrap: anywhere; line-height: 20px; }
+}

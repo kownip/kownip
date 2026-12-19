@@ -7,6 +7,8 @@ use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Duration;
 use moss_vodengine::HWSettings;
 
+use super::acquisition;
+
 /// What takes a setting's new value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Target {
@@ -17,6 +19,7 @@ enum Target {
     LinkTtl,
     MetadataProvider,
     RequestApproval,
+    Releases,
     Playback,
     SignIn,
     Server,
@@ -48,6 +51,10 @@ fn target(key: &str) -> Option<Target> {
         "KOWNIP_PLAYBACK_LINK_TTL" => Target::LinkTtl,
         "KOWNIP_METADATA_PROVIDER" => Target::MetadataProvider,
         "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => Target::RequestApproval,
+        acquisition::MINIMUM_AGE
+        | acquisition::RETENTION
+        | acquisition::MAXIMUM_SIZE
+        | moss_acquisition::wanted::RSS_SETTING => Target::Releases,
         "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE"
         | "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE"
         | "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE"
@@ -72,6 +79,8 @@ fn target(key: &str) -> Option<Target> {
         | "KOWNIP_METADATA_CHANGES_SCHEDULE"
         | "KOWNIP_METADATA_SWEEP_SCHEDULE"
         | "KOWNIP_JOBS_PRUNE_SCHEDULE"
+        | "KOWNIP_JOBS_SNAPSHOT_SCHEDULE"
+        | "KOWNIP_SEGMENTS_SCHEDULE"
         | "KOWNIP_METADATA_TMDB_RATE"
         | "KOWNIP_METADATA_TMDB_BURST"
         | "KOWNIP_METADATA_TMDB_TASK_SHARE" => Target::Task,
@@ -125,6 +134,8 @@ pub(super) trait Components: Send + Sync {
     fn set_server_setting(&self, key: &str, value: &SettingValue);
     /// `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`.
     fn set_requests_need_approval(&self, on: bool);
+    /// A limit every release must pass, or the RSS sync's interval.
+    fn set_release_setting(&self, key: &str, value: i64);
     /// A sign-in setting: `KOWNIP_SERVER_PUBLIC_URL`, `KOWNIP_ACCOUNTS_SIGNIN_METHODS`
     /// or `KOWNIP_SIGNIN_ARTWORK`.
     fn set_signin_setting(&self, key: &str, value: &SettingValue);
@@ -181,6 +192,7 @@ impl<C: Components> Applier for LiveSettings<C> {
                 }
                 Target::MetadataProvider => to.set_metadata_provider(text),
                 Target::RequestApproval => to.set_requests_need_approval(text == "true"),
+                Target::Releases => to.set_release_setting(key, value.integer()),
                 Target::Playback => to.set_playback_setting(key, value),
                 Target::SignIn => to.set_signin_setting(key, value),
                 Target::Server => to.set_server_setting(key, value),

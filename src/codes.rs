@@ -26,7 +26,7 @@ moss_platform::error_codes! {
     DEVICE_SIGN_IN_PENDING = "device_sign_in_pending", CONFLICT, "Nobody approved the device sign-in yet; poll again.";
     ISSUER_HAS_LINKS = "issuer_has_links", CONFLICT, "People have linked accounts from the issuer, so it cannot change; add a new provider instead.";
     ISSUER_TAKEN = "issuer_taken", CONFLICT, "Another sign-in provider uses the issuer.";
-    LAST_SIGN_IN_METHOD = "last_sign_in_method", CONFLICT, "The change would leave the account with no way to sign in.";
+    LAST_SIGN_IN_METHOD = "last_sign_in_method", CONFLICT, "The change would leave the account, or every administrator, with no way to sign in.";
     OIDC_UNAVAILABLE = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";
     PASSKEY_EXISTS = "passkey_exists", CONFLICT, "The passkey is already registered.";
     PASSKEYS_UNAVAILABLE = "passkeys_unavailable", CONFLICT, "Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.";

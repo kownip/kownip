@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::naming::Store as NamingStore;
-use crate::quality::Store as QualityStore;
+use crate::quality::{original_language, scoring, Store as QualityStore};
 use moss_catalog::VIDEO_EXTENSIONS;
 use moss_release::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
 use moss_release::{parse, Episodes, Protocol};
@@ -991,6 +991,7 @@ impl Importer {
         let store = |e: moss_platform::db::Error| ImportError::Store(e.to_string());
         let mut known: Option<Row> = None;
         let mut profile_id: Option<String> = None;
+        let mut language: Option<String> = None;
         let mut mark_title: Option<String> = None;
         if let Some(db) = &self.marks {
             if let Some(grab) = grab_id {
@@ -1039,9 +1040,9 @@ impl Importer {
                 let kind: String = row.get("owner_kind").map_err(store)?;
                 let owner: String = row.get("owner_id").map_err(store)?;
                 let sql = if kind == "movie" {
-                    "SELECT profile_id FROM movies WHERE id = ?"
+                    "SELECT profile_id, original_language FROM movies WHERE id = ?"
                 } else {
-                    "SELECT s.profile_id FROM episodes e JOIN series s ON s.id = e.series_id \
+                    "SELECT s.profile_id, s.original_language FROM episodes e JOIN series s ON s.id = e.series_id \
                      WHERE e.id = ?"
                 };
                 if let Some(r) = db
@@ -1052,6 +1053,7 @@ impl Importer {
                     .map_err(store)?
                 {
                     profile_id = r.get("profile_id").map_err(store)?;
+                    language = r.get("original_language").map_err(store)?;
                 }
             }
         }
@@ -1084,11 +1086,11 @@ impl Importer {
         };
         let formats = self
             .quality
-            .list_formats()
+            .formats()
             .await
             .map_err(|e| ImportError::Store(e.to_string()))?;
-        let formats =
-            moss_release::FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
+        let language = language.as_deref().and_then(original_language);
+        let formats = formats.compiled.for_title(language.as_deref());
         let (old_title, old_quality) = match &known {
             Some(row) => (
                 row.get::<Option<String>>("release_title").map_err(store)?,
@@ -1096,23 +1098,27 @@ impl Importer {
             ),
             None => (mark_title, None),
         };
-        let old = super::titles::held_of(
-            &profile,
-            &formats,
-            rel,
-            old_title.as_deref(),
-            old_quality.as_deref(),
-        );
-        let new = super::titles::held_of(&profile, &formats, rel, Some(release_title), None);
-        let key = |h: &moss_release::Held| {
-            (
-                profile.rank(h.quality),
-                h.revision.real,
-                h.revision.version,
-                h.format_score,
-            )
-        };
-        Ok(key(&new) >= key(&old))
+        let (rel, release_title) = (rel.to_string(), release_title.to_string());
+        Ok(scoring(move || {
+            let old = super::titles::held_of(
+                &profile,
+                &formats,
+                &rel,
+                old_title.as_deref(),
+                old_quality.as_deref(),
+            );
+            let new = super::titles::held_of(&profile, &formats, &rel, Some(&release_title), None);
+            let key = |h: &moss_release::Held| {
+                (
+                    profile.rank(h.quality),
+                    h.revision.real,
+                    h.revision.version,
+                    h.format_score,
+                )
+            };
+            key(&new) >= key(&old)
+        })
+        .await)
     }
 
     /// Imports the download at `local_path` (a file or folder as moss sees

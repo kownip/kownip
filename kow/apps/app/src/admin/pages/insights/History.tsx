@@ -29,8 +29,8 @@ const RESULT_LABEL: Record<Result, string> = { started: 'Sent media', failed: 'N
 
 const isResult = (v: string | null): v is Result => v === 'started' || v === 'failed'
 
-/** The play history: one row per playback session that started in the range, newest first, the page of sessions moss
-    sends with its cursor. It has the Insights range controls and filters, and a title or a person in a row opens
+/** The play history: one row per playback session that started in the range, newest first, a page at a
+    time. It has the Insights range controls and filters, and a title or a person in a row opens
     their sheet. The view lives in the address, like Insights: `?range=…&user=…&library=…&method=transcode&result=failed
     &client=Apple%20TV&title_kind=movie&title_id=…`. */
 export function History() {
@@ -53,13 +53,7 @@ export function History() {
     ...(narrowed ? { title_kind: narrowed.kind, title_id: narrowed.id } : {}),
   }
 
-  // The cursor of each page after the first. A new filter starts again at page 1.
-  const key = JSON.stringify(query)
-  const [trailed, setTrailed] = useState<{ key: string; trail: string[] }>({ key, trail: [] })
-  const trail = trailed.key === key ? trailed.trail : []
-  const go = (next: string[]) => setTrailed({ key, trail: next })
-
-  const history = useInsightsHistory(query, trail.at(-1), HISTORY_PAGE_SIZE)
+  const { query: history, page, pages, go } = useInsightsHistory(query, HISTORY_PAGE_SIZE)
   const clients = useInsightsDevices(filters).data?.clients ?? []
   const { refresh, fetching } = useRefreshInsights()
   const [refreshing, setRefreshing] = useState(false)
@@ -157,17 +151,18 @@ export function History() {
                 >
                   {data.items.length === 0 ? (
                     <CardEmpty>
-                      {trail.length > 0 ? 'This page has no sessions.' : filtered ? 'No session in this range matches the filters.' : 'No playback session started in this range.'}
+                      {filtered ? 'No session in this range matches the filters.' : 'No playback session started in this range.'}
                     </CardEmpty>
                   ) : (
                     <>
-                      <p className="ins-count" role="status">{`${plural(data.items.length, 'session', 'sessions')} on this page`}</p>
+                      <p className="ins-count" role="status">{plural(data.total, 'session', 'sessions')}</p>
                       <DataTable
                         className="ins-table ins-sessions dt-flat"
                         label="Playback sessions, newest first"
                         rows={data.items}
                         columns={columns}
                         rowKey={(s) => s.session_id}
+                        serverPage={data.page}
                         prefs={prefs}
                         fit
                       />
@@ -175,12 +170,10 @@ export function History() {
                   )}
                   <Pagination
                     label="History pages"
-                    page={trail.length + 1}
-                    hasPrev={trail.length > 0}
-                    hasNext={data.next_cursor !== null}
+                    page={page}
+                    pages={pages}
                     busy={history.isPlaceholderData}
-                    onPrev={() => go(trail.slice(0, -1))}
-                    onNext={() => data.next_cursor !== null && go([...trail, data.next_cursor])}
+                    onPage={go}
                   />
                 </Card>
               )}

@@ -14,8 +14,10 @@ async fn open(
 ) -> (SignIn, tempfile::TempDir, dbtest::TestDb) {
     let dir = tempfile::tempdir().expect("tempdir");
     let db = dbtest::open_test_db().await;
+    let users = users::Service::new(users::Store::new(db.db().clone()));
     let sign_in = SignIn::open(
         db.db().clone(),
+        &users,
         dir.path(),
         public_url,
         if passkeys_on {

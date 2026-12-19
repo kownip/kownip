@@ -10,11 +10,9 @@
 /* The footer's buttons are the buttons of the section that shows: they come in through a portal, so the slot takes no box. */
 .dlr-set-footer { display: contents; }
 .dlr-set-loading { display: grid; gap: var(--gap); padding: var(--gap) 0; }
-/* The groups of a section stand apart. */
-.dlr-settings .mform-panel .mform-group + .mform-group { margin-top: var(--space-md); }
 
 /* The accounts: a row each, then the row that adds one. */
-.dlr-set-list { display: grid; gap: var(--space-2xs); margin: 0; padding: 0; list-style: none; }
+.dlr-set-list { display: grid; gap: var(--gap); margin: 0; padding: 0; list-style: none; }
 .dlr-set-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--space-md); padding: 8px 12px 8px 4px; border-radius: var(--radius-nested); }
 .dlr-set-row[data-state="error"] { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--pill-negative-ink) 45%, var(--surface-line)); }
 .dlr-set-row[data-state="disabled"] .dlr-set-name { color: var(--muted); }
@@ -37,13 +35,6 @@
   .dlr-set-row > .btn { justify-self: start; margin-left: 12px; }
 }
 
-/* The form of one account: a way back, and what it is. */
-.dlr-set-back { display: flex; align-items: center; gap: var(--space-md); }
-/* The crumb and the title share a size, so their words sit on one baseline. */
-.dlr-set-back .btn.text { gap: 6px; margin-left: -8px; font-size: var(--fs-md); text-decoration: none; }
-.dlr-set-back .btn.text:hover { text-decoration: none; color: var(--text); }
-.dlr-set-back svg { width: 16px; height: 16px; }
-.dlr-set-title { margin: 0; min-width: 0; overflow-wrap: anywhere; font-size: var(--fs-md); font-weight: 500; }
 /* On a phone, Remove sits under the fields, apart from them. */
 .dlr-set-remove { margin-top: var(--space-lg); padding-top: var(--space-md); border-top: 1px solid var(--surface-faint); }
 }

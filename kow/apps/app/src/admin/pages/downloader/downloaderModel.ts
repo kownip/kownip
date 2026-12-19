@@ -61,6 +61,27 @@ export function leftText(u: Pick<UsenetSnapshot, 'remaining_bytes' | 'eta_second
 /** The working folder cannot hold what is left to download. */
 export const lowOnSpace = (u: Pick<UsenetSnapshot, 'free_bytes' | 'remaining_bytes'>) => u.free_bytes != null && u.free_bytes < u.remaining_bytes
 
+// --- the speed -----------------------------------------------------------------
+
+/** How many seconds one point of the speed chart covers. */
+const POINT_SECONDS = 5
+
+/** `4:30`. */
+const minutesSeconds = (s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
+
+/** The second-by-second history (oldest first) as points of 5 seconds, each the mean of its seconds, named by how long
+    ago it ended. */
+export function speedPoints(history: readonly number[]): { ago: number; label: string; long: string; rate: number }[] {
+  const points = []
+  for (let end = history.length; end > 0; end -= POINT_SECONDS) {
+    const seconds = history.slice(Math.max(0, end - POINT_SECONDS), end)
+    const ago = history.length - end
+    const label = ago === 0 ? 'Now' : `-${minutesSeconds(ago)}`
+    points.push({ ago, label, long: ago === 0 ? 'Now' : `${minutesSeconds(ago)} ago`, rate: seconds.reduce((sum, n) => sum + n, 0) / seconds.length })
+  }
+  return points.reverse()
+}
+
 // --- the queue -----------------------------------------------------------------
 
 /** The percent of a job's bytes that are on disk, or null while its size is not known. */
@@ -182,6 +203,13 @@ export function sharedAccountHint(uses: { name: string; connections: number }[])
 export const count = (n: number) => n.toLocaleString('en-GB')
 
 // --- the torrents ----------------------------------------------------------------
+
+/** `12 torrents · 2 downloading · 9 seeding`: the states that hold none are left out. */
+export function torrentsText(torrents: readonly Pick<TorrentJob, 'state'>[]): string {
+  const by = (state: TorrentJob['state']) => torrents.filter((t) => t.state === state).length
+  const part = (n: number, word: string) => (n > 0 ? `${count(n)} ${word}` : '')
+  return [`${count(torrents.length)} ${torrents.length === 1 ? 'torrent' : 'torrents'}`, part(by('downloading'), 'downloading'), part(by('seeding'), 'seeding')].filter(Boolean).join(' · ')
+}
 
 export function torrentWord(state: TorrentJob['state']): { word: string; tone: StatusTone } {
   switch (state) {

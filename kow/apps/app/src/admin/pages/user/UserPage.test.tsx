@@ -62,7 +62,7 @@ beforeEach(() => {
     if (path === '/api/v1/libraries') return json(200, { items: ['movies', 'shows', 'a', 'b', 'c', 'd', 'e'].map((id) => ({ id, name: `Lib ${id}`, kind: 'movies', root_path: `/m/${id}` })) })
     if (path === '/api/v1/admin/streams') return json(200, streams)
     if (path === '/api/v1/requests') return json(200, { items: [], total: u.searchParams.get('state') ? 2 : 7 })
-    if (path === '/api/v1/admin/insights/history') return json(200, { range, items: history, next_cursor: null })
+    if (path === '/api/v1/admin/insights/history') return json(200, { range, items: history, next_cursor: null, total: history.length })
     if (path.startsWith('/api/v1/admin/insights/people/')) return json(200, { range, user: { id: 'u', name: 'u', live: false }, summary: { plays: 7, watch_ms: 180_000, completed: 1, completed_pct: 14, direct_pct: 50, sessions: 7, titles: 3, last_seen_at: null }, series: [], top_titles: [], clients: [] })
     const route = path.match(/^\/api\/v1\/admin\/users\/([^/]+)(\/[a-z-]+)?$/)
     if (route) {

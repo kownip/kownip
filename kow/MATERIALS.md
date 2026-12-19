@@ -21,6 +21,7 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 | `control` | glass | `Tabs` (the capsule), the title page's download progress button (`.acq-pbtn`). Its lit states — the tab and side rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
 | `panel` | content | `Surface` panel, `Panel`. Not lit: the sheen is for the controls inside it |
 | `tile` | content | `Surface` tile, `Tile` |
+| `data` | content | What holds figures and charts: the shared stat `Tile`, the cards of Insights, the Dashboard's widgets. Nearly opaque, one hairline, no lit edge and no sheen, so numbers and chart colours look the same over every backdrop |
 | `pending` | content | `Surface` pending (the dashboard's "Not available yet" section) |
 | `well` | content | Nested rows: list-page stats, failed-file and job lists, `.nest` lists, the title page's download card (`.acq-card`) |
 | `edge` | none | A control that sits on a glass surface and must not add glass of its own: the chevron that unfolds the Metadata Server row, and the `Switch` track. No fill, blur, line or shadow, so it takes no theme tokens; only the lit edge from the sheen |
@@ -66,7 +67,7 @@ Every role defines all eight. Content roles set `blur` to `none`, so the contrac
 The eight properties are colours and lengths, not a box model, so the recipe paints them in three
 shapes, one per layer: chrome draws a real 1px border and an inset top hairline over its drop
 shadow; `panel` and `tile` draw the line as an inset ring and the edge as the `::before` hairline
-that fades at the corners (a border would take 2px of layout); `pending` is dashed and `well` has no
+that fades at the corners (a border would take 2px of layout); `data` draws only the ring; `pending` is dashed and `well` has no
 line. A role whose `base` is `transparent` paints the fill alone, and one whose `edge` or `shadow`
 is `transparent`/`none` does not paint that layer.
 
@@ -91,7 +92,7 @@ the recipe.
 ```
 
 `Glass` takes a `role` (`GLASS_ROLES`); `Surface` takes a `variant` (`CONTENT_ROLES`: `panel`,
-`tile`, `pending`, `well`) so its existing call sites keep their props. Both keep their
+`tile`, `data`, `pending`, `well`) so its existing call sites keep their props. Both keep their
 `kow-glass`/`kow-surface` class names for the box and the ink. `GLASS_ROLES` and `CONTENT_ROLES`
 together are `MATERIAL_ROLES`, in this file's order; a test checks the split.
 
@@ -128,7 +129,7 @@ A theme is token values only. It does not target components.
 
 ## Sheen
 
-The lit edges of every chrome and content role except tip, pending, well and panel (and `edge`, which is only a lit edge) brighten near the
+The lit edges of every chrome and content role except tip, data, pending, well and panel (and `edge`, which is only a lit edge) brighten near the
 pointer, as if a light followed it. It is part of the recipe: `materials.css` paints a masked 1px ring on `::after`
 from `--sheen-rim` and `--sheen-radius` (tokens in `kow.css`), and `materials/sheen.ts`'s `installSheen()`,
 called once from each app's `main.tsx`, writes `--sheen-x`, `--sheen-y` and `--sheen-o` on each lit element. It

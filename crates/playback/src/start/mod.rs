@@ -55,6 +55,8 @@ pub struct ItemFiles {
 pub struct ItemInfo {
     /// The item's title.
     pub title: String,
+    /// The series' id, for episodes.
+    pub series_id: String,
     /// The series title, for episodes.
     pub series_title: String,
     /// The season number.
@@ -133,6 +135,7 @@ impl Items for moss_catalog::Store {
             files,
             info: ItemInfo {
                 title: episode.title,
+                series_id: episode.series_id,
                 series_title: series.title,
                 season: season.number,
                 episode: episode.number,
@@ -178,6 +181,7 @@ impl Items for moss_catalog::Store {
             files,
             info: ItemInfo {
                 title: episode.title,
+                series_id: episode.series_id,
                 series_title: series.title,
                 season: season.number,
                 episode: episode.number,

@@ -1,4 +1,7 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useMemo, useState, type RefObject } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { getConfig, imageWidthFor, posterSrc } from '@kow/shared'
+import { episodeQuery, filesQuery, titleQuery } from '../../queries/titles'
 import { isStreamSubtitle, streamTrackIndex } from '../subtitles/streamTrack'
 import { CONTROLS_SCALE } from './constants'
 
@@ -113,18 +116,46 @@ export function enterFullscreen(root: HTMLElement | null, video: HTMLVideoElemen
   if (v && typeof v.webkitEnterFullscreen === 'function') v.webkitEnterFullscreen()
 }
 
-/** Names what plays to the system: the media session (lock screen, media keys, Now Playing) and the page's title. Safari
-    puts these on an AirPlay screen; without them it shows the app's name. The page's title comes back when the player closes. */
-export function useNowPlaying(title: string, sub: string) {
+/** The pictures of item `id` for the system's Now Playing, best first: an episode's still and then its show's backdrop and
+    poster; a film's backdrop and then its poster. Empty until the item has loaded. The queries are the player's own. */
+export function useNowPlayingArt(id: string): string[] {
+  const files = useQuery(filesQuery(id))
+  const kind = files.data?.kind
+  const episode = useQuery({ ...episodeQuery(kind === 'episode' ? id : undefined), retry: false })
+  const movie = useQuery({ ...titleQuery(id), enabled: kind === 'movie', retry: false })
+  return useMemo(() => {
+    const base = getConfig().apiBase
+    const width = imageWidthFor(480) // about the widest the system draws it (the AirPlay picker, the lock screen)
+    const pics = (urls: (string | undefined)[]) => urls.map((u) => posterSrc(u, base, width)).filter((u): u is string => !!u)
+    const e = episode.data
+    if (kind === 'episode' && e) {
+      const series = `/images/series/${encodeURIComponent(e.series_id)}`
+      return pics([e.still_url ?? e.thumb_url, `${series}/backdrop`, `${series}/poster`])
+    }
+    const m = movie.data?.kind === 'movie' ? movie.data.movie : undefined
+    if (kind === 'movie' && m) return pics([m.backdrop_url, m.poster_url])
+    return []
+  }, [kind, episode.data, movie.data])
+}
+
+/** Names what plays to the system: the media session (lock screen, media keys, Now Playing, the AirPlay picker) and the
+    page's title. Safari puts these on an AirPlay screen; without them it shows the app's name. `art` is the pictures of
+    what plays, best first (an episode's still, a film's backdrop): without them the AirPlay picker shows the site's icon.
+    The page's title comes back when the player closes. */
+export function useNowPlaying(title: string, sub: string, art: string[] = []) {
   useEffect(() => {
     if (!title) return
     const before = document.title
     document.title = sub ? `${title} · ${sub}` : title
-    const session = 'mediaSession' in navigator && typeof MediaMetadata !== 'undefined' ? navigator.mediaSession : undefined
-    if (session) session.metadata = new MediaMetadata({ title, artist: sub })
-    return () => {
-      document.title = before
-      if (session) session.metadata = null
-    }
+    return () => { document.title = before }
   }, [title, sub])
+  const artKey = art.join('\n')
+  useEffect(() => {
+    if (!title) return
+    const session = 'mediaSession' in navigator && typeof MediaMetadata !== 'undefined' ? navigator.mediaSession : undefined
+    if (!session) return
+    const artwork = artKey ? artKey.split('\n').map((src) => ({ src })) : []
+    session.metadata = new MediaMetadata({ title, artist: sub, artwork })
+    return () => { session.metadata = null }
+  }, [title, sub, artKey])
 }

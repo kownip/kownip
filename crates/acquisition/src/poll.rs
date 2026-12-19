@@ -90,6 +90,19 @@ pub struct PollReport {
     pub client_errors: Vec<String>,
 }
 
+/// The result of a [`REFRESH`] job.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
+pub struct RefreshResult {
+    /// Open downloads looked at.
+    pub checked: usize,
+    /// Downloads imported into a library.
+    pub imported: usize,
+    /// Downloads that failed.
+    pub failed: usize,
+    /// Downloads their client no longer has.
+    pub lost: usize,
+}
+
 /// What follows an administrator's remove of a grab (Sonarr's "Blocklist
 /// Release" choice).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +251,13 @@ impl Poller {
     /// client could not be read.
     async fn refresh(&self, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
         let r = self.poll_once().await;
+        let result = RefreshResult {
+            checked: r.checked,
+            imported: r.imported,
+            failed: r.failed,
+            lost: r.lost,
+        };
+        rt.set_result(|_| tasks::to_raw(&result)).await;
         if r.imported + r.failed + r.lost > 0 {
             rt.log(
                 Level::Info,

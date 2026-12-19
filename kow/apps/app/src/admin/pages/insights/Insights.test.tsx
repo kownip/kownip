@@ -314,6 +314,8 @@ test('the library tab shows growth, coverage, the newest unplayed titles and gen
 
 test('a card with a pin button goes to the dashboard and comes off it, and the pin is kept in this browser', async () => {
   localStorage.removeItem('kow.admin.dashboard.pins')
+  localStorage.removeItem('kow.admin.dashboard.layout')
+  const saved = () => JSON.parse(localStorage.getItem('kow.admin.dashboard.layout') ?? '[]') as { id: string; size: string }[]
   stub({ '/api/v1/admin/insights/playback': () => json(playback()) })
   renderAt('/insights?tab=playback')
   const pin = await screen.findByRole('button', { name: 'Pin Viewing time to the dashboard' })
@@ -322,10 +324,10 @@ test('a card with a pin button goes to the dashboard and comes off it, and the p
   expect(screen.queryByRole('button', { name: /Pin Active people/ })).not.toBeInTheDocument()
   fireEvent.click(pin)
   expect(pin).toHaveAttribute('aria-pressed', 'true')
-  expect(JSON.parse(localStorage.getItem('kow.admin.dashboard.pins') ?? '[]')).toEqual(['viewing-time'])
+  expect(saved()).toContainEqual({ id: 'viewing-time', size: 'large' })
   fireEvent.click(pin)
   expect(pin).toHaveAttribute('aria-pressed', 'false')
-  expect(JSON.parse(localStorage.getItem('kow.admin.dashboard.pins') ?? '[]')).toEqual([])
+  expect(saved().map((w) => w.id)).not.toContain('viewing-time')
 })
 
 test('the devices tab splits sessions in three ways, by client and by version, with reasons, resolutions and codecs', async () => {

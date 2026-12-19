@@ -48,8 +48,8 @@ function PinButton({ id }: { id: PinId }) {
 export function Card({ title, about, actions, pin, children }: { title: string; about?: ReactNode; actions?: ReactNode; pin?: PinId; children: ReactNode }) {
   const id = useId()
   return (
-    <Surface as="section" variant="panel" className="ins-card" aria-labelledby={id}>
-      <div className="ins-card-head">
+    <Surface as="section" variant="data" className="ins-card" aria-labelledby={id}>
+      <div className="ins-card-head" data-pin-only={(pin && !actions) || undefined}>
         <div className="ins-card-text">
           <h2 id={id}>{title}</h2>
           {about && <p>{about}</p>}
@@ -63,6 +63,16 @@ export function Card({ title, about, actions, pin, children }: { title: string; 
       </div>
       {children}
     </Surface>
+  )
+}
+
+/** One of two lists in a card, under its own small heading, so the lists do not read as one. */
+export function CardPart({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div className="ins-part">
+      <h3>{title}</h3>
+      {children}
+    </div>
   )
 }
 
@@ -161,7 +171,7 @@ export function HistoryNotes({ range, all }: { range: InsightsRange; all: boolea
 /** A card while its figures are on the way: a title line, a description line and the chart's box, in flat bars. */
 function CardSkeleton() {
   return (
-    <Surface as="div" variant="panel" className="ins-card" aria-hidden="true">
+    <Surface as="div" variant="data" className="ins-card" aria-hidden="true">
       <div className="ins-card-text">
         <SkeletonBar className="ins-sk-title" />
         <SkeletonBar className="ins-sk-line" />

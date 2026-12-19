@@ -2,6 +2,7 @@ import type { ReactNode } from 'react'
 import { Avatar, BrandMark, Pill, SeriesIcon } from '@kow/shared'
 import type { InsightsHistoryItem } from '../../api/queries/insights'
 import type { DataTableColumn } from '../../components/DataTable'
+import { PersonAvatarLink } from '../../components/PersonTitleLinks'
 import { AppLink } from '../../router'
 import { clientBrand, clientLines } from './clientBrand'
 import { PersonLink } from './detailContext'
@@ -33,10 +34,10 @@ export function Lines({ main, sub, mainTitle, subTitle, numeric = false }: {
 }
 
 /** A person: their initials on a small disc, then the name (a link, when the page gives one). */
-export function PersonCell({ name, children }: { name: string; children?: ReactNode }) {
+export function PersonCell({ name, userId, children }: { name: string; userId?: string; children?: ReactNode }) {
   return (
     <span className="ins-person-cell">
-      <Avatar name={name} />
+      {userId ? <PersonAvatarLink user={{ id: userId, name }} /> : <Avatar name={name} />}
       <span className="ins-person-name" title={name}>{children ?? name}</span>
     </span>
   )
@@ -127,7 +128,7 @@ export function historyColumns({ tz, now, person }: { tz: string; now: Date; per
   return [
     {
       id: 'person', header: 'Person', hideable: false, label: false, minWidth: 120, defaultWidth: 150,
-      render: (s) => <PersonCell name={s.user_name}><PersonLink userId={s.user_id}>{s.user_name}</PersonLink></PersonCell>,
+      render: (s) => <PersonCell name={s.user_name} userId={s.user_id}><PersonLink userId={s.user_id}>{s.user_name}</PersonLink></PersonCell>,
     },
     ...columns,
   ]

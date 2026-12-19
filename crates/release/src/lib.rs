@@ -17,9 +17,13 @@
 
 pub mod naming;
 
+mod around;
 mod decision;
+pub mod delay;
 mod episode;
+mod expression;
 mod format;
+mod language;
 mod numbering;
 mod profile;
 mod quality;
@@ -45,12 +49,16 @@ mod profile_tests;
 mod tests;
 
 pub use decision::{
-    decide, score_of, Blocked, Context, Decision, Protocol, Rejection, RejectionCode, Release,
+    decide, score_of, Blocked, Context, Decision, Protocol, Protocols, Rejection, RejectionCode,
+    Release, ReleaseLimits,
 };
+pub use delay::DelayProfile;
+pub use expression::MAX_PATTERN;
 pub use format::{
-    total_score, Candidate, Compiled, Condition, CustomFormat, FormatError, FormatScore, FormatSet,
-    Kind, ReleaseType, MAX_CONDITIONS, MAX_CONDITION_NAME, MAX_PATTERN, MAX_SCORE,
+    total_score, Candidate, Compiled, CompiledFormats, Condition, CustomFormat, FormatError,
+    FormatScore, FormatSet, Kind, ReleaseType, MAX_CONDITIONS, MAX_CONDITION_NAME, MAX_SCORE,
 };
+pub use language::{languages_of, ORIGINAL};
 pub use numbering::{resolve, Guide, GuideEpisode, Missing, Resolution, Resolved, SceneRule};
 pub use profile::{FormatScores, Item, Profile, ProfileError, QualitySize};
 pub use quality::{Modifier, Quality, Source};
@@ -166,6 +174,9 @@ pub struct Parsed {
     pub service: Option<&'static str>,
     /// Audio languages named in the name. Empty when none is named.
     pub languages: Vec<&'static str>,
+    /// The name says that the original language of the title is there too
+    /// (`original`, and `DL` or `ML` in a German release).
+    pub original_language: bool,
     /// `MULTi`: several audio languages.
     pub multi: bool,
     /// `Dual-Audio`: two audio languages.
@@ -936,7 +947,14 @@ fn parse_one(name: &str) -> Parsed {
                 Slot::Word(w)
                     if matches!(
                         w.tag,
-                        Tag::Edition | Tag::Language(_) | Tag::Other | Tag::Multi | Tag::Dual
+                        Tag::Edition
+                            | Tag::Language(_)
+                            | Tag::Original
+                            | Tag::GermanDual
+                            | Tag::GermanMulti
+                            | Tag::Other
+                            | Tag::Multi
+                            | Tag::Dual
                     ) => {}
                 Slot::Cont | Slot::Plain => {}
                 _ => break,
@@ -1117,6 +1135,14 @@ fn parse_one(name: &str) -> Parsed {
         && p.episodes.episodes.is_empty()
         && p.episodes.absolute.is_empty()
         && p.episodes.air_date.is_none();
+    // `German.DL` and `German.ML` are the words of German groups for a
+    // release that has more than the German audio.
+    if p.languages == ["German"] {
+        p.original_language |= ev.german_dual || ev.german_multi;
+        if ev.german_multi {
+            p.languages.push("English");
+        }
+    }
     if !editions.is_empty() {
         let joined = editions.join(" ").replace(['.', '_'], " ");
         p.edition = Some(joined);
@@ -1237,6 +1263,9 @@ fn apply<'a>(
             p.service.get_or_insert(sv);
         }
         Tag::Language(l) => push_unique(&mut p.languages, l),
+        Tag::Original => p.original_language = true,
+        Tag::GermanDual => ev.german_dual = true,
+        Tag::GermanMulti => ev.german_multi = true,
         Tag::Multi => p.multi = true,
         Tag::Dual => p.dual = true,
         Tag::Edition => editions.push(text),

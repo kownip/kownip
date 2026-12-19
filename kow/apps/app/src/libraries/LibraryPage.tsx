@@ -3,6 +3,7 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, scrollBehavior, useAcquisition, type MenuEntry, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
+import { SIZE_SCALE, cardCssWidth, useCardSize, useWindowCardScale } from '../cardSize'
 import { allTitlesQuery, libraryCollectionsQuery, libraryGenresQuery, type TitleSort } from '../queries/libraries'
 import { titleQuery } from '../queries/titles'
 import { useTitleMore } from '../title/titleMore'
@@ -30,9 +31,10 @@ const hueOf = (text: string) => [...text].reduce((h, ch) => (h * 31 + ch.charCod
 const tint = (text: string, shift = 0) => ({ '--h': (hueOf(text) + shift) % 360 }) as CSSProperties
 const letterOf = (title: string) => (/[a-z]/i.test(title.charAt(0)) ? title.charAt(0).toUpperCase() : '#')
 
-/** A title as a poster card that opens its page. Styled like a home poster; without art it is a tint with the title. */
-function TitleCard({ t }: { t: Title }) {
-  const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase, imageWidthFor(220)) : undefined
+/** A title as a poster card that opens its page. Styled like a home poster; without art it is a tint with the title.
+    `width` is how wide the poster is drawn, in CSS pixels. */
+function TitleCard({ t, width }: { t: Title; width: number }) {
+  const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase, imageWidthFor(width)) : undefined
   const style = art ? { backgroundImage: `url("${art}")`, backgroundSize: 'cover' } : undefined
   // The full title loads when the pointer or focus reaches the card, so its ⋯ menu is complete by the time it opens.
   const [wanted, setWanted] = useState(false)
@@ -103,6 +105,8 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
   const [find, setFind] = useState('')
   const phone = usePhoneLayout()
   const [sheet, setSheet] = useState(false)
+  const size = useCardSize()
+  const posterWidth = cardCssWidth(size, false, phone, useWindowCardScale())
   const requested = useAcquisition()
   const query = useInfiniteQuery(allTitlesQuery({ id: lib.id, sort, genre, collection, requested }))
   const loaded = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
@@ -153,7 +157,7 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
         : shown.length === 0 ? <p className="lp-note">No titles match.</p>
         : (
           <div className="lp-layout" data-rail-entry>
-            <div className="lp-grid">{shown.map((t) => <TitleCard key={t.id} t={t} />)}</div>
+            <div className="lp-grid" style={{ '--cs': SIZE_SCALE[size] } as CSSProperties}>{shown.map((t) => <TitleCard key={t.id} t={t} width={posterWidth} />)}</div>
             {sort === 'title' && !phone && (
               <div className="lp-az" role="group" aria-label="Jump to letter">
                 {['#', ...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].map((c) => <button key={c} type="button" disabled={!letters.has(c)} aria-label={`Jump to ${c}`} onClick={() => jump(c)}>{c}</button>)}

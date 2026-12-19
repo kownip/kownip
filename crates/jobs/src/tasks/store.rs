@@ -205,6 +205,34 @@ impl Store {
             .map_err(|e| Error::Message(format!("tasks: latest job: {e}")))
     }
 
+    /// The jobs of `ids` that exist, by id.
+    pub async fn jobs_by_id(
+        &self,
+        ids: &std::collections::BTreeSet<String>,
+    ) -> Result<std::collections::BTreeMap<String, Job>> {
+        if ids.is_empty() {
+            return Ok(std::collections::BTreeMap::new());
+        }
+        let mut built = self.db.query(&format!(
+            "SELECT {JOB_COLS} FROM jobs WHERE id IN ({})",
+            placeholders(ids.len())
+        ));
+        for id in ids {
+            built = built.bind(id.as_str());
+        }
+        let rows = built
+            .fetch_all(self.db())
+            .await
+            .map_err(|e| Error::Message(format!("tasks: jobs by id: {e}")))?;
+        rows.iter()
+            .map(|row| {
+                let job =
+                    scan_job(row).map_err(|e| Error::Message(format!("tasks: scan job: {e}")))?;
+                Ok((job.id.clone(), job))
+            })
+            .collect()
+    }
+
     /// Jobs in the given states (all when none), newest first.
     pub async fn list_jobs(&self, states: &[JobState]) -> Result<Vec<Job>> {
         let mut query = format!("SELECT {JOB_COLS} FROM jobs");

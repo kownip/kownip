@@ -111,8 +111,8 @@ components), and open `apps/app/src/admin/pages/Libraries.tsx` as the reference.
   `:where(html[data-app="admin"]) { ... }` block, using CSS nesting, so its rules stay off the client's
   screens (the two share one page). `useAdminRoot` sets the attribute while the portal is mounted.
   `:where` adds no specificity, so write selectors as you would unscoped. `@keyframes` go after the block (they cannot nest), and a rule on `html` or `body` is written
-  outside the block as `html[data-app="admin"] ...` (see the end of `AppShell.css`). A test in
-  `styles/scope.test.ts` fails on an unwrapped stylesheet. Client CSS stays unscoped for now.
+  outside the block as `html[data-app="admin"] ...` (see the end of `AppShell.css`). No test
+  checks this, so look at a new stylesheet yourself. Client CSS stays unscoped for now.
 - Every page works at three widths: phone (390px), desktop (about 1400px) and ultrawide (3440px). Check all three in a
   browser before calling a page done; a passing test suite is not enough for layout. At ultrawide, look for content
   that stretches too far, art or backdrops that run behind other parts, and fills or edges that stop short.

@@ -99,3 +99,24 @@ async fn a_schedule_change_plans_again_without_a_run() {
     assert!(schedules.snapshot()[0].last_run.is_some());
     background.close(secs(1)).await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_planned_timer_does_not_run_while_its_schedule_plans_nothing() {
+    let zone = Arc::new(ServerZone::new(chrono_tz::UTC));
+    let live = Live::new(Schedule::Manual, zone);
+    let timer = Timer::new("", When::Planned(Arc::clone(&live))).first(First::After(secs(10)));
+    let (background, runs) = record(timer, Duration::ZERO);
+    tokio::time::sleep(secs(100_000)).await;
+    assert!(runs.lock().unwrap().is_empty(), "off means off");
+    live.set(Schedule::Every(Span::from_std(secs(60))));
+    tokio::time::sleep(secs(130)).await;
+    assert_eq!(
+        *runs.lock().unwrap(),
+        vec![100_060, 100_120],
+        "it counts from the change"
+    );
+    live.set(Schedule::Manual);
+    tokio::time::sleep(secs(1000)).await;
+    assert_eq!(runs.lock().unwrap().len(), 2, "off again");
+    background.close(secs(1)).await;
+}

@@ -33,7 +33,11 @@ pub struct Kit {
 pub async fn kit(unknown: UnknownUsers) -> Kit {
     let db = open_test_db().await;
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
-    let signin = Arc::new(SignIn::fixed(Some(PublicUrl::parse(PUBLIC).unwrap()), None));
+    let signin = Arc::new(SignIn::fixed(
+        &users,
+        Some(PublicUrl::parse(PUBLIC).unwrap()),
+        None,
+    ));
     let service = Service::new(
         db.db().clone(),
         signin,

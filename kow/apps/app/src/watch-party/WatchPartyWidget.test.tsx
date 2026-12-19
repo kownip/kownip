@@ -382,12 +382,24 @@ test('the pill: Needs you shows the amber edge, who started what and a Join butt
 test('invite: Copy invite link copies the join address, and the code has its own copy button', async () => {
   const writeText = vi.fn(async () => {})
   vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText } })
+  vi.stubGlobal('isSecureContext', true)
   await openInvite(inRoom())
   fireEvent.click(screen.getByRole('button', { name: 'Copy invite link' }))
   await waitFor(() => expect(writeText).toHaveBeenCalledWith(`${location.origin}${location.pathname}${location.search}#/watch-party/C`))
   fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
   await waitFor(() => expect(writeText).toHaveBeenLastCalledWith('C'))
   expect(screen.getByRole('list', { name: 'People' })).toBeTruthy()
+})
+
+test('invite: copying works on a plain http address too, where the browser has no clipboard API', async () => {
+  const copied: string[] = []
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: () => { copied.push(document.querySelector<HTMLTextAreaElement>('textarea[readonly]')!.value); return true } })
+  try {
+    await openInvite(inRoom())
+    fireEvent.click(screen.getByRole('button', { name: 'Copy code' }))
+    expect(await screen.findByRole('button', { name: 'Copied' })).toBeInTheDocument()
+    expect(copied).toEqual(['C'])
+  } finally { Reflect.deleteProperty(document, 'execCommand') }
 })
 
 test('on a phone the panel is a bottom drawer: it has a grab bar, and the close button and the backdrop close it', async () => {

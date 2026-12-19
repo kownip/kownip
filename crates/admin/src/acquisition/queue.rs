@@ -2,7 +2,8 @@
 //!
 //! - `GET /api/v1/admin/download-queue`: the open grabs and those whose import
 //!   failed, each with what its client
-//!   says about it now (one call per client).
+//!   says about it now (one call per client); and `held`, the releases that
+//!   wait before an automatic download (see `held.rs`).
 //! - `GET /api/v1/admin/grabs?state=..&limit=..&cursor=..`: grabs, newest
 //!   first, a page at a time (the history is the finished states).
 //! - `GET /api/v1/admin/grabs/{id}`: one grab, in any state.
@@ -273,9 +274,14 @@ pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Result<Response, Fai
             }
         })
         .collect();
+    let holds = match &h.holds {
+        Some(holds) => holds.list().await.map_err(Failure::internal)?,
+        None => Vec::new(),
+    };
+    let held: Vec<_> = holds.iter().filter_map(super::held::view).collect();
     Ok(api::write_json(
         StatusCode::OK,
-        &json!({ "items": entries }),
+        &json!({ "items": entries, "held": held }),
     ))
 }
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { fitCount } from './useFitCount'
+import { renderHook } from '@testing-library/react'
+import { fitCount, useFitCount } from './useFitCount'
 
 describe('fitCount', () => {
   it('shows every item when they all fit, with no room kept for the count', () => {
@@ -15,4 +16,21 @@ describe('fitCount', () => {
   it('shows nothing for no items', () => {
     expect(fitCount([], 100, 4, 30)).toBe(0)
   })
+})
+
+it('measures an item that may shrink at its full width', () => {
+  const row = document.createElement('span')
+  Object.defineProperty(row, 'clientWidth', { value: 100 })
+  const add = (mark: 'fitItem' | 'fitMore', full: number, cut = full) => {
+    const item = row.appendChild(document.createElement('span'))
+    item.dataset[mark] = ''
+    item.getBoundingClientRect = () => ({ width: row.dataset.fitMeasure === undefined ? cut : full }) as DOMRect
+  }
+  // The first item is cut to the 56px that the second leaves: side by side they fill the row.
+  add('fitItem', 80, 56)
+  add('fitItem', 40)
+  add('fitMore', 20)
+  const { result } = renderHook(() => useFitCount({ current: row }, 2, 'a|b'))
+  expect(result.current).toBe(1)
+  expect(row.dataset.fitMeasure).toBeUndefined()
 })

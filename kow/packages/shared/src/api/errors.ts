@@ -111,7 +111,9 @@ export async function copyText(text: string): Promise<boolean> {
   area.setAttribute('readonly', '')
   area.style.position = 'fixed'
   area.style.opacity = '0'
-  document.body.appendChild(area)
+  // An open modal dialog makes everything outside it inert, so the text area goes into the dialog that has the focus.
+  const focused = document.activeElement
+  ;(focused?.closest('dialog') ?? document.body).appendChild(area)
   area.select()
   let ok = false
   try {
@@ -120,6 +122,7 @@ export async function copyText(text: string): Promise<boolean> {
     ok = false
   }
   area.remove()
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true })
   return ok
 }
 

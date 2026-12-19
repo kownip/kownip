@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type Key, type RefObject, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useAcquisition, useErrorToast, useServerInfo, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../watch-party/roomPlay'
@@ -160,9 +160,9 @@ const ULTRAWIDE = '(min-width: 821px) and (min-aspect-ratio: 21 / 9)'
  * end. Up: the list goes back to its top before the page moves. What one wheel event does not use on the first goes
  * to the second. Off while `on` is false (the list fills the window, or a phone, where the page alone scrolls), and on
  * an ultrawide window outside the title sheet: there the list is in view from the start, so it scrolls first and the
- * browser gives the rest to the page.
+ * browser gives the rest to the page. `key` is the list element's React key: a new key is a new element to listen on.
  */
-export function useListAfterPage(list: RefObject<HTMLElement | null>, on: boolean, key: unknown) {
+export function useListAfterPage(list: RefObject<HTMLElement | null>, on: boolean, key: Key) {
   useLayoutEffect(() => {
     const el = list.current
     if (!el || !on) return

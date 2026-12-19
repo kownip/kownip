@@ -164,7 +164,6 @@ async fn counts_and_helpers() {
     let hash = hash_password(TEST_PASSWORD).expect("hash");
     store.create_user(&user, &hash).await.expect("create");
     assert_eq!(store.count_users().await.expect("count"), 1);
-    assert_eq!(store.count_enabled_admins().await.expect("admins"), 1);
     assert_eq!(store.user_by_id(&user.id).await.expect("by id"), user);
     assert!(matches!(
         store.user_by_id("missing").await,

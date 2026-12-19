@@ -1,13 +1,14 @@
 import { useRef } from 'react'
 import { ChartFrame, ChartTip, Plot, tipText, usePlotFocus } from './ChartFrame'
 
-/** How many steps of the accent the cells use above an empty one. */
+/** How many steps the cells use above an empty one: `--chart-scale-1` to `--chart-scale-5`. */
 const LEVELS = 5
 
-/** A grid of counts, a row per `rows` entry and a column per `columns` entry, `values` row by row. A cell is darker the
-    more it holds: one hue, from the empty well to the full accent, with the steps in a key under the grid. Only the
-    columns in `marks` are labelled over the grid; every cell has its full name (`cellName`) in the tooltip and the table. */
-export function Heatmap({ label, rows, columns, marks, values, cellName, format, valueName, empty }: {
+/** A grid of counts, a row per `rows` entry and a column per `columns` entry, `values` row by row. A cell is brighter
+    the more it holds: one hue, up to the full accent, with the steps in a key under the grid. Only the columns
+    in `marks` are labelled over the grid; every cell has its full name (`cellName`) in the tooltip and the table. With
+    `compact` (a small box such as a widget) the grid takes the height of its box and the key is left out. */
+export function Heatmap({ label, rows, columns, marks, values, cellName, format, valueName, empty, compact }: {
   label: string
   rows: string[]
   columns: string[]
@@ -19,6 +20,7 @@ export function Heatmap({ label, rows, columns, marks, values, cellName, format,
   /** What a value counts, for the tooltip: "Plays". */
   valueName: string
   empty: string
+  compact?: boolean
 }) {
   const box = useRef<HTMLDivElement>(null)
   const cols = columns.length
@@ -34,7 +36,7 @@ export function Heatmap({ label, rows, columns, marks, values, cellName, format,
   const tip = active === undefined ? undefined : tipOf(active)
 
   return (
-    <ChartFrame label={label} table={table} empty={max === 0 ? empty : undefined} className="chart-heat">
+    <ChartFrame label={label} table={table} empty={max === 0 ? empty : undefined} className="chart-heat" compact={compact}>
       <Plot
         label={label}
         category="hour"
@@ -46,7 +48,11 @@ export function Heatmap({ label, rows, columns, marks, values, cellName, format,
           return i === undefined ? undefined : Number(i)
         }}
       >
-        <div className="chart-heat-grid" style={{ gridTemplateColumns: `auto repeat(${cols}, minmax(0, 1fr))` }} aria-hidden="true">
+        <div
+          className="chart-heat-grid"
+          style={{ gridTemplateColumns: `auto repeat(${cols}, minmax(0, 1fr))`, gridTemplateRows: `auto repeat(${rows.length}, minmax(0, 1fr))` }}
+          aria-hidden="true"
+        >
           <span />
           {columns.map((c, ci) => <span key={c} className="chart-heat-col">{marks.includes(ci) ? c : ''}</span>)}
           {rows.map((r, ri) => (
@@ -63,11 +69,13 @@ export function Heatmap({ label, rows, columns, marks, values, cellName, format,
             </div>
           ))}
         </div>
-        <div className="chart-heat-key" aria-hidden="true">
-          <span>Fewer</span>
-          {Array.from({ length: LEVELS + 1 }, (_, l) => <i key={l} className="chart-heat-cell" data-level={l} />)}
-          <span>More</span>
-        </div>
+        {!compact && (
+          <div className="chart-heat-key" aria-hidden="true">
+            <span>Fewer</span>
+            {Array.from({ length: LEVELS + 1 }, (_, l) => <i key={l} className="chart-heat-cell" data-level={l} />)}
+            <span>More</span>
+          </div>
+        )}
       </Plot>
     </ChartFrame>
   )

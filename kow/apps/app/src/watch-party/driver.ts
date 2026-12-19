@@ -8,8 +8,8 @@ import { writeStored } from '@kow/shared'
 import { watchPartyPrefs } from './prefs'
 import { seekTo } from '../player/time'
 import { elementMs, hasTimelineOffset, roomMs, timelineOffsetMs } from '../player/timelineOffset'
-import { Average, EVENTS, type FrameMeta, type Probe, type StreamKind, type VideoFrameElement, hidden, seekAverage, seekKey, takesRate } from './driverSupport'
-import { EARLY_MS, EXPECT_MS, FIRST_START_TOL, HAVE_CURRENT_DATA, HAVE_FUTURE_DATA, HAVE_METADATA, HLSJS_PLAY_DELAY, HOLD_MS, IDLE_MS, LEARNED_START_TOL, MAX_DISPLAY_LEAD, MAX_PLAY_DELAY, MEDIAN, MIN_PLAY_DELAY, NATIVE_PLAY_DELAY, PROBE_PLAY, PROBE_SETTLE, PROBE_TIMEOUT, PROBE_VOLUME, RATE_JUMP_MS, RATE_JUMP_WAIT_MS, REPORT_MS, RESIDUAL_WAIT, SAMPLE_STALE_MS, SOLO_REPORT_COOLDOWN_MS, SOLO_REPORT_DRIFT_MS, STALL_MS, STEP_MS, STUCK_MS, STUCK_PROBE_TIMEOUT } from './driverTiming'
+import { Average, EVENTS, type FrameMeta, type Probe, type StreamKind, type VideoFrameElement, hidden, nativeFullscreen, seekAverage, seekKey, takesRate } from './driverSupport'
+import { EARLY_MS, EXPECT_MS, FIRST_START_TOL, HAVE_CURRENT_DATA, HAVE_FUTURE_DATA, HAVE_METADATA, HLSJS_PLAY_DELAY, HOLD_MS, IDLE_MS, LEARNED_START_TOL, MAX_DISPLAY_LEAD, MAX_PLAY_DELAY, MEDIAN, MIN_PLAY_DELAY, NATIVE_PLAY_DELAY, PERSON_FROZEN, PERSON_SEEK_WAIT, PERSON_SETTLE, PROBE_PLAY, PROBE_SETTLE, PROBE_TIMEOUT, PROBE_VOLUME, RATE_JUMP_MS, RATE_JUMP_WAIT_MS, REPORT_MS, RESIDUAL_WAIT, SAMPLE_STALE_MS, SOLO_REPORT_COOLDOWN_MS, SOLO_REPORT_DRIFT_MS, STALL_MS, STEP_MS, STUCK_MS, STUCK_PROBE_TIMEOUT } from './driverTiming'
 
 export interface DriverSocket {
   send(msg: ClientMsg): boolean
@@ -20,8 +20,20 @@ export interface DriverListeners {
   onPrompt?: (driftMs: number | null) => void
   onMutedFallback?: () => void
   onCannotSync?: () => void
+  onCanSync?: () => void // the element plays after onCannotSync: a play in Safari's own full-screen player was the tap
   onMessage?: (msg: ServerMsg) => void // after the driver has taken the room and members
   onInPlace?: (inPlace: boolean) => void // the element shows the room: at its position, and playing when the room plays
+}
+
+type OwnEvent = 'pause' | 'play' | 'seeking'
+
+// A pause, play or seek of the person in Safari's own full-screen player that has not settled yet.
+interface PersonAct {
+  playState: boolean // the person paused or played: the element's paused state when it settles is theirs
+  seekMs: number | null // the last position the person sought to, on the stream's timeline
+  wall: number // Date.now() at the last event
+  waitMs: number // the settle of the last event
+  timer: ReturnType<typeof setTimeout> | null
 }
 
 export class Driver implements EventListenerObject {
@@ -42,7 +54,10 @@ export class Driver implements EventListenerObject {
   private samples: { mediaMs: number; at: number }[] = [] // frame media position at client time
   private rvfc: number | null = null
   private lastSoloReportAt = -Infinity
-  private marks: Record<string, number> = {}
+  // The media events the driver's own calls will fire: how many, until when. Each event takes one.
+  private marks: Partial<Record<OwnEvent, { n: number; until: number }>> = {}
+  // What the person does in Safari's own full-screen player, until it settles into room commands.
+  private act: PersonAct | null = null
   private holdUntil = 0
   private stepTimer: ReturnType<typeof setInterval> | null = null
   private reportTimer: ReturnType<typeof setInterval> | null = null
@@ -196,6 +211,8 @@ export class Driver implements EventListenerObject {
 
   private readonly wake = (): void => {
     if (this.disposed) return
+    // A pause as the page hides is the system's (lock, a call, another app), not the person's.
+    if (hidden()) this.dropAct()
     // The step loop and play both run in a hidden tab (on timers); only the clock refresh waits for a visible one.
     if (!hidden()) this.socket.refreshClock()
     this.run()
@@ -215,6 +232,7 @@ export class Driver implements EventListenerObject {
     this.checkRateJump(el)
     this.checkStall()
     if (this.clock.now() < this.holdUntil) return
+    if (this.act) return // the person's change is the room's next command, not a drift to undo
     if (this.probing) return // the warm-up owns the element until it has paused and sought back
     if (this.shouldProbe(el, room)) {
       this.startProbe(el, el.readyState < HAVE_FUTURE_DATA)
@@ -306,8 +324,7 @@ export class Driver implements EventListenerObject {
         this.cancelPlay()
         this.dropStart()
         this.rateCheck = null
-        this.mark('pause')
-        el.pause()
+        this.pause(el)
         this.samples = []
         break
       case 'seek':
@@ -353,7 +370,6 @@ export class Driver implements EventListenerObject {
 
   private seekTo(el: HTMLVideoElement, ms: number): void {
     this.mark('seeking')
-    this.mark('seeked')
     this.seekStart = this.clock.now()
     this.samples = []
     el.currentTime = elementMs(ms, timelineOffsetMs(el)) / 1000
@@ -442,6 +458,8 @@ export class Driver implements EventListenerObject {
       this.rvfc = null
     }
     if (this.probing && this.probing.el !== el) this.endProbe(this.probing, 'abort')
+    this.dropAct(false)
+    this.marks = {}
     this.el = el
     if (el !== this.staleEl) this.staleEl = null
     this.resetController() // the controller is per element
@@ -475,11 +493,15 @@ export class Driver implements EventListenerObject {
     switch (ev.type) {
       case 'pause':
       case 'play':
-      case 'seeking':
-        // Changes the driver did not make (browser, lock screen) are never room commands.
-        // The next step compares the player with the room and corrects it.
-        if (ev.type !== 'play' && !((this.marks[ev.type] ?? 0) > now)) this.samples = []
+      case 'seeking': {
+        const own = this.takeMark(ev.type)
+        if (ev.type !== 'play' && !own) this.samples = []
         if (ev.type === 'seeking') this.samples = [] // our own seek too: a frame shown before the jump is from the old position
+        if (!own) this.foreign(el, ev.type)
+        break
+      }
+      case 'webkitendfullscreen':
+        this.dropAct() // the pause of Done comes with it, in either order
         break
       case 'seeked':
         this.samples = [] // frames of the old position can arrive until the seek is done
@@ -511,6 +533,7 @@ export class Driver implements EventListenerObject {
         break
       case 'loadstart':
       case 'emptied':
+        this.dropAct(false) // a new source pauses the element: not the person
         this.idleSince = null
         if (this.loadedOnce && !this.restartSent) {
           this.warmed.delete(el) // a new source starts cold
@@ -520,19 +543,124 @@ export class Driver implements EventListenerObject {
         }
         break
       case 'error':
+        this.dropAct(false)
         this.socket.send({ t: 'cant_play', reason: mediaFailure(el.error).message })
         break
     }
     if (ev.type === 'canplay' || ev.type === 'playing') this.run()
   }
 
-  private mark(kind: string): void {
-    this.marks[kind] = this.clock.now() + EXPECT_MS
+  // The driver's call fires one event of this kind. Call it only for a call that fires one: a pause() of a paused
+  // element and a play() of a playing one fire nothing, and their mark would take the person's next event.
+  private mark(kind: OwnEvent): void {
+    const now = this.clock.now()
+    const m = this.marks[kind]
+    this.marks[kind] = { n: (m && m.until > now ? m.n : 0) + 1, until: now + EXPECT_MS }
   }
 
-  /** True when the driver itself caused the media event of this kind a moment ago. */
-  expected(kind: string): boolean {
-    return (this.marks[kind] ?? 0) > this.clock.now()
+  // A marked call that fired nothing after all (a refused play()).
+  private unmark(kind: OwnEvent): void {
+    const m = this.marks[kind]
+    if (m && m.n > 0) m.n--
+  }
+
+  // True when the event of this kind is the driver's own: it takes the mark.
+  private takeMark(kind: OwnEvent): boolean {
+    const m = this.marks[kind]
+    if (!m || m.n === 0 || m.until <= this.clock.now()) return false
+    m.n--
+    return true
+  }
+
+  private pause(el: HTMLVideoElement): void {
+    if (!el.paused) this.mark('pause')
+    el.pause()
+  }
+
+  // play() as the driver's. A play() that is refused (autoplay, an unplayable source) fires no 'play' event.
+  private play(el: HTMLVideoElement): Promise<void> {
+    const marked = el.paused
+    if (marked) this.mark('play')
+    let started: Promise<void> | undefined
+    try {
+      started = el.play()
+    } catch (e) {
+      started = Promise.reject(e instanceof Error ? e : new Error('play'))
+    }
+    return (started ?? Promise.resolve()).catch((e: unknown) => {
+      const name = (e as DOMException | undefined)?.name
+      if (marked && (name === 'NotAllowedError' || name === 'NotSupportedError')) this.unmark('play')
+      throw e
+    })
+  }
+
+  // Safari's own full-screen player
+
+  // A pause, play or seek that the driver did not make. Outside Safari's own full-screen player it is the browser's or
+  // the system's (a stall, a call, the lock screen): never a room command, and the next step undoes it. In that player
+  // the person has only Apple's controls, so there it is the person's, and it becomes a room command once it settles.
+  private foreign(el: HTMLVideoElement, kind: OwnEvent): void {
+    if (kind === 'play' && this.cannotSync) {
+      // The element plays: the person's play was the tap that "Tap to sync" asks for.
+      this.cannotSync = false
+      this.checkTapStart(el)
+      this.listeners.onCanSync?.()
+    }
+    if (!this.personCanCommand(el)) return
+    const a = this.act ?? { playState: false, seekMs: null, wall: 0, waitMs: 0, timer: null }
+    this.act = a
+    if (kind === 'seeking') a.seekMs = this.roomPosition(el)
+    else a.playState = true
+    a.wall = Date.now()
+    a.waitMs = a.playState && a.seekMs !== null && el.paused ? PERSON_SEEK_WAIT : PERSON_SETTLE
+    if (a.timer) clearTimeout(a.timer)
+    a.timer = setTimeout(() => this.settleAct(a), a.waitMs)
+  }
+
+  private personCanCommand(el: HTMLVideoElement): boolean {
+    const r = this.room
+    return (
+      nativeFullscreen(el) &&
+      !hidden() &&
+      !el.ended && // the end of the media pauses it
+      !this.probing &&
+      el !== this.staleEl &&
+      !!r && r.phase !== 'ended' && r.phase !== 'idle' &&
+      this.canControl()
+    )
+  }
+
+  // The person's change has settled: send what differs from the room. Pause before seek, so the room pauses at the new
+  // position; seek before play, so it starts there.
+  private settleAct(a: PersonAct): void {
+    if (this.act !== a) return
+    this.act = null
+    const el = this.el
+    const room = this.room
+    if (this.disposed || !el || !room) return
+    // The timer is late when the page was frozen. Wall time, because the monotonic clock stops while the phone sleeps.
+    const frozen = Date.now() - a.wall > a.waitMs + PERSON_FROZEN
+    if (!frozen && this.personCanCommand(el)) {
+      const plays = room.phase === 'playing' || (room.phase === 'waiting' && room.resume === true)
+      const pause = a.playState && el.paused && plays
+      const play = a.playState && !el.paused && !plays
+      if (pause) this.socket.send({ t: 'pause', seen_rev: room.rev })
+      if (a.seekMs !== null) this.socket.send({ t: 'seek', position_ms: Math.round(a.seekMs) })
+      if (play) this.socket.send({ t: 'play', seen_rev: room.rev })
+      // Hold the element until moss answers, as for a command from the page's own controls. A play with others watching
+      // is the exception: the element goes back to the room's position at once and waits for the common start.
+      if (pause || a.seekMs !== null || (play && !this.othersWatching())) this.holdUntil = this.clock.now() + HOLD_MS
+    }
+    this.run()
+  }
+
+  // The person's change is not theirs after all (Done, the lock screen, a new source): the next step undoes it.
+  private dropAct(step = true): void {
+    const a = this.act
+    if (!a) return
+    this.act = null
+    if (a.timer) clearTimeout(a.timer)
+    if (step) this.run()
   }
 
   // Measuring
@@ -657,7 +785,6 @@ export class Driver implements EventListenerObject {
     }
     this.probing = p
     el.volume = PROBE_VOLUME
-    this.mark('play')
     if (el.requestVideoFrameCallback && !hidden()) {
       const onFrame = (): void => {
         p.frame = null
@@ -672,13 +799,7 @@ export class Driver implements EventListenerObject {
   // Near-silent play first. When autoplay refuses that, play muted (video warms, audio does not);
   // when that is refused too, skip the probe.
   private probePlay(p: Probe): void {
-    let started: Promise<void> | undefined
-    try {
-      started = p.el.play()
-    } catch {
-      started = Promise.reject(new Error('play'))
-    }
-    started?.catch(() => {
+    this.play(p.el).catch(() => {
       if (this.probing !== p) return
       if (p.mutedRetry) {
         this.endProbe(p, 'refused')
@@ -686,7 +807,6 @@ export class Driver implements EventListenerObject {
       }
       p.mutedRetry = true
       p.el.muted = true
-      this.mark('play')
       this.probePlay(p)
     })
   }
@@ -701,10 +821,8 @@ export class Driver implements EventListenerObject {
     if (why === 'frame') this.coldDelayMs = this.clock.now() - p.startedAt
     if (why !== 'abort') {
       if (why !== 'refused') {
-        this.mark('pause')
-        p.el.pause()
+        this.pause(p.el)
         this.mark('seeking')
-        this.mark('seeked')
         p.el.currentTime = p.time
       }
       this.samples = []
@@ -800,6 +918,7 @@ export class Driver implements EventListenerObject {
       this.probing ||
       this.state.landing !== null ||
       this.startCheck !== null ||
+      this.act !== null ||
       this.clock.now() < this.holdUntil ||
       this.clock.serverNow() < this.room.anchor
     ) return
@@ -859,17 +978,15 @@ export class Driver implements EventListenerObject {
   }
 
   private async playWithFallback(el: HTMLVideoElement): Promise<void> {
-    this.mark('play')
     try {
-      await el.play()
+      await this.play(el)
       return
     } catch (e) {
       if ((e as DOMException)?.name !== 'NotAllowedError') return
     }
     el.muted = true
-    this.mark('play')
     try {
-      await el.play()
+      await this.play(el)
       this.mutedFallback = true
       this.listeners.onMutedFallback?.()
     } catch {
@@ -889,10 +1006,7 @@ export class Driver implements EventListenerObject {
     this.checkTapStart(el)
     await this.startPlay()
     const r = this.room
-    if (r && !this.cannotSync && (r.phase !== 'playing' || this.clock.serverNow() < r.anchor)) {
-      this.mark('pause')
-      el.pause()
-    }
+    if (r && !this.cannotSync && (r.phase !== 'playing' || this.clock.serverNow() < r.anchor)) this.pause(el)
     this.run()
   }
 
@@ -928,8 +1042,7 @@ export class Driver implements EventListenerObject {
     // When another member is watching, moss replies with a coordinated future anchor (now + lead_ms). Starting locally
     // before that reply plays past position_ms during the RTT, causing a pause + seek backward + forward landing seek.
     // Unlock audio/autoplay inside the tap gesture only if needed, then let the coordinated playAt start cleanly.
-    const othersWatching = this.members.some((m) => String(m.id) !== String(this.memberId) && m.connected && m.watching && !m.cant_play)
-    if (othersWatching) {
+    if (this.othersWatching()) {
       const el = this.element()
       if (el && (this.cannotSync || this.mutedFallback)) return this.userGesture()
       this.holdUntil = this.clock.now() + HOLD_MS
@@ -947,8 +1060,11 @@ export class Driver implements EventListenerObject {
     if (!el) return
     if (this.probing) this.endProbe(this.probing, 'abort')
     this.cancelPlay()
-    this.mark('pause')
-    el.pause()
+    this.pause(el)
+  }
+
+  private othersWatching(): boolean {
+    return this.members.some((m) => String(m.id) !== String(this.memberId) && m.connected && m.watching && !m.cant_play)
   }
 
   userSeek(seconds: number): void {
@@ -995,6 +1111,7 @@ export class Driver implements EventListenerObject {
     if (this.stallTimer) clearTimeout(this.stallTimer)
     if (this.wakeTimer) clearTimeout(this.wakeTimer)
     if (this.probing) this.endProbe(this.probing, 'abort')
+    this.dropAct(false)
     this.cancelPlay()
     document.removeEventListener('visibilitychange', this.wake)
     window.removeEventListener('pageshow', this.wake)

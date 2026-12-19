@@ -1,0 +1,106 @@
+:where(html[data-app="admin"]) {
+/* The Activity page. Its cards are the Insights cards (the calm `data` surface); the page is a size container, so the
+   grid follows the page's width, not the window's. */
+.act-page { container: act / inline-size; }
+.act-lead { min-block-size: 0; }
+.act-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); min-width: 0; }
+.act-grid > * { min-width: 0; }
+.act-half > .ins-card { block-size: 100%; }
+/* The figure or link of a card stays beside its short title, also on a phone. */
+.act-grid .ins-card-text { flex-basis: 8rem; }
+
+.act-loading { display: grid; justify-items: start; gap: var(--gap); padding-block: var(--space-2xs); }
+.act-note, .act-sub { margin: 0; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
+.act-text { display: grid; gap: calc(var(--chart-gap) * 2); min-width: 0; }
+.act-more { display: inline-flex; align-items: center; gap: var(--chart-gap); justify-self: start; color: var(--muted); font-size: var(--fs-xs); text-decoration: none; }
+.act-more:hover { color: var(--text); }
+.act-more svg { inline-size: 1.2em; block-size: 1.2em; }
+
+/* Running now: the work at the left, how far it got at the right */
+.act-slots { display: grid; gap: var(--space-2xs); min-inline-size: 8rem; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.act-running > li { flex-wrap: nowrap; justify-content: space-between; gap: var(--space-2xs) var(--space-lg); }
+.act-name { display: flex; align-items: baseline; gap: var(--space-2xs); flex: 1 1 auto; min-width: 0; }
+.act-link { color: var(--text); font-size: var(--fs-sm); font-weight: 500; text-decoration: none; }
+.act-link:hover { text-decoration: underline; }
+.act-progress { flex: 0 0 min(18rem, 35%); min-width: 0; }
+.act-elapsed { color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.act-progress .bar-l { margin: 0; font-size: var(--fs-xs); }
+.act-progress .bar { block-size: var(--chart-bar-h); margin-top: var(--space-2xs); background: var(--chart-track); }
+.act-progress .bar i { background: var(--c); }
+
+/* nothing runs: a quiet mark and two lines */
+.act-resting { display: flex; align-items: center; gap: var(--space-md); }
+.act-resting strong { font-size: var(--fs-sm); font-weight: 500; }
+.act-resting-icon { display: grid; place-items: center; flex: none; inline-size: var(--row-h-dense); block-size: var(--row-h-dense); border-radius: 50%; background: var(--chart-track); color: var(--muted); }
+.act-resting-icon svg { inline-size: var(--icon); block-size: var(--icon); }
+
+/* By kind of work: a table whose rows share its columns */
+.act-kinds { display: grid; grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1.5fr); column-gap: var(--space-lg); font-size: var(--fs-sm); }
+.act-kinds > * { display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; padding-block: 10px; }
+.act-kinds > .act-kinds-head { padding-block: 0 var(--space-2xs); color: var(--muted); font-size: var(--fs-xs); }
+.act-kind { border-top: 1px solid var(--surface-faint); }
+.act-kind-name { display: flex; align-items: center; gap: var(--space-2xs); min-width: 0; font-weight: 500; }
+.act-kind-n { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.act-kinds > * > :nth-child(3) { text-align: end; }
+.act-limit { color: var(--muted); }
+.act-unit { display: none; }
+/* the state: an icon in the state's colour, and always the words */
+.act-state { display: flex; align-items: center; gap: var(--space-2xs); min-width: 0; color: var(--muted); font-size: var(--fs-xs); }
+.act-state svg { flex: none; inline-size: 12px; block-size: 12px; }
+.act-kind:is([data-state='working'], [data-state='on_hold']) .act-state { color: var(--text); }
+.act-kind[data-state='working'] .act-state svg { color: var(--positive); }
+.act-kind[data-state='on_hold'] .act-state svg { color: var(--warning); }
+
+/* inline, so the figure stands on the line of its sentence */
+.act-failed, .act-attention { color: var(--text); text-decoration: none; white-space: nowrap; }
+.act-failed:hover { text-decoration: underline; }
+:is(.act-failed, .act-attention) svg { inline-size: 10px; block-size: 10px; margin-inline-end: calc(var(--chart-gap) * 2); color: var(--negative); }
+
+/* Up next and Downloads: a name at the left, a word or a figure at the right */
+.act-pairs > li { flex-wrap: nowrap; justify-content: space-between; font-size: var(--fs-sm); }
+.act-pairs > li > :first-child { min-width: 0; }
+.act-pairs > li > :last-child { flex: none; }
+.act-fig { font-variant-numeric: tabular-nums; }
+
+/* Live log: the whole head is the button */
+.act-log-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); inline-size: 100%; padding: var(--space-md) var(--pad); border: 0; border-radius: var(--radius-panel); background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.act-log-toggle:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
+.act-log-toggle h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.act-log-toggle .act-note { display: inline-flex; align-items: center; gap: var(--chart-gap); }
+.act-log-toggle:hover .act-note { color: var(--text); }
+.act-log-toggle svg { inline-size: 1.2em; block-size: 1.2em; rotate: 90deg; transition: rotate var(--dur-base) var(--ease-in-out); }
+.act-log-toggle[aria-expanded='true'] svg { rotate: -90deg; }
+.act-log > div { padding: 0 var(--pad) var(--pad); }
+
+/* the kinds (wider) beside the chart, then two halves */
+@container act (min-width: 1100px) {
+  .act-grid { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+  .act-grid > * { grid-column: 1 / -1; }
+  .act-grid > :nth-child(2) { grid-column: span 7; }
+  .act-grid > :nth-child(3) { grid-column: span 5; }
+}
+@container act (min-width: 700px) and (max-width: 1099.98px) {
+  .act-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .act-grid > * { grid-column: 1 / -1; }
+  .act-grid > .act-half:not([data-wide]) { grid-column: auto; }
+}
+@container act (min-width: 1100px) {
+  .act-grid > .act-half:not([data-wide]) { grid-column: span 6; }
+}
+
+/* A narrow page: no column heads, so the figures name their units; the state on its own line; the progress under its
+   work. */
+@container act (max-width: 599.98px) {
+  .act-kinds { grid-template-columns: minmax(0, 1fr) auto auto; column-gap: var(--gap); }
+  .act-kinds > .act-kinds-head { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); }
+  .act-kinds > .act-kind { row-gap: calc(var(--chart-gap) * 2); }
+  .act-kind-n { color: var(--muted); font-size: var(--fs-xs); }
+  .act-unit { display: inline; }
+  .act-limit { display: none; }
+  .act-state { grid-column: 1 / -1; padding-inline-start: calc(var(--chart-key) + var(--space-2xs)); }
+  .act-running > li { flex-wrap: wrap; }
+  .act-progress { flex-basis: 100%; padding-inline-start: calc(var(--chart-key) + var(--space-2xs)); }
+  .act-log-toggle { padding-inline: var(--space-md); }
+  .act-log > div { padding: 0 var(--space-md) var(--space-md); }
+}
+}

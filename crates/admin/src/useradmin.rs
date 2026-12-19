@@ -491,7 +491,7 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
         }
         users::Error::LastAdmin => api::conflict(
             crate::codes::LAST_ADMIN,
-            "this would leave no enabled administrator",
+            "this would leave no enabled administrator who can sign in",
         )
         .into(),
         // Go passes `err.Error()`: the whole "users: invalid password: ..."

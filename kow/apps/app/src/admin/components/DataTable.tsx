@@ -18,7 +18,9 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { WIDE_TABLE } from '../hooks/useWideTable'
 import { Pagination } from './Pagination'
+import { MIN_RESIZE, columnWidths, heldWidths } from './columnWidths'
 import './DataTable.css'
 import type { TablePrefsController } from './tablePrefs'
 
@@ -91,6 +93,8 @@ export interface DataTableProps<Row, Id extends string = string> {
   /** Controls beside the pager, e.g. a page-size menu. Shown even when everything fits on one page. */
   pagerExtra?: ReactNode
   page?: number
+  /** The server cuts the pages and `rows` is one of them: its number, so that a turn slides. The page draws the pager. */
+  serverPage?: number
   onPageChange?: (page: number) => void
   onPagesChange?: (pages: number) => void
   /** Reports the visible row keys in the order shown, after sorting. Used for shift ranges. */
@@ -101,11 +105,8 @@ export interface DataTableProps<Row, Id extends string = string> {
   /** Extra class on the table, for the page's own cell styling. */
   className?: string
   /**
-   * Fit the container before scrolling: when the columns are wider than it, the sized columns give up width in
-   * proportion to how far each is over its `minWidth`, and a column with no width stays at its minimum. A pinned
-   * column, or one that cannot be resized, keeps its width. Stored widths shrink like default ones, and the stored
-   * values do not change. Only when every column is at its minimum and still too wide does the table scroll. While a
-   * column is dragged, the others keep the width they had when the drag began.
+   * The widths a person dragged shrink to fit the container too, like the default ones (see columnWidths.ts). The
+   * stored values do not change. Without it, a column someone made wider keeps its width and the table scrolls.
    */
   fit?: boolean
   /** A second line under a row, for a row whose id is in `expandedIds`: the page draws it, the table lays it across every
@@ -116,23 +117,20 @@ export interface DataTableProps<Row, Id extends string = string> {
 
 const HOLD_MS = 450
 const HOLD_SLOP = 8
-const MIN_RESIZE = 48
 const MAX_RESIZE = 2000
 /** How far before the pinned column the scrolling cells start to fade out. */
 const EDGE_FADE = 56
-/** The wide table layout, the only one that scrolls sideways (see DataTable.css). */
-const WIDE_TABLE = '(min-width: 1321px)'
 
 interface DragState {
   id: string
   startX: number
   startWidth: number
   width: number
-  /** The width each auto column had when the drag began: it keeps it, so the edge follows the pointer. */
-  frozen: Record<string, number>
-  /** With `fit`: the width each other sized column had on screen when the drag began. It keeps it for the drag only, so
-      the press does not undo the fit; on release the fit runs again from the stored widths. */
-  fitted: Record<string, number>
+  /** Screen px for one CSS px: the page is zoomed on a wide window, and the pointer moves in screen px. */
+  scale: number
+  /** The width each other column had when the drag began. It keeps it for the drag, so the edge follows the pointer. On
+      release the widths are worked out again: only the dragged column's is saved. */
+  others: ReadonlyMap<string, number>
 }
 
 export function DataTable<Row, Id extends string = string>({
@@ -155,6 +153,7 @@ export function DataTable<Row, Id extends string = string>({
   pageSize: pageSizeProp,
   pagerExtra,
   page: controlledPage,
+  serverPage,
   onPageChange,
   onPagesChange,
   onOrderChange,
@@ -245,6 +244,14 @@ export function DataTable<Row, Id extends string = string>({
   const pages = pageSize ? Math.max(1, Math.ceil(ordered.length / pageSize)) : 1
   const current = Math.min(page, pages - 1)
   useEffect(() => { onPagesChange?.(pages) }, [pages, onPagesChange])
+  // Turning the page slides the new rows in from the side it lies on, whichever control turned it.
+  const [turn, setTurn] = useState<{ page: number; size?: number; count: number; way?: 'forward' | 'backward' }>({ page: serverPage ?? current, size: pageSize, count: 0 })
+  const turned = serverPage ?? current
+  if (turn.page !== turned || turn.size !== pageSize) {
+    setTurn(turn.size === pageSize
+      ? { page: turned, size: pageSize, count: turn.count + 1, way: turned > turn.page ? 'forward' : 'backward' }
+      : { ...turn, page: turned, size: pageSize, way: undefined })
+  }
   const shownRows = useMemo(() => (pageSize ? ordered.slice(current * pageSize, (current + 1) * pageSize) : ordered), [ordered, pageSize, current])
 
   const dragging = drag !== null
@@ -268,103 +275,21 @@ export function DataTable<Row, Id extends string = string>({
     setSort(active ? { id, dir: active.dir === 'asc' ? 'desc' : 'asc' } : { id, dir: 'asc' })
   }
 
-  // Widths are explicit so `table-layout: fixed` never has to guess. A column with no specified
-  // width (Library) takes whatever the others leave, and never less than its minimum; once it has
-  // been resized it has a stored width and behaves like any other column.
-  const widths = new Map<string, number>()
-  let fixedSum = 0
-  const autos: DataTableColumn<Row, Id>[] = []
-  for (const column of visible) {
-    const width = drag?.id === column.id
-      ? drag.width
-      : drag?.frozen[column.id] ?? drag?.fitted[column.id] ?? prefs.widthOf(column.id) ?? column.defaultWidth
-    if (width === undefined) {
-      autos.push(column)
-    } else {
-      widths.set(column.id, width)
-      fixedSum += width
-    }
-  }
-  const spare = Math.max(0, containerWidth - fixedSum)
-  const share = autos.length > 0 ? Math.floor(spare / autos.length) : 0
-  let tableWidth = fixedSum
-  for (const column of autos) {
-    const width = Math.max(column.minWidth ?? MIN_RESIZE, share)
-    widths.set(column.id, width)
-    tableWidth += width
-  }
-
-  // `fit`: the columns are wider than the container. The auto columns give up what they have over their minimum
-  // first; then each sized column gives up the same share of what it has over its own minimum, so a column far over
-  // its minimum gives the most. The pixels the rounding leaves go one each to the columns in order. A drag keeps the
-  // widths it began with (see DragState).
-  if (fit && !drag && containerWidth > 0 && tableWidth > containerWidth) {
-    let excess = tableWidth - containerWidth
-    for (const column of autos) {
-      const width = widths.get(column.id) ?? 0
-      const give = Math.min(excess, Math.max(0, width - (column.minWidth ?? MIN_RESIZE)))
-      widths.set(column.id, width - give)
-      excess -= give
-    }
-    const shrinkable = visible
-      .filter((column) => !autos.includes(column) && !column.pinned && column.resizable !== false)
-      .map((column) => {
-        const width = widths.get(column.id) ?? 0
-        return { id: column.id, width, slack: Math.max(0, width - (column.minWidth ?? MIN_RESIZE)) }
-      })
-    const totalSlack = shrinkable.reduce((sum, each) => sum + each.slack, 0)
-    const take = Math.min(excess, totalSlack)
-    const cuts = shrinkable.map((each) => (take > 0 ? Math.floor((each.slack * take) / totalSlack) : 0))
-    let left = take - cuts.reduce((sum, each) => sum + each, 0)
-    shrinkable.forEach((each, i) => {
-      let cut = cuts[i] ?? 0
-      if (left > 0 && cut < each.slack) {
-        cut += 1
-        left -= 1
-      }
-      widths.set(each.id, each.width - cut)
-    })
-    tableWidth = containerWidth + excess - take
-  }
-
-  // With every column sized (the first was resized, or all have defaults) a wide screen leaves room over: the
-  // last scrolling column takes it, so the table always fills its container and the pinned column sits at the
-  // far right instead of trailing the data.
-  if (autos.length === 0 && containerWidth > tableWidth) {
-    const grows = visible.filter((column) => !column.pinned).at(-1)
-    const had = grows && widths.get(grows.id)
-    if (grows && had !== undefined) {
-      widths.set(grows.id, had + containerWidth - tableWidth)
-      tableWidth = containerWidth
-    }
-  }
+  // Widths are explicit so `table-layout: fixed` never has to guess. The rule is in columnWidths.ts.
+  const specs = visible.map(({ id, defaultWidth, minWidth, pinned, resizable }) => ({ id, defaultWidth, minWidth, rigid: !!pinned || resizable === false }))
+  const { widths, total: tableWidth } = drag
+    ? heldWidths(specs.map(({ id }) => [id, id === drag.id ? drag.width : drag.others.get(id) ?? MIN_RESIZE]))
+    : columnWidths(specs, prefs.widthOf, containerWidth, fit)
 
   const widthFor = (column: DataTableColumn<Row, Id>): number | undefined => widths.get(column.id)
-  const measure = (element: HTMLElement, column: DataTableColumn<Row, Id>): number => {
-    const measured = Math.round(element.parentElement?.getBoundingClientRect().width ?? 0)
-    return prefs.widthOf(column.id) ?? column.defaultWidth ?? (measured > 0 ? measured : column.minWidth ?? MIN_RESIZE)
-  }
 
   const startResize = (event: ReactPointerEvent<HTMLSpanElement>, column: DataTableColumn<Row, Id>) => {
     if (event.button !== 0) return
     event.preventDefault()
     event.stopPropagation()
-    // Start from the width actually on screen: an auto column has no specified width, and the
-    // browser is the only one that knows what it currently takes.
-    const rendered = Math.round(event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0)
-    const startWidth = rendered > 0 ? rendered : measure(event.currentTarget, column)
-    // An auto column would take whatever the drag frees or needs, so the edge would stay put while the
-    // pointer moved on. Freeze it for the drag; the columns to the right slide instead.
-    const frozen: Record<string, number> = {}
-    for (const auto of autos) if (auto.id !== column.id) frozen[auto.id] = widths.get(auto.id) ?? auto.minWidth ?? MIN_RESIZE
-    const fitted: Record<string, number> = {}
-    if (fit) {
-      for (const other of visible) {
-        const width = widths.get(other.id)
-        if (other.id !== column.id && !autos.includes(other) && width !== undefined) fitted[other.id] = width
-      }
-    }
-    const next: DragState = { id: column.id, startX: event.clientX, startWidth, width: startWidth, frozen, fitted }
+    const startWidth = widthFor(column) ?? column.minWidth ?? MIN_RESIZE
+    const rendered = event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0
+    const next: DragState = { id: column.id, startX: event.clientX, startWidth, width: startWidth, scale: rendered > 0 ? rendered / startWidth : 1, others: widths }
     dragRef.current = next
     setDrag(next)
     event.currentTarget.setPointerCapture?.(event.pointerId)
@@ -374,7 +299,7 @@ export function DataTable<Row, Id extends string = string>({
     const current = dragRef.current
     if (!current || current.id !== column.id) return
     const min = column.minWidth ?? MIN_RESIZE
-    const width = Math.min(MAX_RESIZE, Math.max(min, Math.round(current.startWidth + event.clientX - current.startX)))
+    const width = Math.min(MAX_RESIZE, Math.max(min, Math.round(current.startWidth + (event.clientX - current.startX) / current.scale)))
     const next = { ...current, width }
     dragRef.current = next
     setDrag(next)
@@ -385,11 +310,7 @@ export function DataTable<Row, Id extends string = string>({
     if (!current || current.id !== column.id) return
     event.preventDefault()
     // A plain click on the handle is not a resize: do not pin an auto-width column to a number.
-    if (current.width !== current.startWidth) {
-      prefs.setWidth(column.id, current.width)
-      // The frozen auto columns keep the width they had, or they would take the remainder back on release.
-      for (const [id, width] of Object.entries(current.frozen)) prefs.setWidth(id, width)
-    }
+    if (current.width !== current.startWidth) prefs.setWidth(column.id, current.width, containerWidth)
     dragRef.current = null
     setDrag(null)
     event.currentTarget.releasePointerCapture?.(event.pointerId)
@@ -404,10 +325,10 @@ export function DataTable<Row, Id extends string = string>({
   const resizeByKey = (event: ReactKeyboardEvent<HTMLSpanElement>, column: DataTableColumn<Row, Id>) => {
     if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return
     event.preventDefault()
-    const current = measure(event.currentTarget, column)
+    const current = widthFor(column) ?? column.minWidth ?? MIN_RESIZE
     const step = event.shiftKey ? 32 : 8
     const next = current + (event.key === 'ArrowRight' ? step : -step)
-    prefs.setWidth(column.id, Math.max(column.minWidth ?? MIN_RESIZE, next))
+    prefs.setWidth(column.id, Math.max(column.minWidth ?? MIN_RESIZE, next), containerWidth)
   }
 
   // Long press (touch, or mouse at phone width): after HOLD_MS without moving more than HOLD_SLOP, report the row, so the
@@ -461,6 +382,7 @@ export function DataTable<Row, Id extends string = string>({
     if (!wrap) return
     const cells = Array.from(wrap.querySelectorAll<HTMLElement>('th:not(.pinned), td:not(.pinned)'))
     const pin = wrap.querySelector<HTMLElement>('td.pinned, th.pinned')
+    // Only the wide table scrolls sideways.
     const wide = typeof window.matchMedia === 'function' && window.matchMedia(WIDE_TABLE).matches
     const pinLeft = pin && wide && wrap.hasAttribute('data-overflow') ? pin.getBoundingClientRect().left : undefined
     // Read every box first, then write, so the pass is one layout.
@@ -495,6 +417,7 @@ export function DataTable<Row, Id extends string = string>({
       <table
         className={className ? `dt ${className}` : 'dt'}
         aria-label={label}
+        data-turn={turn.way}
         style={{ width: `${tableWidth}px` }}
       >
         <colgroup>
@@ -560,7 +483,8 @@ export function DataTable<Row, Id extends string = string>({
             })}
           </tr>
         </thead>
-        <tbody>
+        {/* A new key for each turn starts the slide again. Its end takes the mark (and the paint containment) away. */}
+        <tbody key={turn.count} onAnimationEnd={(event) => { if (event.target === event.currentTarget) setTurn((now) => ({ ...now, way: undefined })) }}>
           {loading &&
             Array.from({ length: loadingRows }, (_, index) => (
               <tr key={`skeleton-${index}`}>
@@ -656,10 +580,7 @@ export function DataTable<Row, Id extends string = string>({
             label={`${label} pages`}
             page={current + 1}
             pages={pages}
-            hasPrev={current > 0}
-            hasNext={current < pages - 1}
-            onPrev={() => setPage(current - 1)}
-            onNext={() => setPage(current + 1)}
+            onPage={(next) => setPage(next - 1)}
           />
         )}
         {pagerExtra}

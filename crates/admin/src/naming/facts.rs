@@ -5,12 +5,14 @@
 //! come from the probe's track rows.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
+use moss_acquisition::quality::{original_language, scoring, BuiltFormats};
 use moss_catalog::{Episode, Movie, Series, Track, VideoFile};
 use moss_release::naming::{
     EpisodeInfo, FileInfo, MediaFacts, MovieInfo, QualityName, SeriesInfo, SeriesKind,
 };
-use moss_release::{parse, Candidate, CustomFormat, FormatSet, Quality};
+use moss_release::{parse, Candidate, Quality};
 
 /// The file's name without its directory and extension.
 pub(super) fn stem(rel_path: &str) -> &str {
@@ -119,25 +121,37 @@ pub(super) fn media_facts(tracks: &[Track], bit_depth: Option<u8>) -> Option<Med
     })
 }
 
-/// The formats a file is held against, built once per plan. Matched by id,
-/// as everywhere else; only the name that goes into the file name is a name.
-pub(super) struct Formats {
-    set: FormatSet,
-    /// `(id, name)` of the formats flagged "include in name".
-    included: Vec<(String, String)>,
-}
-
-impl Formats {
-    pub(super) fn new(formats: &[(String, CustomFormat)]) -> Formats {
-        Formats {
-            set: FormatSet::new(formats.iter().map(|(id, f)| (id.as_str(), f))),
-            included: formats
-                .iter()
-                .filter(|(_, f)| f.include_in_name)
-                .map(|(id, f)| (id.clone(), f.name.clone()))
-                .collect(),
-        }
+/// The names of the formats that go into the name of `file`: the ones with
+/// "include in name" that its current name matches. `language` is the title's
+/// original language, as the catalog has it.
+pub(super) async fn format_names(
+    file: &VideoFile,
+    language: &str,
+    formats: &Arc<BuiltFormats>,
+) -> Vec<String> {
+    if !formats.stored.iter().any(|f| f.format.include_in_name) {
+        return Vec::new();
     }
+    let formats = Arc::clone(formats);
+    let set = formats
+        .compiled
+        .for_title(original_language(language).as_deref());
+    let (path, size) = (file.rel_path.clone(), u64::try_from(file.size).ok());
+    scoring(move || {
+        let stem = stem(&path);
+        let parsed = parse(stem);
+        let matched = set.matching(&Candidate {
+            size_bytes: size,
+            ..Candidate::named(stem, &parsed)
+        });
+        formats
+            .stored
+            .iter()
+            .filter(|f| f.format.include_in_name && matched.contains(&f.id.as_str()))
+            .map(|f| f.format.name.clone())
+            .collect()
+    })
+    .await
 }
 
 /// What the engine needs to name `file`, read from the file's current name,
@@ -146,23 +160,10 @@ pub(super) fn file_info(
     file: &VideoFile,
     tracks: &[Track],
     titles: &HashMap<Quality, String>,
-    formats: &Formats,
+    custom_formats: Vec<String>,
 ) -> FileInfo {
     let stem = stem(&file.rel_path);
     let parsed = parse(stem);
-    let flags: [String; 0] = [];
-    let matched = formats.set.matching(&Candidate {
-        name: stem,
-        parsed: &parsed,
-        size_bytes: u64::try_from(file.size).ok(),
-        flags: &flags,
-    });
-    let custom_formats = formats
-        .included
-        .iter()
-        .filter(|(id, _)| matched.iter().any(|m| m == id))
-        .map(|(_, name)| name.clone())
-        .collect();
     // An unknown quality still has a title, as in Radarr (`Unknown`).
     let quality = Some(QualityName {
         title: titles

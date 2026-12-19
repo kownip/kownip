@@ -2,15 +2,16 @@
 /* The running-jobs card at the top of the Jobs page. */
 .running-jobs { display: grid; gap: 12px; padding: 4px 0; align-content: start; min-width: 0; }
 .running-jobs h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
-.running-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; }
+/* The rows share their columns, so the bars start and end in line however long a job runs. */
+.running-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr) auto; column-gap: 16px; }
 .running-jobs li + li { border-top: 1px solid var(--surface-line); }
-.running-jobs li { padding: 10px 0; display: grid; grid-template-columns: minmax(120px, 1fr) minmax(0, 2fr) auto; align-items: center; gap: 16px; }
+.running-jobs li { padding: 10px 0; display: grid; grid-template-columns: subgrid; grid-column: 1 / -1; align-items: center; row-gap: 8px; }
 .running-jobs .rj-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); text-decoration: none; }
 .running-jobs .rj-title:hover { text-decoration: underline; }
-.running-jobs .rj-time { color: var(--faint); font-family: var(--mono); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.running-jobs .rj-time { color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; text-align: end; }
 .running-jobs .rj-none, .running-jobs .rj-more { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
 @media (max-width: 860px) {
-  .running-jobs li { grid-template-columns: minmax(0, 1fr) auto; }
+  .running-jobs ul { grid-template-columns: minmax(0, 1fr) auto; }
   .running-jobs .rj-bar { grid-column: 1 / -1; grid-row: 2; }
 }
 }

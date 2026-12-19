@@ -55,7 +55,7 @@ function mount() {
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
       <ToastProvider>
-        <MemoryRouter initialEntries={[adminPath('/settings')]}><PagesMount /></MemoryRouter>
+        <MemoryRouter initialEntries={[adminPath('/networking')]}><PagesMount /></MemoryRouter>
       </ToastProvider>
     </QueryClientProvider>,
   )
@@ -66,7 +66,7 @@ const section = async () => (await screen.findByRole('heading', { name: 'HTTPS' 
 test('turning HTTPS on warns first, and saves only after it is confirmed', async () => {
   mount()
   const https = await section()
-  fireEvent.click(within(within(https).getByRole('radiogroup', { name: 'HTTPS' })).getByRole('radio', { name: 'true' }))
+  fireEvent.click(within(within(https).getByRole('radiogroup', { name: 'HTTPS' })).getByRole('radio', { name: 'On' }))
   const dialog = await screen.findByRole('alertdialog', { name: 'Turn on HTTPS?' })
   expect(dialog).toHaveTextContent(/browser does not trust the certificate/)
   expect(dialog).toHaveTextContent(/passkeys do not work/)

@@ -159,6 +159,7 @@ async fn env() -> Env {
             download_client_id: None,
             tags: Vec::new(),
             rss: true,
+            multi_languages: Vec::new(),
         },
         &Secret::new("k"),
         Some(true),

@@ -15,7 +15,7 @@ export function dependentsLine(counts: ClientDependents, protocol: Protocol): st
   const from = protocol === 'torrent' ? 'this client' : 'Usenet'
   const parts = [
     ...(counts.episodes > 0 ? [plural(counts.episodes, 'episode', 'episodes')] : []),
-    ...(counts.movies > 0 ? [plural(counts.movies, 'film', 'films')] : []),
+    ...(counts.movies > 0 ? [plural(counts.movies, 'movie', 'movies')] : []),
   ]
   const total = counts.episodes + counts.movies
   if (parts.length === 0) return `${plural(counts.files, 'file streams', 'files stream')} from ${from}.`

@@ -1,25 +1,23 @@
-import { useCallback, useEffect, useMemo, useState } from 'react'
+import { LeadPager } from '../components/Pagination'
+import { useMemo, useState } from 'react'
 import { useNavigate } from '../router'
 import { useCancelJob, useCancelJobs, useJobs, useRerunJob } from '../api/queries/jobs'
 import { useLibraries } from '../api/queries/libraries'
 import {
-  ChevronIcon,
-  CloseIcon,
   ErrorIcon,
   FilterIcon,
   GearIcon,
-  SelectAllIcon,
-  SelectModeIcon,
   StopIcon,
   Menu,
   type MenuEntry,
   useNow, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
+import { SelectTools } from '../components/SelectTools'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { useRowSelection } from '../hooks/useRowSelection'
-import { QueueCard } from './QueueCard'
+import { ActivityCard } from './ActivityCard'
 import { RunningJobs } from './RunningJobs'
 import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
@@ -77,19 +75,8 @@ export function Jobs() {
 
   const shown = rows.filter((r) => matchesFilter(r.job, filter))
   const select = useRowSelection(shown.map((r) => r.job.id))
-  const selectedCount = select.selection.size
   const runningSelected = shown.filter((r) => select.selection.has(r.job.id) && r.job.state === 'running')
   const runningNow = rows.filter((r) => r.job.state === 'running').length
-
-  // Select mode is its own state, exactly as on Libraries: entered by the toolbar's select-mode
-  // button or a long press, and left by the clear/× control or Escape. Deselecting the last row
-  // does not leave it, and a selection never turns the mode on behind the user's back.
-  const [selecting, setSelecting] = useState(false)
-  const allVisibleSelected = shown.length > 0 && select.allVisibleSelected
-  const longPressRow = (id: string) => {
-    setSelecting(true)
-    select.selectRow(id, { shift: false, meta: false, ctrl: false })
-  }
 
   const loading = jobsQ.isPending
   const failed = jobsQ.isError && !jobsQ.data
@@ -101,36 +88,6 @@ export function Jobs() {
     const ids = runningSelected.map((r) => r.job.id)
     if (ids.length === 0 || cancelMany.isPending) return
     cancelMany.mutate(ids, { onSuccess: () => select.clear() })
-  }
-
-  const clearRows = select.clear
-  const clearSelection = useCallback(() => {
-    setSelecting(false)
-    clearRows()
-  }, [clearRows])
-
-  // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
-  // belongs to a text field. Capture phase, and the press is marked handled, so the shell's
-  // Escape-to-leave does not also fire.
-  useEffect(() => {
-    if (!selecting) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented) return
-      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"], dialog[open]')) return
-      const target = event.target instanceof Element ? event.target : null
-      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
-      event.preventDefault()
-      clearSelection()
-    }
-    window.addEventListener('keydown', onKey, true)
-    return () => window.removeEventListener('keydown', onKey, true)
-  }, [selecting, clearSelection])
-
-  // The one button in the select-all slot: off, it enters select mode with nothing selected. On, it
-  // selects every visible job, or clears that selection, and stays in the mode either way.
-  const toggleSelectMode = () => {
-    if (!selecting) setSelecting(true)
-    else select.toggleAllVisible()
   }
 
   const count = (id: JobFilter) => rows.filter((r) => matchesFilter(r.job, id)).length
@@ -166,14 +123,6 @@ export function Jobs() {
     ? 'Table settings'
     : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
 
-  const jobsWord = jobWord(shown.length)
-  const selectButtonLabel = !selecting
-    ? 'Select mode'
-    : shown.length === 0
-      ? 'Select all jobs'
-      : allVisibleSelected
-        ? `Deselect all ${jobsWord}`
-        : `Select all ${jobsWord}`
   const cancelLabel = `Cancel ${jobWord(runningSelected.length)} running`
   const resultCount = [
     filter === 'all' ? jobWord(shown.length) : `${shown.length} of ${jobWord(rows.length)}`,
@@ -189,8 +138,8 @@ export function Jobs() {
       prefs={tablePrefs}
       loading={skeleton}
       onRowSelect={select.selectRow}
-      onRowLongPress={longPressRow}
-      selecting={selecting}
+      onRowLongPress={select.longPressRow}
+      selecting={select.selecting}
       onOrderChange={select.rememberOrder}
       actions={{ onOpen: (id) => navigate(`/jobs/${id}`), onCancel: (id) => cancel.mutate(id), onRerun: (job) => rerun.mutate(job) }}
       bulk={{ onCancel: cancelSelection }}
@@ -223,7 +172,7 @@ export function Jobs() {
 
       <div className="jobs-top">
         <RunningJobs rows={rows.filter((row) => row.job.state === 'running')} now={now} />
-        <QueueCard />
+        <ActivityCard />
       </div>
 
       {stale && (
@@ -241,60 +190,23 @@ export function Jobs() {
         lead={
           <>
             <span className="count">{loading || failed ? '' : resultCount}</span>
-            {!loading && !failed && pages > 1 && (
-              <span className="lead-pager">
-                <button type="button" className="icon-btn lead-prev" aria-label="Previous page" disabled={here === 0} onClick={() => setPage(here - 1)}><ChevronIcon /></button>
-                <span className="lead-where" aria-live="polite">{here + 1} / {pages}</span>
-                <button type="button" className="icon-btn lead-next" aria-label="Next page" disabled={here >= pages - 1} onClick={() => setPage(here + 1)}><ChevronIcon /></button>
-              </span>
-            )}
+            {!loading && !failed && pages > 1 && <LeadPager page={here + 1} pages={pages} onPage={(next) => setPage(next - 1)} />}
             <span className="toolbar-note">Job history follows the server’s retention settings.</span>
           </>
         }
       >
-        {selecting && (
-          <>
-            <ToolGroup bulk float>
-              <span className="sel-count">{selectedCount} selected</span>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={cancelLabel}
-                disabled={runningSelected.length === 0 || cancelMany.isPending}
-                onClick={cancelSelection}
-              >
-                <StopIcon />
-                <Tip>{runningSelected.length === 0 ? 'None of the selected jobs are running' : cancelLabel}</Tip>
-              </button>
-              <button
-                type="button"
-                className="icon-btn bulk-clear"
-                aria-label={selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}
-                onClick={clearSelection}
-              >
-                <CloseIcon />
-                <Tip>{selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}</Tip>
-              </button>
-            </ToolGroup>
-            <ToolDivider />
-          </>
-        )}
-        <ToolGroup bulk>
+        <SelectTools select={select} count={jobWord} all="jobs">
           <button
             type="button"
-            className="icon-btn bulk-select"
-            aria-label={selectButtonLabel}
-            aria-pressed={selecting ? allVisibleSelected : false}
-            disabled={shown.length === 0}
-            onClick={toggleSelectMode}
+            className="icon-btn"
+            aria-label={cancelLabel}
+            disabled={runningSelected.length === 0 || cancelMany.isPending}
+            onClick={cancelSelection}
           >
-            {selecting ? <SelectAllIcon /> : <SelectModeIcon />}
-            <Tip>{selectButtonLabel}</Tip>
+            <StopIcon />
+            <Tip>{runningSelected.length === 0 ? 'None of the selected jobs are running' : cancelLabel}</Tip>
           </button>
-          <span className="sr" aria-live="polite">
-            {selectedCount > 0 ? `${jobWord(selectedCount)} selected` : 'Selection cleared'}
-          </span>
-        </ToolGroup>
+        </SelectTools>
         <ToolDivider />
         <ToolGroup>
           <Menu

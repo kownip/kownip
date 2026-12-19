@@ -177,6 +177,9 @@ pub struct Item {
     pub kind: String,
     /// The title.
     pub title: String,
+    /// The series' id, for episodes: a link opens the episode on its page.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub series_id: String,
     /// The series title, for episodes.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub series_title: String,

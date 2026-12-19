@@ -26,7 +26,7 @@ use crate::serve::fuse::{FuseOps, MAX_READ, ROOT_INO};
 use crate::tree;
 use crate::tree::fs::Tree;
 use moss_catalog::Store;
-use moss_jobs::schedules::MountState;
+use moss_jobs::services::MountState;
 use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY};
 use moss_platform::config::SettingValue;
 use moss_platform::db::dbtest::TestDb;

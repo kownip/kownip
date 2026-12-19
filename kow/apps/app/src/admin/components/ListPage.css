@@ -50,16 +50,14 @@
 .live-table .pill { max-width: 100%; }
 .list-page .pill .pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-page .bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-md); margin-top: 4px; font-variant-numeric: tabular-nums; }
-.list-page .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #444; overflow: hidden; }
-.list-page .bar i { display: block; height: 100%; background: var(--scan); }
-.list-page .btn[disabled] { opacity: 0.6; cursor: progress; }
+.list-page .bar { grid-column: 1 / -1; height: var(--chart-bar-h); border-radius: var(--radius-control); background: var(--chart-track); overflow: hidden; }
+.list-page .bar i { display: block; height: 100%; border-radius: inherit; background: var(--scan); }
 .list-page .row-menu { width: 32px; height: 32px; margin-left: auto; }
 .list-page .row-menu svg { width: 18px; height: 18px; }
 .list-page .live-walk { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: 18px; white-space: normal; }
 .list-page .live-bar { min-width: 0; }
 .list-page .dt-flat .bar-l { margin-top: 0; gap: 8px; font-size: var(--fs-sm); }
-.list-page .dt-flat .bar { height: 6px; margin-top: 6px; border-radius: 3px; }
-.list-page .dt-flat .bar i { border-radius: 3px; }
+.list-page .dt-flat .bar { margin-top: var(--space-2xs); }
 .list-page .failed-list { list-style: none; display: grid; gap: 8px; }
 .list-page .failed-list li { display: grid; gap: 2px; padding: 10px 12px; overflow-wrap: anywhere; }
 .list-page .failed-list .m { color: var(--muted); font-size: var(--fs-md); }

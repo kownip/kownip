@@ -57,32 +57,35 @@ export function EpisodeTable({ items, marks, onMark, onMarkAll, progress, eyebro
   const all = items.length > 0 && items.every((e) => marks.has(episodeKey(e)))
   const some = !all && items.some((e) => marks.has(episodeKey(e)))
   return (
-    <table className="td-table" data-marking={all || some || undefined}>
-      <thead>
-        <tr>
-          <th className="td-tc-lead"><Checkbox aria-label="Select all episodes" checked={all} indeterminate={some} onChange={() => onMarkAll(!all)} /></th>
-          <th className="td-tc-title" scope="col">Title</th>
-          <th className="td-tc-date" scope="col">Aired</th>
-          <th className="td-tc-run" scope="col">Length</th>
-          <th className="td-tc-status" scope="col">Status</th>
-          <th className="td-tc-video" scope="col">Video</th>
-          <th className="td-tc-audio" scope="col">Audio</th>
-          <th className="td-tc-subs" scope="col">Subtitles</th>
-          {segments && <th className="td-tc-seg" scope="col">Intro/Credits</th>}
-          {monitoring && <th className="td-tc-mon" scope="col">Monitored</th>}
-          {monitoring && onSearch && <th className="td-tc-search"><span className="td-sr">Search</span></th>}
-          <th className="td-tc-act"><span className="td-sr">Actions</span></th>
-        </tr>
-      </thead>
-      <tbody>
-        {items.map((e) => (
-          <TableRow key={episodeKey(e)} ep={e} marked={marks.has(episodeKey(e))} onMark={onMark} progress={isOwned(e) ? progress.get(e.id) : undefined} eyebrow={eyebrow(e)} play={play}
-            monitor={monitorOf(e)} adminEntries={adminEntries(e)} searching={searching(e)} acq={activityOf(e)} quality={quality}
-            segments={segments && isOwned(e) ? segments.get(e.id) : undefined} showSegments={!!segments} showMonitor={monitoring} showSearch={monitoring && !!onSearch}
-            onSegments={() => onSegments(e)} onMonitor={(on) => onMonitor?.(e, on)} onSearch={onSearch?.(e)} onDelete={onDelete?.(e)} onDetails={() => onDetails(episodeKey(e))} />
-        ))}
-      </tbody>
-    </table>
+    <>
+      <div className="td-table-glass" data-material="bar" aria-hidden="true" />
+      <table className="td-table" data-marking={all || some || undefined}>
+        <thead>
+          <tr>
+            <th className="td-tc-lead"><Checkbox aria-label="Select all episodes" checked={all} indeterminate={some} onChange={() => onMarkAll(!all)} /></th>
+            <th className="td-tc-title" scope="col">Title</th>
+            <th className="td-tc-date" scope="col">Aired</th>
+            <th className="td-tc-run" scope="col">Length</th>
+            <th className="td-tc-status" scope="col">Status</th>
+            <th className="td-tc-video" scope="col">Video</th>
+            <th className="td-tc-audio" scope="col">Audio</th>
+            <th className="td-tc-subs" scope="col">Subtitles</th>
+            {segments && <th className="td-tc-seg" scope="col">Intro/Credits</th>}
+            {monitoring && <th className="td-tc-mon" scope="col">Monitored</th>}
+            {monitoring && onSearch && <th className="td-tc-search"><span className="td-sr">Search</span></th>}
+            <th className="td-tc-act"><span className="td-sr">Actions</span></th>
+          </tr>
+        </thead>
+        <tbody>
+          {items.map((e) => (
+            <TableRow key={episodeKey(e)} ep={e} marked={marks.has(episodeKey(e))} onMark={onMark} progress={isOwned(e) ? progress.get(e.id) : undefined} eyebrow={eyebrow(e)} play={play}
+              monitor={monitorOf(e)} adminEntries={adminEntries(e)} searching={searching(e)} acq={activityOf(e)} quality={quality}
+              segments={segments && isOwned(e) ? segments.get(e.id) : undefined} showSegments={!!segments} showMonitor={monitoring} showSearch={monitoring && !!onSearch}
+              onSegments={() => onSegments(e)} onMonitor={(on) => onMonitor?.(e, on)} onSearch={onSearch?.(e)} onDelete={onDelete?.(e)} onDetails={() => onDetails(episodeKey(e))} />
+          ))}
+        </tbody>
+      </table>
+    </>
   )
 }
 

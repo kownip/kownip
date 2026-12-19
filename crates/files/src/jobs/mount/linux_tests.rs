@@ -24,7 +24,7 @@ use super::{mountinfo, Found, MountBackend, Needs, Supervisor, Target};
 use crate::keys::Keys;
 use crate::serve::nfs::{Nfs, Settings};
 use moss_catalog::Store;
-use moss_jobs::schedules::{MountState, MountStatus};
+use moss_jobs::services::{MountState, MountStatus};
 use moss_platform::db::Db;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Counter;

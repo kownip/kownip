@@ -10,6 +10,7 @@
 use std::sync::Arc;
 
 use super::grab::{GrabError, GrabStore};
+use super::holds::How;
 use super::poll::{GrabEvents, Removed};
 use super::requests::RequestStore;
 use super::titles::{Error as SearchError, TitleKind, TitleSearch};
@@ -137,10 +138,14 @@ impl Redownload {
 
     async fn search_one(&self, grab_id: &str, r: &TitleRef) {
         let done = match (r.kind.as_str(), &r.episode_id) {
-            (_, Some(episode)) => self.search.search_episode(episode).await.map(|_| ()),
+            (_, Some(episode)) => self
+                .search
+                .search_episode(episode, How::Automatic)
+                .await
+                .map(|_| ()),
             ("movie", None) => self
                 .search
-                .search_title(TitleKind::Movie, &r.id, &|_| {})
+                .search_title(TitleKind::Movie, &r.id, How::Automatic, &|_| {})
                 .await
                 .map(|_| ()),
             _ => {

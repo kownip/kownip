@@ -370,6 +370,7 @@ async fn the_tags_route_counts_every_use() {
         download_client_id: None,
         tags: vec!["anime".into(), "4k".into()],
         rss: true,
+        multi_languages: Vec::new(),
     };
     acq.create_indexer(
         "i1",

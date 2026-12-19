@@ -285,10 +285,6 @@ implementation items. The first four need the release choice work first, because
 - The minimum score (`formats.min`) is stored and checked by `Profile::score_allows`, but nothing refuses a
   release for it yet. The decision engine (item 4) calls it.
 - `Candidate` takes the indexer flags and the size as given. The indexer client (item 6) fills them.
-- No import of formats from Sonarr or Radarr, and no preset formats (for example HDR, Atmos). Add them when
-  people ask.
-- Conditions use the `regex` crate: no look-around, no back-references. A pattern copied from Sonarr may need a
-  rewrite. The editor shows moss's reason for a pattern it refuses.
 
 ## Decision engine: follow-ups from item 4
 

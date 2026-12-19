@@ -3,7 +3,7 @@ import { lazy, Suspense, useContext, useEffect, useEffectEvent, useId, useMemo, 
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import type { ErrorDescription } from '@kow/shared'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion } from '@kow/shared'
+import { readStored, writeStored, useStored, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, NextEpisodeIcon, OpenPlayerIcon, PauseIcon, PlayIcon, PrevEpisodeIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, ConfirmDialog, DisclosureChevronIcon, ErrorDialog, Preview, WarningIcon, QualityIcon, SettingsIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, reducedMotion, ToastProvider } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, audioPickFor, fileOfPick, reportPlayback, requestPlayback, saveProgress, stopPlayback, saveSubtitle, saveItemAudio, type AudioPick, type Quality, type SavedPick, type SubtitlePick } from '../title/playback'
 import { audioChoices, heightClass, resolution, subtitleChoices, type AudioChoice } from '../title/specs'
@@ -31,7 +31,7 @@ import { episodeQuery, filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKe
 import { DEFAULT_HIDE_CONTROLS, PLAYBACK_DEFAULTS, playbackDocQuery } from '../preferences/playbackDoc'
 import { PLAYER_DEBUG_INFO, PLAYER_VOLUME } from '../storageKeys'
 import './PlayerHost.css'
-import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useStreamSubtitles, useZoomCompensation } from './host/hooks'
+import { enterFullscreen, useCast, useNativeFullscreen, useNowPlaying, useNowPlayingArt, useStreamSubtitles, useZoomCompensation } from './host/hooks'
 import { CLOSE_MS, FADE_MS, HOLD_MS, LATE_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry, playerKeys } from './host/constants'
 import { useMiniBox } from './host/useMiniBox'
 import { useStageBox } from './host/useStageBox'
@@ -83,7 +83,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
   const playbackMenu = useRef<PlaybackMenuHandle>(null)
   const idle = useRef<number>(0)
   // Before the effect that loads the stream, so the stream starts with its name.
-  useNowPlaying(session.title, session.sub)
+  const nowPlayingArt = useNowPlayingArt(session.id)
+  useNowPlaying(session.title, session.sub, nowPlayingArt)
   const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
   const cast = useCast(video)
   const roomSync = useContext(SyncContext)
@@ -631,7 +632,8 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
       )}
 
       {full ? (
-        <>
+        // The player is beside the pages, outside their providers: the Watch Party panel shows its toasts here.
+        <ToastProvider>
           <div className="pl-fade pl-top" /><div className="pl-fade pl-bottom" />
           {debugInfo && (
             <DebugInfo
@@ -730,7 +732,7 @@ function Player({ session, full, stage, onMinimize, onStop, onBack, onExpand, on
               <Btn label="Fullscreen" onClick={fullscreen} ping={pings.full ?? 0}><FullscreenIcon /></Btn>
             </div>
           </div>
-        </>
+        </ToastProvider>
       ) : stage ? (
         <>
           <div className="pl-fade pl-bottom" />

@@ -19,9 +19,11 @@ use super::{not_found, Handler};
 use crate::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
 use crate::jobsapi::StartedJson;
 use moss_acquisition::clients::store::ClientNames;
+use moss_acquisition::holds::How;
 use moss_acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use moss_platform::api::{self, Failure};
 use moss_platform::identity::CurrentUser;
+use moss_platform::timestamp::Timestamp;
 
 /// What `POST /admin/episodes/{id}/search` answers.
 #[derive(Serialize)]
@@ -30,6 +32,9 @@ struct EpisodeSearchBody<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     grab: Option<GrabView<'a>>,
     reasons: &'a [Reason],
+    /// When a held release may be downloaded, for `held`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    held_until: Option<Timestamp>,
     releases_found: usize,
     indexers_asked: usize,
 }
@@ -97,7 +102,7 @@ pub(super) async fn search_episode(
         return Err(no_search());
     };
     let outcome = search
-        .search_episode(&id)
+        .search_episode(&id, How::ByHand)
         .await
         .map_err(search_failure("episode", &id))?;
     // A grab made now kept its client's name now: no names to look up.
@@ -108,6 +113,7 @@ pub(super) async fn search_episode(
             outcome: outcome.kind,
             grab: outcome.grab.as_ref().map(|g| grab_view(g, &names)),
             reasons: &outcome.reasons,
+            held_until: outcome.held_until,
             releases_found: outcome.releases,
             indexers_asked: outcome.indexers_asked,
         },

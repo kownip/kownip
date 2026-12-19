@@ -1,8 +1,8 @@
 import { useContext, useId, useState, type FormEvent } from 'react'
-import { AddIcon, ApiError, BackIcon, Pill, usePhoneLayout, useToast } from '@kow/shared'
+import { AddIcon, ApiError, Pill, usePhoneLayout, useToast } from '@kow/shared'
 import { useClients, useTestClient, type DownloadClientTestResult } from '../../../api/queries/downloadClients'
 import { downloaderInput, type DownloadClientAccount, type DownloadClientAccountInput, type Downloader, type UsenetAccountState } from '../../../api/queries/downloader'
-import { FormGroup, FormNotice } from '../../../components/ModalForm'
+import { FormBack, FormGroup, FormNotice } from '../../../components/ModalForm'
 import { TestNotice, refusalFor, useClientWrites, type Refusal } from '../../../components/clientWrites'
 import { ACCOUNT_STATE, accountRoles, connectionsText, sameAccountElsewhere, sharedAccountHint, sharesText } from '../downloaderModel'
 import { AccountFields } from './AccountFields'
@@ -160,12 +160,9 @@ function AccountEditor({ client, account, onBack }: { client: Downloader; accoun
 
   return (
     <>
-      <form id={formId} className="mform dlr-set-editor" onSubmit={submit} noValidate aria-label={title}>
-        <div className="dlr-set-back">
-          <button type="button" className="btn text" onClick={onBack}><BackIcon />Accounts</button>
-          <h3 className="dlr-set-title">{title}</h3>
-        </div>
-        <FormGroup title="Account" lead="The host, port, user name and password are your Usenet provider's.">
+      <form id={formId} className="mform" onSubmit={submit} noValidate aria-label={title}>
+        <FormBack onClick={onBack}>Accounts</FormBack>
+        <FormGroup title={title} lead="The host, port, user name and password are your Usenet provider's.">
           <AccountFields form={form} set={set} errorOf={errorOf} passwordSaved={!!account?.password_set} self={client.id} />
         </FormGroup>
         {phone && removeButton && <div className="dlr-set-remove">{removeButton}</div>}

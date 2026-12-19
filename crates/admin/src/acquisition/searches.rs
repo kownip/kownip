@@ -300,6 +300,7 @@ impl SearchBody {
             query,
             profile_id: self.profile_id.trim().to_string(),
             runtime_minutes: self.runtime_minutes,
+            original_language: None,
             anime: self.anime,
             interactive: true,
             blocklist: Vec::new(),

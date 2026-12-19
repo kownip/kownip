@@ -1,11 +1,10 @@
 import { useLayoutEffect, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from 'react'
+import { ChevronIcon } from '@kow/shared'
+import type { ChartColor } from './chartColors'
 import './Charts.css'
 
 /* The parts every chart shares: the figure with its legend and its table, the tooltip, the plot's size, and how a
    pointer or the keyboard picks a value. The charts themselves (ColumnChart, LineChart, Heatmap) only draw. */
-
-/** A series hue: `accent` for a chart of one series, `1` and `2` (the `--chart-*` tokens) for a split in two. */
-export type ChartColor = 'accent' | '1' | '2' | '3'
 
 export interface ChartSeries { id: string; name: string; color: ChartColor }
 
@@ -94,7 +93,7 @@ export function ChartTip({ x, width, side, title, rows }: { title: string; rows:
       {rows.map((row) => (
         <span key={row.name} className="chart-tip-row">
           <span className="chart-tip-value">{row.value}</span>
-          {row.color && <i className="chart-tip-key" data-c={row.color} />}
+          {row.color && <ChartKey color={row.color} />}
           <span className="chart-tip-name">{row.name}</span>
         </span>
       ))}
@@ -137,35 +136,45 @@ export function Plot({ label, category, box, focus, live, onPointer, children }:
   )
 }
 
+/** The colour key of a series: a small square, a short line for a line chart, a diamond for failed work. Decoration: the
+    name beside it says what it is. */
+export function ChartKey({ color }: { color: ChartColor }) {
+  return <i className="chart-swatch" data-c={color} aria-hidden="true" />
+}
+
 /** A chart as a figure: its controls and legend over the drawing, and under it the same numbers as a table. The legend
     shows for two series or more; one series is named by the section it sits in. `empty` replaces the drawing when the
-    range has nothing to draw. */
-export function ChartFrame({ label, series, controls, table, empty, className, children }: {
+    range has nothing to draw. `compact` is for a small box such as a widget: the drawing fills the height it is given
+    (`--chart-h-min` at least) with few axis labels, and the legend and the table are there for screen readers only, so
+    the tooltip and the arrow keys name the series. `keys` is the shape of the legend's colour keys. */
+export function ChartFrame({ label, series, controls, table, empty, className, compact, keys, children }: {
   label: string
   series?: ChartSeries[]
   controls?: ReactNode
   table: ChartTable
   empty?: string
   className?: string
+  compact?: boolean
+  keys?: 'line'
   children: ReactNode
 }) {
   const legend = series && series.length > 1 ? series : undefined
   return (
-    <figure className={className ? `chart ${className}` : 'chart'} aria-label={label}>
+    <figure className={className ? `chart ${className}` : 'chart'} aria-label={label} data-compact={compact || undefined} data-keys={keys}>
       {(controls || legend) && (
-        <div className="chart-head">
+        <div className={controls || !compact ? 'chart-head' : 'chart-sr'}>
           {controls && <div className="chart-controls">{controls}</div>}
           {legend && (
-            <ul className="chart-legend" aria-label="Legend">
+            <ul className={compact ? 'chart-sr' : 'chart-legend'} aria-label="Legend">
               {legend.map((s) => (
-                <li key={s.id}><i className="chart-swatch" data-c={s.color} aria-hidden="true" />{s.name}</li>
+                <li key={s.id}><ChartKey color={s.color} />{s.name}</li>
               ))}
             </ul>
           )}
         </div>
       )}
       {empty ? <p className="chart-empty">{empty}</p> : children}
-      {!empty && <ChartTableView label={label} table={table} />}
+      {!empty && (compact ? <div className="chart-sr"><NumbersTable label={label} table={table} /></div> : <ChartTableView label={label} table={table} />)}
     </figure>
   )
 }
@@ -174,23 +183,29 @@ export function ChartFrame({ label, series, controls, table, empty, className, c
 function ChartTableView({ label, table }: { label: string; table: ChartTable }) {
   return (
     <details className="chart-table">
-      <summary>Show the numbers</summary>
+      <summary><ChevronIcon />Show the numbers</summary>
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a scrolling region must be reachable by keyboard */}
       <div className="chart-table-scroll" tabIndex={0} role="region" aria-label={`${label}, as a table`}>
-        <table>
-          <caption className="chart-sr">{label}</caption>
-          <thead>
-            <tr>{table.head.map((h, i) => <th key={h} scope="col" data-num={i > 0 || undefined}>{h}</th>)}</tr>
-          </thead>
-          <tbody>
-            {table.rows.map((row) => (
-              <tr key={row.key}>
-                {row.cells.map((cell, i) => (i === 0 ? <th key={i} scope="row">{cell}</th> : <td key={i}>{cell}</td>))}
-              </tr>
-            ))}
-          </tbody>
-        </table>
+        <NumbersTable label={label} table={table} />
       </div>
     </details>
+  )
+}
+
+function NumbersTable({ label, table }: { label: string; table: ChartTable }) {
+  return (
+    <table>
+      <caption className="chart-sr">{label}</caption>
+      <thead>
+        <tr>{table.head.map((h, i) => <th key={h} scope="col" data-num={i > 0 || undefined}>{h}</th>)}</tr>
+      </thead>
+      <tbody>
+        {table.rows.map((row) => (
+          <tr key={row.key}>
+            {row.cells.map((cell, i) => (i === 0 ? <th key={i} scope="row">{cell}</th> : <td key={i}>{cell}</td>))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
   )
 }

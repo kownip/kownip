@@ -34,7 +34,9 @@
 .hero-copy > :not(.hero-actions) { max-width: 640px; }
 .hero-eyebrow { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .hero-copy h1 .hero-logo { display: block; width: min(100%, 360px); height: 110px; object-fit: contain; object-position: left center; }
-.hero-copy h1 { flex: none; height: 120px; margin: 0; font-size: clamp(var(--fs-title), 6vw, 56px); line-height: 1.05; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.hero-copy h1 { flex: none; height: 120px; margin: 0; font-size: clamp(var(--fs-title), 6vw, 56px); line-height: 1.05; overflow: hidden; overflow-wrap: anywhere; }
+/* On the text itself: a clamp on the heading draws no ellipsis when the title is a button. */
+.hero-title-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--hero-title-lines, 2); line-clamp: var(--hero-title-lines, 2); overflow: hidden; }
 .hero-meta { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .hero-lede { margin: 0; color: var(--meta); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
 

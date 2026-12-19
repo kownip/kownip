@@ -4,7 +4,14 @@
 //! `docs/downloaders.md`.
 //!
 //! - [`activity`]: what the clients say about open grabs now.
+//! - [`rulefile`]: custom formats, quality profiles and quality definitions
+//!   as files, also those of Sonarr and Radarr; and in
+//!   [`rulefile::presets`]: ready-made quality profiles of a public guide.
 //! - [`search`]: ask every enabled indexer, decide and rank what they list.
+//! - [`delays`]: the delay profile: allowed protocols and how long a found
+//!   release waits.
+//! - [`holds`]: the releases that wait, and the job that takes them.
+//! - [`live_rules`]: the age and size limits of every release.
 //! - [`health`]: indexer back-off, limits and the search result cache.
 //! - [`grab`]: send a release to a download client and record it.
 //! - [`poll`]: follow open grabs, [`import`] what finished, put what failed on
@@ -21,24 +28,29 @@
 
 pub mod activity;
 pub mod blocklist;
+mod built_formats;
 pub mod client_redownload;
 pub mod clients;
 pub mod codes;
 pub mod database_id;
+pub mod delays;
 pub mod downloaders;
 pub mod grab;
 pub mod grab_history;
 mod grab_regroup;
 pub mod health;
+pub mod holds;
 pub mod http;
 pub mod import;
 pub mod layout_reconcile;
+pub mod live_rules;
 pub mod naming;
 pub mod outside_jobs;
 pub mod poll;
 pub mod quality;
 pub mod redownload;
 pub mod requests;
+pub mod rulefile;
 pub mod search;
 pub mod stream_sources;
 pub mod streams;

@@ -4,7 +4,7 @@ import type { InsightsFilters, InsightsRange, InsightsSort, InsightsTitleRef } f
 
 export const RANGES = ['24h', '7d', '30d', '90d', '1y', 'all', 'custom'] as const
 export type RangeId = (typeof RANGES)[number]
-export const DEFAULT_RANGE: RangeId = '30d'
+export const DEFAULT_RANGE = '30d' satisfies RangeId
 
 /** The words on the range presets. */
 export const RANGE_LABEL: Record<RangeId, string> = {

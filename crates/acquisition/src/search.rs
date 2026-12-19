@@ -1,17 +1,21 @@
 //! A release search: one query sent to every enabled indexer at once, every
 //! item judged by the decision engine, the accepted ones ranked.
 
+use std::sync::Arc;
+
 use futures_util::future::join_all;
 use thiserror::Error;
 
+use super::delays::DelayStore;
 use super::health::{cache_key, HitKind, PauseReason};
+use super::live_rules::LiveRules;
 use crate::clients::store::{Store as IndexerStore, StoredIndexer};
-use crate::quality::{Error as QualityError, Store as QualityStore};
+use crate::quality::{scoring, BuiltFormats, Error as QualityError, Store as QualityStore};
 use moss_download::indexer::{self, Caps, FetchError, IndexerRelease, Query};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::{
-    decide, rank, Blocked, Context, Decided, Decision, FormatSet, Held, Propers, Protocol, Quality,
-    Release, SizeLimits, TermSet,
+    decide, rank, Blocked, Context, Decided, Decision, DelayProfile, Held, Propers, Protocol,
+    Protocols, Quality, Release, ReleaseLimits, SizeLimits, TermSet,
 };
 
 /// The code of the refusal this module adds to the engine's.
@@ -26,6 +30,9 @@ pub struct SearchInput {
     pub profile_id: String,
     /// The runtime of the film or of one episode, for the size limits.
     pub runtime_minutes: Option<f64>,
+    /// The original language of the title, by its English name, when it is
+    /// known ([`crate::quality::original_language`]).
+    pub original_language: Option<String>,
     /// The title is anime (ranks batches first).
     pub anime: bool,
     /// An administrator started it: indexers enabled for interactive search
@@ -79,6 +86,8 @@ pub struct Found {
     /// The custom formats the decision matched (`decision.matched`), by
     /// name, each with its score under the profile.
     pub custom_formats: Vec<MatchedFormat>,
+    /// It has the best quality the profile allows.
+    pub highest_quality: bool,
 }
 
 /// One custom format a release matches.
@@ -184,6 +193,12 @@ pub struct Outcome {
     /// How many indexers were enabled for the search (asked, cached or
     /// skipped).
     pub asked: usize,
+    /// The delay profile of the title: how long an accepted release waits.
+    pub delay: DelayProfile,
+    /// How old a Usenet post must be, in minutes. An interactive search
+    /// refuses a newer one; any other search holds it until it is old enough
+    /// (`super::holds`), so it is not lost.
+    pub minimum_age_minutes: u32,
 }
 
 /// A search that could not run.
@@ -204,7 +219,44 @@ pub struct Searcher {
     quality: QualityStore,
     blocklist: super::blocklist::Blocklist,
     health: super::health::Health,
+    delays: DelayStore,
+    live: LiveRules,
     http: indexer::Outbound,
+}
+
+/// The releases read for a search, before they are judged.
+pub(super) struct Answers(Vec<Answer>);
+
+impl Answers {
+    /// No release: only the held ones are judged.
+    pub(super) fn none() -> Answers {
+        Answers(Vec::new())
+    }
+
+    /// Releases already read (the RSS sync's).
+    pub(super) fn read(read: Vec<(StoredIndexer, Vec<IndexerRelease>)>) -> Answers {
+        Answers(
+            read.into_iter()
+                .map(|(indexer, items)| Answer {
+                    indexer,
+                    reply: Reply::Fresh(Ok(items)),
+                })
+                .collect(),
+        )
+    }
+
+    /// Whether `indexer_id` listed the item `guid`.
+    fn lists(&self, indexer_id: &str, guid: &str) -> bool {
+        self.0.iter().any(|a| {
+            a.indexer.row.id == indexer_id
+                && match &a.reply {
+                    Reply::Fresh(Ok(items)) | Reply::Cached(items, _) => {
+                        items.iter().any(|i| i.guid == guid)
+                    }
+                    _ => false,
+                }
+        })
+    }
 }
 
 /// What came of one indexer.
@@ -228,10 +280,23 @@ impl Searcher {
         Searcher {
             blocklist: super::blocklist::Blocklist::new(indexers.db()),
             health: super::health::Health::new(indexers.db()),
+            delays: DelayStore::new(indexers.db()),
+            live: LiveRules::default(),
             indexers,
             quality,
             http,
         }
+    }
+
+    /// Judges releases by the limits in `live` (none by default).
+    pub fn with_rules(mut self, live: LiveRules) -> Searcher {
+        self.live = live;
+        self
+    }
+
+    /// The limits every release must pass.
+    pub fn live_rules(&self) -> &LiveRules {
+        &self.live
     }
 
     /// Asks one indexer, unless its cache answers or a pause or limit stops
@@ -368,7 +433,7 @@ impl Searcher {
         };
         let formats = self
             .quality
-            .list_formats()
+            .formats()
             .await
             .map_err(|e| Error::Store(e.to_string()))?;
         let overrides = self
@@ -394,59 +459,103 @@ impl Searcher {
                 .await
                 .map_err(|e| Error::Store(e.to_string()))?,
         );
+        let delay = self
+            .delays
+            .for_tags(input.tags.as_deref().unwrap_or_default())
+            .await
+            .map_err(|e| Error::Store(e.to_string()))?;
         Ok(Rules {
             stored,
             formats,
             limits,
             blocked,
+            delay,
+            release_limits: self.live.limits(),
         })
     }
 
     /// Runs `input` against every enabled indexer the title's tags allow
     /// and judges what they list.
     pub async fn search(&self, input: &SearchInput) -> Result<Outcome, Error> {
-        let rules = self.rules(input).await?;
+        let answers = self.ask_all(input).await?;
+        self.judge(input, answers, Vec::new()).await
+    }
+
+    /// Asks every enabled indexer the title's tags allow.
+    pub(super) async fn ask_all(&self, input: &SearchInput) -> Result<Answers, Error> {
         let indexers: Vec<StoredIndexer> = self
+            .allowed(input)
+            .await?
+            .into_iter()
+            .filter(|i| {
+                let s = &i.row.settings;
+                if input.interactive {
+                    s.enable_interactive_search
+                } else {
+                    s.enable_automatic_search
+                }
+            })
+            .collect();
+        let now = Timestamp::now();
+        Ok(Answers(
+            join_all(indexers.into_iter().map(|i| self.ask(i, input, now))).await,
+        ))
+    }
+
+    /// The indexers the title's tags allow.
+    async fn allowed(&self, input: &SearchInput) -> Result<Vec<StoredIndexer>, Error> {
+        Ok(self
             .indexers
             .list_indexers()
             .await
             .map_err(|e| Error::Store(e.to_string()))?
             .into_iter()
             .filter(|i| {
-                let s = &i.row.settings;
-                let enabled = if input.interactive {
-                    s.enable_interactive_search
-                } else {
-                    s.enable_automatic_search
-                };
-                enabled
-                    && input
-                        .tags
-                        .as_ref()
-                        .is_none_or(|t| super::tags::applies(t, &s.tags))
+                input
+                    .tags
+                    .as_ref()
+                    .is_none_or(|t| super::tags::applies(t, &i.row.settings.tags))
             })
-            .collect();
-        let now = Timestamp::now();
-        let answers = join_all(indexers.into_iter().map(|i| self.ask(i, input, now))).await;
-        Ok(judge(&rules, input, answers, now))
+            .collect())
     }
 
-    /// Judges releases already read (the RSS sync's), as a search for
-    /// `input` would; `input.query` is not sent anywhere.
-    pub async fn judge(
+    /// Judges the releases in `answers` for `input`, together with `held`:
+    /// releases found earlier, each with its indexer's id. A held release
+    /// whose indexer is gone, or no longer allowed by the title's tags, is
+    /// left out; one that `answers` lists again counts once.
+    pub(super) async fn judge(
         &self,
         input: &SearchInput,
-        read: Vec<(StoredIndexer, Vec<IndexerRelease>)>,
+        answers: Answers,
+        held: Vec<(String, IndexerRelease)>,
     ) -> Result<Outcome, Error> {
         let rules = self.rules(input).await?;
-        let answers = read
-            .into_iter()
-            .map(|(indexer, items)| Answer {
-                indexer,
-                reply: Reply::Fresh(Ok(items)),
-            })
-            .collect();
-        Ok(judge(&rules, input, answers, Timestamp::now()))
+        let asked = answers.0.len();
+        let mut all = answers;
+        if !held.is_empty() {
+            let mut earlier: Vec<(String, Vec<IndexerRelease>)> = Vec::new();
+            for (indexer, item) in held {
+                if all.lists(&indexer, &item.guid) {
+                    continue;
+                }
+                match earlier.iter_mut().find(|(id, _)| *id == indexer) {
+                    Some((_, items)) => items.push(item),
+                    None => earlier.push((indexer, vec![item])),
+                }
+            }
+            for indexer in self.allowed(input).await? {
+                if let Some(n) = earlier.iter().position(|(id, _)| *id == indexer.row.id) {
+                    all.0.push(Answer {
+                        reply: Reply::Fresh(Ok(earlier.swap_remove(n).1)),
+                        indexer,
+                    });
+                }
+            }
+        }
+        let input = input.clone();
+        let mut outcome = scoring(move || judge(&rules, &input, all.0, Timestamp::now())).await;
+        outcome.asked = asked;
+        Ok(outcome)
     }
 }
 
@@ -464,9 +573,11 @@ pub enum Recent {
 /// What judging needs, loaded once per search.
 struct Rules {
     stored: crate::quality::StoredProfile,
-    formats: Vec<crate::quality::StoredFormat>,
+    formats: Arc<BuiltFormats>,
     limits: Vec<(Quality, SizeLimits)>,
     blocked: Vec<Blocked>,
+    delay: DelayProfile,
+    release_limits: ReleaseLimits,
 }
 
 /// Judges every answer and ranks the accepted releases.
@@ -476,25 +587,47 @@ fn judge(rules: &Rules, input: &SearchInput, answers: Vec<Answer>, now: Timestam
         formats,
         limits,
         blocked,
+        delay,
+        release_limits,
     } = rules;
-    let format_set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
+    // Only a search a person looks at refuses a post that is too new; any
+    // other holds it (`Outcome::minimum_age_minutes`).
+    let release_limits = ReleaseLimits {
+        minimum_age_minutes: if input.interactive {
+            release_limits.minimum_age_minutes
+        } else {
+            0
+        },
+        ..*release_limits
+    };
+    let highest = stored.profile.items.iter().rposition(|i| i.allowed);
+    let format_set = formats
+        .compiled
+        .for_title(input.original_language.as_deref());
     let terms = TermSet::default();
     let ctx = Context {
         profile: &stored.profile,
         formats: &format_set,
         terms: &terms,
         limits,
+        release_limits,
+        protocols: Protocols {
+            usenet: delay.enable_usenet,
+            torrent: delay.enable_torrent,
+        },
         runtime_minutes: input.runtime_minutes,
         blocklist: blocked,
         held: input.held,
         propers: Propers::default(),
-        preferred_protocol: None,
+        preferred_protocol: delay.preferred_protocol,
         prefer_indexer_flags: false,
         anime: input.anime,
     };
 
     let mut outcome = Outcome {
         asked: answers.len(),
+        delay: *delay,
+        minimum_age_minutes: rules.release_limits.minimum_age_minutes,
         ..Outcome::default()
     };
     for answer in answers {
@@ -529,7 +662,8 @@ fn judge(rules: &Rules, input: &SearchInput, answers: Vec<Answer>, now: Timestam
         };
         let protocol = settings.indexer_kind().protocol();
         for item in items {
-            let release = item.to_release(protocol, settings.priority, now);
+            let mut release = item.to_release(protocol, settings.priority, now);
+            release.multi_languages = settings.multi_languages.clone();
             let decision = decide(&ctx, &release);
             let mut refusals: Vec<Refusal> = decision
                 .rejections
@@ -556,13 +690,14 @@ fn judge(rules: &Rules, input: &SearchInput, answers: Vec<Answer>, now: Timestam
                 .matched
                 .iter()
                 .filter_map(|id| {
-                    let format = formats.iter().find(|f| &f.id == id)?;
                     Some(MatchedFormat {
-                        name: format.format.name.clone(),
+                        name: formats.name_of(id)?.to_string(),
                         score: stored.profile.format_score(&[id.as_str()]),
                     })
                 })
                 .collect();
+            let highest_quality =
+                highest.is_some() && stored.profile.rank(decision.quality) == highest;
             outcome.found.push(Found {
                 indexer_id: answer.indexer.row.id.clone(),
                 indexer_name: settings.name.clone(),
@@ -573,6 +708,7 @@ fn judge(rules: &Rules, input: &SearchInput, answers: Vec<Answer>, now: Timestam
                 refusals,
                 rank: None,
                 custom_formats,
+                highest_quality,
             });
         }
     }

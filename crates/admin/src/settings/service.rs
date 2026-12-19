@@ -11,6 +11,11 @@ use moss_platform::config::{
 };
 use moss_platform::secrets::Secret;
 
+use moss_accounts::ways_in::{Fix, Held, Open, Ways};
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::config::SigninMethods;
+use moss_platform::db::Db;
+
 use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
 use super::workdir::{prepare_work_dir, WORK_DIR_KEY};
 use super::Error;
@@ -58,6 +63,22 @@ pub trait Applier: Send + Sync {
     fn set_secret(&self, key: &str, secret: &Secret);
 }
 
+const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
+const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
+
+/// The caller of the server's own changes. It has no account and so no way to
+/// sign in: it cannot change the sign-in settings.
+pub const SERVER: &str = "";
+
+/// What a change of the sign-in settings is checked against, so it cannot
+/// lock the administrators out ([`moss_accounts::ways_in`]).
+pub struct SignInRule {
+    /// The ways in that are open, with the lock every removal of one holds.
+    pub ways: std::sync::Arc<Ways>,
+    /// Where the users and what they sign in with are stored.
+    pub db: Db,
+}
+
 /// The process facts the service needs beyond the configuration.
 #[derive(Default)]
 pub struct Options {
@@ -78,6 +99,9 @@ pub struct Options {
     /// The checks; a patch runs each one that covers a changed key.
     /// Empty checks nothing.
     pub checks: Vec<std::sync::Arc<dyn SettingsCheck>>,
+    /// The rule that keeps a way in for an administrator. `None` only in tests
+    /// with no users.
+    pub sign_in: Option<SignInRule>,
 }
 
 /// Merges stored values, the environment and defaults, and applies changes
@@ -92,6 +116,7 @@ pub struct Service {
     libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
     running: HashMap<String, String>,
     checks: Vec<std::sync::Arc<dyn SettingsCheck>>,
+    sign_in: Option<SignInRule>,
     /// Serialises patches so a later one sees the earlier one.
     mu: tokio::sync::Mutex<()>,
 }
@@ -115,6 +140,7 @@ impl Service {
             libraries: opts.libraries,
             running: opts.running,
             checks: opts.checks,
+            sign_in: opts.sign_in,
             mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -165,9 +191,11 @@ impl Service {
 
     /// Validates every key and value, stores the whole patch in one
     /// transaction, then applies each changed setting live. Nothing is stored
-    /// or applied when any part is rejected.
+    /// or applied when any part is rejected. `caller` is the administrator who
+    /// asks; they keep a way to sign in.
     pub async fn patch(
         &self,
+        caller: &str,
         patch: BTreeMap<String, Box<RawValue>>,
     ) -> Result<Vec<Resolved>, Failure> {
         let _guard = self.mu.lock().await;
@@ -251,6 +279,9 @@ impl Service {
             }
         }
         self.run_checks(&changes, &set, &remove).await?;
+        // Held until the change is in effect: a passkey or password removed
+        // meanwhile would be judged by the old settings.
+        let _ways = self.keep_a_way_in(caller, &set, &remove).await?;
 
         self.store
             .apply(set, remove)
@@ -308,17 +339,7 @@ impl Service {
         if checks.is_empty() {
             return Ok(());
         }
-        let mut stored = self.store.all().await.map_err(Failure::internal)?;
-        for key in remove {
-            stored.remove(key);
-        }
-        stored.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
-        let stored: HashMap<String, String> = stored.into_iter().collect();
-        let lookup = &self.lookup_env;
-        let resolved = self
-            .settings
-            .resolve(&stored, &|key| lookup(key))
-            .map_err(|e| Failure::internal(Error::new(format!("settings: resolve: {e}"))))?;
+        let resolved = self.resolved_after(set, remove).await?;
         for check in checks {
             check
                 .check(&resolved)
@@ -326,6 +347,65 @@ impl Service {
                 .map_err(|(key, reason)| Failure::Api(invalid_value(&key, &reason)))?;
         }
         Ok(())
+    }
+
+    /// Every setting as it would be in effect after a patch of `set` and
+    /// `remove`, a reset to the environment or default included.
+    async fn resolved_after(
+        &self,
+        set: &BTreeMap<String, String>,
+        remove: &[String],
+    ) -> Result<Vec<Resolved>, Failure> {
+        let mut stored = self.store.all().await.map_err(Failure::internal)?;
+        for key in remove {
+            stored.remove(key);
+        }
+        stored.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
+        let stored: HashMap<String, String> = stored.into_iter().collect();
+        let lookup = &self.lookup_env;
+        self.settings
+            .resolve(&stored, &|key| lookup(key))
+            .map_err(|e| Failure::internal(Error::new(format!("settings: resolve: {e}"))))
+    }
+
+    /// Refuses a patch of the sign-in settings after which `caller`, or every
+    /// administrator, could not sign in. The answer keeps every removal of a
+    /// way in waiting; `None` when the patch names no sign-in setting.
+    async fn keep_a_way_in(
+        &self,
+        caller: &str,
+        set: &BTreeMap<String, String>,
+        remove: &[String],
+    ) -> Result<Option<Held<'_>>, Failure> {
+        let names = |key: &str| set.contains_key(key) || remove.iter().any(|r| r == key);
+        let methods = names(SIGNIN_METHODS_KEY);
+        let Some(rule) = &self.sign_in else {
+            return Ok(None);
+        };
+        if !methods && !names(PUBLIC_URL_KEY) {
+            return Ok(None);
+        }
+        let resolved = self.resolved_after(set, remove).await?;
+        let text = |key: &str| {
+            resolved
+                .iter()
+                .find(|r| r.key() == key)
+                .map(|r| r.value.text().trim())
+                .unwrap_or_default()
+        };
+        let after = Open::of(
+            PublicUrl::parse(text(PUBLIC_URL_KEY)).ok().as_ref(),
+            SigninMethods::parse(text(SIGNIN_METHODS_KEY)).unwrap_or_default(),
+        );
+        let held = rule.ways.hold().await;
+        let refused = held
+            .check_settings(&rule.db, &after, caller, methods)
+            .await
+            .map_err(Failure::internal)?;
+        match refused {
+            None => Ok(Some(held)),
+            Some(fix) => Err(Failure::Api(lockout(fix, methods))),
+        }
     }
 
     async fn library_roots(&self) -> Result<Vec<String>, Failure> {
@@ -400,6 +480,34 @@ fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
         }),
         Err(e) => Err(Failure::Api(invalid_value(&setting.key, e.message()))),
     }
+}
+
+/// The refusal of a change that would lock the administrators out. `methods`
+/// tells whether the sign-in methods were changed, not only the public URL.
+fn lockout(fix: Fix, methods: bool) -> api::Error {
+    let message = match fix {
+        Fix::SetPassword => "set a password first: you could not sign in after this change",
+        Fix::AddPasskey => {
+            "add a passkey to your own account first: you could not sign in after this change"
+        }
+        Fix::UsePasskey => {
+            "sign in once with your passkey first: it is not known to work for the public URL"
+        }
+        Fix::TurnOnPasswords => {
+            "turn password sign-in on first: your passkeys would not work after this change"
+        }
+        Fix::SetPublicUrl => {
+            "set a public URL with a host name first: passkeys do not work without one"
+        }
+        Fix::GiveAdminAWayIn => "no administrator could sign in after this change",
+    };
+    let key = if methods {
+        SIGNIN_METHODS_KEY
+    } else {
+        PUBLIC_URL_KEY
+    };
+    api::conflict(crate::codes::SIGN_IN_LOCKOUT, message)
+        .with_details(serde_json::json!({ "key": key, "fix": fix.as_str() }))
 }
 
 pub(crate) fn invalid_value(key: &str, reason: &str) -> api::Error {

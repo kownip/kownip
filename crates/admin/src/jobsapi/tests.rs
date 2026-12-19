@@ -1026,3 +1026,272 @@ async fn library_files_failed_state_lists_only_failures() {
 // The search index's rebuild route (reindex_returns_location_of_the_job) is
 // tested with search, in moss's src/search/tasks_tests.rs: it needs the
 // search index, which sits above this crate.
+
+// --- the queue view --------------------------------------------------------
+
+/// A job of `kind` that ended now, with its task counters.
+async fn ended(env: &Env, kind: &str, key: &str, done: i64, failed: i64) {
+    let db = env.store.db();
+    let now = Timestamp::now().0;
+    db.query(
+        "INSERT INTO jobs (id, kind, key, priority, state, tasks_total, tasks_done, \
+         tasks_failed, created_at, finished_at) VALUES (?, ?, ?, 2, 'completed', ?, ?, ?, ?, ?)",
+    )
+    .bind(key)
+    .bind(kind)
+    .bind(key)
+    .bind(done + failed)
+    .bind(done)
+    .bind(failed)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await
+    .expect("insert job");
+}
+
+#[tokio::test]
+async fn an_idle_queue_has_every_kind_of_work_and_24_empty_hours() {
+    let env = env().await;
+    let reply = env.get("/api/v1/admin/queue").await;
+    assert_eq!(reply.status, 200);
+    let body = reply.json();
+    let work = body["work"].as_array().cloned().unwrap_or_default();
+    let names: Vec<&str> = work.iter().filter_map(|w| w["name"].as_str()).collect();
+    assert_eq!(
+        names,
+        [
+            "Library files",
+            "Posters and details",
+            "New download checks",
+            "Intros and credits",
+            "Heavy processing",
+            "Searches and upkeep",
+        ]
+    );
+    assert!(work.iter().all(|w| w["state"] == "idle"), "{body}");
+    assert_eq!(work[0]["limit"], 4);
+    assert_eq!(work[5]["limit"], Value::Null);
+    let hours = body["finished"].as_array().cloned().unwrap_or_default();
+    assert_eq!(hours.len(), 24);
+    assert!(hours.iter().all(|h| h["work"] == json!([])), "{body}");
+    assert_eq!(body["next"], json!([]));
+    assert_eq!(body["running_tasks"], json!([]));
+}
+
+#[tokio::test]
+async fn the_queue_names_what_finished_by_kind_of_work() {
+    let env = env().await;
+    ended(&env, "scan", "a", 10, 0).await;
+    ended(&env, "scan", "b", 4, 2).await;
+    ended(&env, "rss-sync", "c", 1, 0).await;
+    // Every task was canceled: nothing finished.
+    ended(&env, "metadata", "d", 0, 0).await;
+    let body = env.get("/api/v1/admin/queue").await.json();
+    let found: Vec<Value> = body["finished"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+        .iter()
+        .flat_map(|h| h["work"].as_array().cloned().unwrap_or_default())
+        .collect();
+    assert_eq!(
+        found,
+        [
+            json!({"id": "files", "done": 14, "failed": 2}),
+            json!({"id": "other", "done": 1, "failed": 0}),
+        ]
+    );
+}
+
+/// The next tasks carry the words for what they work on and for their job,
+/// and the hold of a kind of work carries its reason and time.
+#[tokio::test]
+async fn the_queue_names_the_next_tasks_and_the_holds() {
+    use moss_jobs::tasks::{Governor, Hold, HoldReason, Kind, LANE_DISK, LANE_SEGMENTS};
+    struct Quiet;
+    const OPENS: Timestamp = Timestamp(4_102_444_800_000);
+    impl Governor for Quiet {
+        // Every lane is closed, so the tasks stay in the queue.
+        fn capacity(&self, _: &str, _: i64) -> i64 {
+            0
+        }
+        fn hold(&self, lane: &str) -> Option<Hold> {
+            (lane == LANE_SEGMENTS).then_some(Hold {
+                reason: HoldReason::QuietHours,
+                until: Some(OPENS),
+            })
+        }
+    }
+    struct Names;
+    impl Subjects for Names {
+        fn names<'a>(
+            &'a self,
+            refs: &'a std::collections::BTreeSet<SubjectRef>,
+        ) -> JobFuture<
+            'a,
+            Result<std::collections::BTreeMap<SubjectRef, String>, moss_platform::db::Error>,
+        > {
+            let named = refs.iter().filter_map(|r| {
+                let name = match r {
+                    SubjectRef::Library(id) if id == "lib1" => "Movies",
+                    SubjectRef::File(id) if id == "f1" => "Dune (2021)",
+                    _ => return None,
+                };
+                Some((r.clone(), name.to_string()))
+            });
+            let named = named.collect();
+            Box::pin(async move { Ok(named) })
+        }
+    }
+
+    let db = dbtest::open_test_db().await;
+    let scheduler = Arc::new(Scheduler::new(
+        Arc::new(Store::new(db.db().clone())),
+        Options {
+            governor: Some(Arc::new(Quiet)),
+            procs: 4,
+            ..Options::default()
+        },
+    ));
+    let idle = |name: &str, lanes: &[&str]| Kind {
+        lanes: lanes.iter().map(|l| l.to_string()).collect(),
+        ..Kind::new(name, |_, _| Box::pin(async { Ok(()) }))
+    };
+    for kind in [
+        idle("probe", &[LANE_DISK]),
+        idle("segments.extract", &[LANE_DISK, LANE_SEGMENTS]),
+        idle("title-search.run", &[]),
+    ] {
+        scheduler.register(kind).expect("register");
+    }
+    let mut mux = api::Mux::new();
+    Handler::new(Arc::clone(&scheduler))
+        .with_subjects(Arc::new(Names))
+        .routes(&mut mux);
+    let env = Env {
+        router: moss_catalog::testing::with_users(mux.router()),
+        store: Arc::clone(scheduler.store()),
+        scheduler: Arc::clone(&scheduler),
+        _db: db,
+    };
+    for (kind, key, subject, priority, task) in [
+        (
+            "scan",
+            "lib1",
+            None,
+            Priority::Normal,
+            NewTask::new("probe", "f1@v1"),
+        ),
+        (
+            "title-search",
+            "t1",
+            Some("Severance"),
+            Priority::Requested,
+            NewTask::new("title-search.run", "t1"),
+        ),
+        (
+            "segments",
+            "lib1",
+            None,
+            Priority::Background,
+            NewTask::new("segments.extract", "f1:c1"),
+        ),
+    ] {
+        let spec = NewJob {
+            kind: kind.to_string(),
+            key: key.to_string(),
+            subject: subject.map(str::to_string),
+            priority,
+            ..NewJob::default()
+        };
+        scheduler.start_job(&spec, vec![task]).await.expect("start");
+    }
+
+    let body = env.get("/api/v1/admin/queue").await.json();
+    let next = body["next"].as_array().cloned().unwrap_or_default();
+    assert_eq!(next.len(), 2, "the held read is not next: {body}");
+    assert_eq!(next[0]["subject"], "Severance");
+    assert_eq!(next[0]["priority"], "requested");
+    assert_eq!(next[0]["work"], "other");
+    assert_eq!(next[1]["subject"], "Dune (2021)");
+    assert_eq!(next[1]["work"], "files");
+    assert_eq!(
+        next[1]["job"],
+        json!({"kind": "scan", "subject": "Movies", "done": 0, "total": 1})
+    );
+
+    let intros = &body["work"][3];
+    assert_eq!(intros["state"], "on_hold", "{body}");
+    assert_eq!(
+        (&intros["waiting"], &intros["held"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(intros["hold"]["reason"], "quiet_hours");
+    assert_eq!(intros["hold"]["until"], json!(OPENS));
+    assert_eq!(body["work"][0]["state"], "waiting");
+    let segments = body["lanes"]
+        .as_array()
+        .and_then(|l| l.iter().find(|l| l["name"] == "segments"))
+        .cloned()
+        .unwrap_or_default();
+    assert_eq!(segments["waiting"], 1);
+    assert_eq!(segments["hold"]["reason"], "quiet_hours");
+}
+
+/// The words come from the catalog, and a row that is gone has none.
+#[tokio::test]
+async fn catalog_subjects_name_libraries_titles_seasons_and_files() {
+    let db = dbtest::open_test_db().await;
+    let sql = |text: &'static str| {
+        let db = db.db().clone();
+        async move { db.execute(text).await.expect(text) }
+    };
+    sql("INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('l1', 'Films', 'movies', '/m', 1), ('l2', 'Shows', 'shows', '/s', 1)").await;
+    sql("INSERT INTO movies (id, library_id, title, sort_title, year, added_at, updated_at) VALUES ('m1', 'l1', 'Dune', 'dune', 2021, 1, 1)").await;
+    sql("INSERT INTO series (id, library_id, title, sort_title, year, added_at, updated_at) VALUES ('s1', 'l2', 'Severance', 'severance', 2022, 1, 1)").await;
+    sql("INSERT INTO seasons (id, series_id, number, added_at, updated_at) VALUES ('se0', 's1', 0, 1, 1), ('se2', 's1', 2, 1, 1)").await;
+    sql("INSERT INTO episodes (id, season_id, series_id, number, title, added_at, updated_at) VALUES ('e1', 'se2', 's1', 4, 'Woe', 1, 1)").await;
+    sql("INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) VALUES \
+         ('f1', 'movie', 'm1', 'l1', 'Dune/Dune.mkv', 1, 1, 'v', 1), \
+         ('f2', 'episode', 'e1', 'l2', 'Severance/4.mkv', 1, 1, 'v', 1), \
+         ('f3', 'movie', 'gone', 'l1', 'Old/Old film.mkv', 1, 1, 'v', 1)").await;
+
+    let file = |id: &str| SubjectRef::File(id.to_string());
+    let season = |id: &str| SubjectRef::Season(id.to_string());
+    let want = [
+        (SubjectRef::Library("l1".to_string()), "Films"),
+        (SubjectRef::Movie("m1".to_string()), "Dune (2021)"),
+        (SubjectRef::Series("s1".to_string()), "Severance"),
+        (season("se0"), "Severance · Specials"),
+        (season("se2"), "Severance · Season 2"),
+        (file("f1"), "Dune (2021)"),
+        (file("f2"), "Severance · S02E04"),
+        (file("f3"), "Old film.mkv"),
+    ];
+    let mut refs: std::collections::BTreeSet<SubjectRef> =
+        want.iter().map(|(r, _)| r.clone()).collect();
+    refs.insert(SubjectRef::Movie("gone".to_string()));
+    let names = CatalogSubjects::new(db.db().clone())
+        .names(&refs)
+        .await
+        .expect("names");
+    let want = want.map(|(r, name)| (r, name.to_string()));
+    assert_eq!(names, want.into_iter().collect());
+}
+
+#[test]
+fn a_task_key_names_its_row() {
+    let of = SubjectRef::of_task;
+    let file = Some(SubjectRef::File("f1".to_string()));
+    assert_eq!(of("probe", "f1@v1"), file);
+    assert_eq!(of("segments.extract_now", "f1:c1"), file);
+    assert_eq!(of("segments.lookup", "introdb:f1"), file);
+    assert_eq!(of("usenet-health.check", "f1"), file);
+    assert_eq!(
+        of("segments.plan_now", "season:se1"),
+        Some(SubjectRef::Season("se1".to_string()))
+    );
+    assert_eq!(of("tasks.prune", "tasks.prune"), None);
+    assert_eq!(SubjectRef::of_job("metadata", "changes:tmdb"), None);
+}

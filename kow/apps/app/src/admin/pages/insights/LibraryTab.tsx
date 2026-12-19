@@ -1,6 +1,6 @@
 import { Tile } from '@kow/shared'
 import { useInsightsLibrary } from '../../api/queries/insights'
-import { ColumnChart } from '../../components/charts'
+import { CHART_COLOR, ColumnChart } from '../../components/charts'
 import { Rows } from '../../components/Rows'
 import { formatBytes } from '../librariesModel'
 import { CARD_ABOUT, CoverageBody, DecadesBody, FirstPlayBody, GenresBody, RatingsBody } from './cardBodies'
@@ -43,7 +43,7 @@ export function LibraryTab({ filters, all }: TabProps) {
                 <ColumnChart
                   label={`Movies and shows added per ${per}`}
                   category={BUCKET_WORD[range.bucket]}
-                  series={[{ id: 'movies', name: 'Movies', color: '1' }, { id: 'shows', name: 'Shows', color: '2' }]}
+                  series={[{ id: 'movies', name: 'Movies', color: CHART_COLOR.movies }, { id: 'shows', name: 'Shows', color: CHART_COLOR.shows }]}
                   columns={data.added.map((b) => ({
                     key: b.start,
                     label: names.short(b.start),

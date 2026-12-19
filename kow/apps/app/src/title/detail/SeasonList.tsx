@@ -23,7 +23,6 @@ import { EpisodeTable } from './EpisodeTable'
 import { useSegmentSeries, type AdminSegment, type SegmentKind } from '../../queries/segments'
 import { type EpisodeSegments } from './segmentSummary'
 import { EpisodeSelectionBar, type SelectionAction } from './EpisodeSelectionBar'
-import { type EpisodeView } from './EpisodeViewSwitch'
 import { clickKind, extendMarks, noMarks, type Marks } from './selection'
 
 let returningEpisode: { seriesId: string; season: number; episodeId: string } | undefined
@@ -46,7 +45,7 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
   fillViewport: boolean
   /** How the episodes are listed, and the switch between the views (shown beside the count while the hero is open; the
       collapsed hero holds it in its header). */
-  view?: EpisodeView; viewSwitch?: ReactNode
+  view?: 'list' | 'table'; viewSwitch?: ReactNode
 }) {
   const guide = useSeriesGuide(series.id)
   const listed = useListedSeasons(series)
@@ -144,8 +143,9 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
     document.addEventListener('keydown', clear, true)
     return () => document.removeEventListener('keydown', clear, true)
   }, [anyMarked])
-  // The list is keyed by season, so a new season is a new element.
-  useListAfterPage(scroller, !fillViewport && !phone, season?.number)
+  /** The React key of the scrolling element: another season or view is a new element. The wheel listener follows it. */
+  const listKey = `${table ? 'table' : 'list'}-${season?.number}`
+  useListAfterPage(scroller, !fillViewport && !phone, listKey)
 
   /** A phone row's swipes, from the settings: Play and Play from beginning play as the episode's sheet does. */
   const swipesOf = (e: EpisodeListItem): SwipeChoices => {
@@ -369,14 +369,14 @@ export function SeasonList({ series, progress, progressPending, play, onCurrent,
       </div>
       {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
       {table ? (
-        <div key={season.number} ref={scroller as RefObject<HTMLDivElement>} className="td-scroll td-scroll--table" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
+        <div key={listKey} ref={scroller as RefObject<HTMLDivElement>} className="td-scroll td-scroll--table" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
           <EpisodeTable items={items} marks={marked} onMark={(key, how) => mark(key, how)} onMarkAll={markAll}
             progress={progress} eyebrow={(e) => episodeEyebrow(series.title, season, e)} play={play} monitorOf={monitorOf} adminEntries={adminEntries} searching={searches.searching} activityOf={activityOf}
             quality={quality} segments={season.number > 0 ? foundSegments(segmentData.data) : undefined}
             onSegments={setSegmentsOf} onMonitor={monitoring.series ? (e, on) => void toggleMonitor(e.season_number, [e.number], on) : undefined} onSearch={searches.run} onDelete={deleteOf} onDetails={(key) => { if (!phone) return setDetails(key); const e = items.find((i) => episodeKey(i) === key); if (e) setSheet(e) }} />
         </div>
       ) : (
-      <ul key={season.number} ref={scroller as RefObject<HTMLUListElement>} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}
+      <ul key={listKey} ref={scroller as RefObject<HTMLUListElement>} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}
         onMouseDownCapture={(event) => {
           const key = event.target instanceof Element ? event.target.closest<HTMLElement>('[data-ep]')?.dataset.ep : undefined
           if (event.shiftKey) event.preventDefault() // no text range between the rows

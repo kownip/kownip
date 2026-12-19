@@ -1,6 +1,6 @@
 //! The NFS export's settings through the whole app: turning it on needs a
 //! usable mount key, the listener follows the settings at once, and its
-//! state is the `export.nfs` server timer, as the spec documents.
+//! state is the `nfs` entry of the services answer, as the spec documents.
 
 use http::Method;
 use serde_json::{json, Value};
@@ -11,8 +11,8 @@ use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PORT_
 use super::app_tests::{new_env, str_at};
 
 const CONFIG: &str = "/api/v1/admin/config";
-const SCHEDULES_OP: &str = "GET /api/v1/admin/schedules";
-const SCHEDULES: &str = "/api/v1/admin/schedules";
+const SERVICES_OP: &str = "GET /api/v1/admin/services";
+const SERVICES: &str = "/api/v1/admin/services";
 
 /// A port nothing listens on now.
 fn free_port() -> u16 {
@@ -23,13 +23,12 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// The `export.nfs` timer's listener in a schedules answer.
+/// The NFS export's state in a services answer.
 fn listener(body: &Value) -> Value {
-    body["items"]
-        .as_array()
-        .and_then(|items| items.iter().find(|s| s["id"] == json!(nfs::SCHEDULE_ID)))
-        .map(|s| s["listener"].clone())
-        .unwrap_or_else(|| panic!("no {} timer: {body}", nfs::SCHEDULE_ID))
+    match &body["nfs"] {
+        Value::Null => panic!("no nfs state: {body}"),
+        state => state.clone(),
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -39,7 +38,7 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
 
     // Off by default, and not listening.
     let body = env
-        .contract_call(&spec, SCHEDULES_OP, SCHEDULES, None, 200)
+        .contract_call(&spec, SERVICES_OP, SERVICES, None, 200)
         .await;
     let status = listener(&body);
     assert_eq!(status["listening"], json!(false), "{status}");
@@ -90,7 +89,7 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
     // The change runs on a task; this waits for it.
     env.app.nfs.apply().await;
     let body = env
-        .contract_call(&spec, SCHEDULES_OP, SCHEDULES, None, 200)
+        .contract_call(&spec, SERVICES_OP, SERVICES, None, 200)
         .await;
     let status = listener(&body);
     assert_eq!(status["listening"], json!(true), "{status}");
@@ -116,7 +115,7 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
     assert_eq!(status, 200, "{body}");
     env.app.nfs.apply().await;
     let body = env
-        .contract_call(&spec, SCHEDULES_OP, SCHEDULES, None, 200)
+        .contract_call(&spec, SERVICES_OP, SERVICES, None, 200)
         .await;
     assert_eq!(listener(&body)["listening"], json!(false), "{body}");
     assert!(std::net::TcpStream::connect(("127.0.0.1", port)).is_err());

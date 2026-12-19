@@ -1,0 +1,21 @@
+:where(html[data-app="admin"]) {
+/* A page's way back (Crumb.tsx) and the stack it heads: the link, the title and what stands under the title. The link
+   keeps clear of the title, so it does not read as a line of it. */
+.title-stack { display: grid; justify-items: start; gap: 6px; min-width: 0; }
+.title-stack h1 { overflow-wrap: anywhere; }
+.crumb { display: inline-flex; align-items: center; justify-self: start; gap: 2px; margin-block-end: var(--space-2xs); margin-inline-start: -4px; color: var(--faint); font-size: var(--fs-sm); line-height: 20px; text-decoration: none; }
+.crumb:hover { color: var(--text); }
+.crumb:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-radius: var(--radius-item); box-shadow: 0 0 0 2px var(--text); }
+.crumb svg { flex: none; width: 16px; height: 16px; }
+/* A Settings button on the row of such a title stands level with the title, not with the link over it. */
+.kow-page-title:has(.crumb) > :is(.settings-toggle, .section-gear) { align-self: flex-start; margin-block-start: calc(20px + var(--space-2xs) + 6px); }
+
+/* Beside the page. The page is centred at --admin-page-w, zoomed by the hero scale (at most 1.2, cardSize.ts), so a
+   container of 2240px leaves 184px on each side at least: the link with its gap, at the same scale. The container is
+   the room next to the side rail (SystemShell.css), so folding the rail counts. */
+@container canvas (min-width: 2240px) {
+  :is(.kow-page-title, .user-head):has(.crumb) { position: relative; }
+  .kow-page-title:has(.crumb) > .settings-toggle { margin-block-start: 0; }
+  .crumb { --crumb-w: 124px; position: absolute; inset-inline-end: 100%; inset-block-start: var(--crumb-top, 8px); justify-content: flex-end; max-inline-size: var(--crumb-w); min-block-size: var(--crumb-h, 38px); margin: 0 var(--space-lg) 0 0; }
+}
+}

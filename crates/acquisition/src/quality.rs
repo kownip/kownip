@@ -7,7 +7,11 @@ use thiserror::Error;
 use moss_platform::db::{self, Db, Row, Value};
 use moss_platform::timestamp::Timestamp;
 use moss_release::naming::Config as NamingConfig;
-use moss_release::{CustomFormat, Profile, Quality, SizeLimits};
+use moss_release::{CustomFormat, FormatError, Profile, Quality, SizeLimits};
+
+pub use super::built_formats::{blocking, original_language, scoring, BuiltFormats, Limit};
+use super::built_formats::{body_of, format_row, FormatRow};
+use super::rulefile::presets::Origin;
 
 /// A quality error.
 #[derive(Debug, Error)]
@@ -24,6 +28,12 @@ pub enum Error {
     /// The profile is in use and the delete names no replacement.
     #[error("quality: profile in use")]
     InUse(ProfileUsage),
+    /// A custom format breaks a rule.
+    #[error("quality: {0}")]
+    Invalid(FormatError),
+    /// There is no room for the custom format beside the stored ones.
+    #[error("quality: too much for one server: {0:?}")]
+    TooMuch(Limit),
     /// A profile score names a custom format that does not exist.
     #[error("quality: unknown custom format {0}")]
     UnknownFormat(String),
@@ -58,6 +68,8 @@ pub struct StoredProfile {
     pub id: String,
     /// The profile.
     pub profile: Profile,
+    /// Where it came from, when it was added from a preset.
+    pub origin: Option<Origin>,
     /// When it was created.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -95,10 +107,58 @@ pub struct StoredFormat {
     pub id: String,
     /// The format.
     pub format: CustomFormat,
+    /// Where it came from, when it was added from a preset.
+    pub origin: Option<Origin>,
     /// When it was created.
     pub created_at: Timestamp,
     /// When it last changed.
     pub updated_at: Timestamp,
+}
+
+/// A new custom format or profile of a [`Batch`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct New<T> {
+    /// Its new id.
+    pub id: String,
+    /// The format or profile.
+    pub item: T,
+    /// Where it came from, when it is from a preset.
+    pub origin: Option<Origin>,
+}
+
+/// What an import stores: all of it, or nothing.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Batch {
+    /// New custom formats.
+    pub formats: Vec<New<CustomFormat>>,
+    /// New profiles. A score names a format that is here or in `formats`, by
+    /// id.
+    pub profiles: Vec<New<Profile>>,
+    /// Size limits to set. Limits equal to the built-in ones remove the
+    /// change.
+    pub limits: Vec<(Quality, SizeLimits)>,
+    /// Titles to set. An empty one, or the quality's own name, removes the
+    /// title.
+    pub titles: Vec<(Quality, String)>,
+}
+
+/// An import that was refused. Nothing of it is stored.
+#[derive(Debug, Error)]
+#[error("{error}")]
+pub struct BatchError {
+    /// The name of the format or profile at fault, when one is.
+    pub name: Option<String>,
+    /// Why.
+    pub error: Error,
+}
+
+impl<E: Into<Error>> From<E> for BatchError {
+    fn from(error: E) -> BatchError {
+        BatchError {
+            name: None,
+            error: error.into(),
+        }
+    }
 }
 
 /// Keeps size limits, profiles and custom formats.
@@ -130,6 +190,10 @@ impl Store {
         Store { db }
     }
 
+    pub(super) fn db(&self) -> &Db {
+        &self.db
+    }
+
     /// The limits the administrator changed, by quality. A row for an unknown
     /// quality (a key from a newer build) is skipped.
     pub async fn size_overrides(&self) -> Result<HashMap<Quality, SizeLimits>, Error> {
@@ -159,11 +223,26 @@ impl Store {
     /// Sets the limits of `quality`.
     pub async fn set_limits(&self, quality: Quality, limits: &SizeLimits) -> Result<(), Error> {
         let mut tx = self.db.begin().await?;
+        self.set_limits_tx(&mut tx, quality, limits).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn set_limits_tx(
+        &self,
+        tx: &mut db::Tx,
+        quality: Quality,
+        limits: &SizeLimits,
+    ) -> Result<(), Error> {
         self.db
             .query("DELETE FROM quality_sizes WHERE quality = ?")
             .bind(quality.key())
-            .execute_tx(&mut tx)
+            .execute_tx(tx)
             .await?;
+        // Limits equal to the built-in ones are no change.
+        if *limits == quality.default_limits() {
+            return Ok(());
+        }
         self.db
             .query(
                 "INSERT INTO quality_sizes (quality, min_mb, preferred_mb, max_mb) VALUES (?, ?, ?, ?)",
@@ -172,9 +251,8 @@ impl Store {
             .bind(limits.min)
             .bind(opt(limits.preferred))
             .bind(opt(limits.max))
-            .execute_tx(&mut tx)
+            .execute_tx(tx)
             .await?;
-        tx.commit().await?;
         Ok(())
     }
 
@@ -209,18 +287,32 @@ impl Store {
     /// Sets the title of `quality`.
     pub async fn set_title(&self, quality: Quality, title: &str) -> Result<(), Error> {
         let mut tx = self.db.begin().await?;
+        self.set_title_tx(&mut tx, quality, title).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn set_title_tx(
+        &self,
+        tx: &mut db::Tx,
+        quality: Quality,
+        title: &str,
+    ) -> Result<(), Error> {
         self.db
             .query("DELETE FROM quality_titles WHERE quality = ?")
             .bind(quality.key())
-            .execute_tx(&mut tx)
+            .execute_tx(tx)
             .await?;
+        // An empty title, or the quality's own name, is no title.
+        if title.is_empty() || title == quality.name() {
+            return Ok(());
+        }
         self.db
             .query("INSERT INTO quality_titles (quality, title) VALUES (?, ?)")
             .bind(quality.key())
             .bind(title)
-            .execute_tx(&mut tx)
+            .execute_tx(tx)
             .await?;
-        tx.commit().await?;
         Ok(())
     }
 
@@ -239,7 +331,7 @@ impl Store {
         let rows = self
             .db
             .query(
-                "SELECT id, body, created_at, updated_at FROM quality_profiles ORDER BY name_key, id",
+                "SELECT id, body, origin, created_at, updated_at FROM quality_profiles ORDER BY name_key, id",
             )
             .fetch_all(&self.db)
             .await?;
@@ -250,7 +342,7 @@ impl Store {
     pub async fn get_profile(&self, id: &str) -> Result<StoredProfile, Error> {
         let row = self
             .db
-            .query("SELECT id, body, created_at, updated_at FROM quality_profiles WHERE id = ?")
+            .query("SELECT id, body, origin, created_at, updated_at FROM quality_profiles WHERE id = ?")
             .bind(id)
             .fetch_optional(&self.db)
             .await?;
@@ -264,20 +356,41 @@ impl Store {
         profile: &Profile,
         now: Timestamp,
     ) -> Result<StoredProfile, Error> {
-        let body = serde_json::to_string(profile).expect("a profile is JSON");
         let mut tx = self.db.begin().await?;
-        self.check_scores_tx(&mut tx, profile).await?;
+        self.insert_profile_tx(&mut tx, id, profile, None, now)
+            .await?;
+        tx.commit().await?;
+        Ok(StoredProfile {
+            id: id.to_string(),
+            profile: profile.clone(),
+            origin: None,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    async fn insert_profile_tx(
+        &self,
+        tx: &mut db::Tx,
+        id: &str,
+        profile: &Profile,
+        origin: Option<&Origin>,
+        now: Timestamp,
+    ) -> Result<(), Error> {
+        let body = serde_json::to_string(profile).expect("a profile is JSON");
+        self.check_scores_tx(tx, profile).await?;
         let result = self
             .db
             .query(
-                "INSERT INTO quality_profiles (id, name_key, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO quality_profiles (id, name_key, body, origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
             )
             .bind(id)
             .bind(name_key(profile))
             .bind(body)
+            .bind(origin.map(Origin::to_json))
             .bind(now.0)
             .bind(now.0)
-            .execute_tx(&mut tx)
+            .execute_tx(tx)
             .await;
         match result {
             Err(e) if is_unique_violation(&e) => return Err(Error::NameTaken),
@@ -292,15 +405,9 @@ impl Store {
                  WHERE acquisition_defaults.profile_id IS NULL",
             )
             .bind(id)
-            .execute_tx(&mut tx)
+            .execute_tx(tx)
             .await?;
-        tx.commit().await?;
-        Ok(StoredProfile {
-            id: id.to_string(),
-            profile: profile.clone(),
-            created_at: now,
-            updated_at: now,
-        })
+        Ok(())
     }
 
     /// Replaces the profile `id`.
@@ -372,13 +479,7 @@ impl Store {
 
     /// Every custom format, ordered by name.
     pub async fn list_formats(&self) -> Result<Vec<StoredFormat>, Error> {
-        let rows = self
-            .db
-            .query(
-                "SELECT id, body, created_at, updated_at FROM custom_formats ORDER BY name_key, id",
-            )
-            .fetch_all(&self.db)
-            .await?;
+        let rows = self.format_rows().await?;
         rows.iter().map(scan_format).collect()
     }
 
@@ -386,66 +487,136 @@ impl Store {
     pub async fn get_format(&self, id: &str) -> Result<StoredFormat, Error> {
         let row = self
             .db
-            .query("SELECT id, body, created_at, updated_at FROM custom_formats WHERE id = ?")
+            .query(
+                "SELECT id, body, origin, created_at, updated_at FROM custom_formats WHERE id = ?",
+            )
             .bind(id)
             .fetch_optional(&self.db)
             .await?;
-        row.as_ref()
-            .map(scan_format)
-            .unwrap_or(Err(Error::NotFound))
+        match row {
+            Some(row) => scan_format(&format_row(&row)?),
+            None => Err(Error::NotFound),
+        }
     }
 
-    /// Stores a new custom format under `id`.
+    /// Stores a new custom format under `id`. `Invalid` and `TooMuch` when it
+    /// breaks a rule or there is no room for it.
     pub async fn create_format(
         &self,
         id: &str,
         format: &CustomFormat,
         now: Timestamp,
     ) -> Result<StoredFormat, Error> {
-        let body = serde_json::to_string(format).expect("a format is JSON");
+        let admission = self.admit(&[format], None).await.map_err(|(_, e)| e)?;
+        let mut tx = self.db.begin().await?;
+        self.insert_format_tx(&mut tx, id, format, None, now)
+            .await?;
+        tx.commit().await?;
+        admission.done(self).await;
+        Ok(StoredFormat {
+            id: id.to_string(),
+            format: format.clone(),
+            origin: None,
+            created_at: now,
+            updated_at: now,
+        })
+    }
+
+    async fn insert_format_tx(
+        &self,
+        tx: &mut db::Tx,
+        id: &str,
+        format: &CustomFormat,
+        origin: Option<&Origin>,
+        now: Timestamp,
+    ) -> Result<(), Error> {
         let result = self
             .db
             .query(
-                "INSERT INTO custom_formats (id, name_key, body, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO custom_formats (id, name_key, body, origin, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
             )
             .bind(id)
             .bind(format_key(format))
-            .bind(body)
+            .bind(body_of(format))
+            .bind(origin.map(Origin::to_json))
             .bind(now.0)
             .bind(now.0)
-            .execute(&self.db)
+            .execute_tx(tx)
             .await;
         match result {
             Err(e) if is_unique_violation(&e) => Err(Error::FormatNameTaken),
             Err(e) => Err(Error::Db(e)),
-            Ok(_) => Ok(StoredFormat {
-                id: id.to_string(),
-                format: format.clone(),
-                created_at: now,
-                updated_at: now,
-            }),
+            Ok(_) => Ok(()),
         }
+    }
+
+    /// Stores everything in `batch` in one transaction, or nothing when any
+    /// part of it is refused. The formats go first, so that a profile can
+    /// score them.
+    pub async fn import_rules(&self, batch: &Batch, now: Timestamp) -> Result<(), BatchError> {
+        let at = |name: &str| {
+            let name = name.trim().to_string();
+            move |error: Error| BatchError {
+                name: Some(name),
+                error,
+            }
+        };
+        let formats: Vec<&CustomFormat> = batch.formats.iter().map(|new| &new.item).collect();
+        let admission = match formats.is_empty() {
+            true => None,
+            false => Some(
+                self.admit(&formats, None)
+                    .await
+                    .map_err(|(name, error)| BatchError { name, error })?,
+            ),
+        };
+        let mut tx = self.db.begin().await?;
+        for New { id, item, origin } in &batch.formats {
+            self.insert_format_tx(&mut tx, id, item, origin.as_ref(), now)
+                .await
+                .map_err(at(&item.name))?;
+        }
+        for new in &batch.profiles {
+            let profile = &new.item;
+            self.insert_profile_tx(&mut tx, &new.id, profile, new.origin.as_ref(), now)
+                .await
+                .map_err(at(&profile.name))?;
+        }
+        for (quality, limits) in &batch.limits {
+            self.set_limits_tx(&mut tx, *quality, limits).await?;
+        }
+        for (quality, title) in &batch.titles {
+            self.set_title_tx(&mut tx, *quality, title.trim()).await?;
+        }
+        tx.commit().await?;
+        if let Some(admission) = admission {
+            admission.done(self).await;
+        }
+        Ok(())
     }
 
     /// Replaces the custom format `id`. A rename also rewrites the name in
     /// the naming patterns that name the format, in the same transaction
     /// (`FormatNotNameable` when the new name is one a pattern cannot hold).
+    /// `Invalid` and `TooMuch` as for a new one.
     pub async fn update_format(
         &self,
         id: &str,
         format: &CustomFormat,
         now: Timestamp,
     ) -> Result<StoredFormat, Error> {
-        let body = serde_json::to_string(format).expect("a format is JSON");
+        let admission = self.admit(&[format], Some(id)).await.map_err(|(_, e)| e)?;
         let mut tx = self.db.begin().await?;
         let row = self
             .db
-            .query("SELECT id, body, created_at, updated_at FROM custom_formats WHERE id = ?")
+            .query(
+                "SELECT id, body, origin, created_at, updated_at FROM custom_formats WHERE id = ?",
+            )
             .bind(id)
             .fetch_optional_tx(&mut tx)
             .await?
             .ok_or(Error::NotFound)?;
-        let old = scan_format(&row)?.format.name;
+        let old = scan_format(&format_row(&row)?)?.format.name;
         let new = format.name.trim();
         let mut naming = self.naming_tx(&mut tx).await?;
         let renamed = naming
@@ -458,7 +629,7 @@ impl Store {
             .db
             .query("UPDATE custom_formats SET name_key = ?, body = ?, updated_at = ? WHERE id = ?")
             .bind(format_key(format))
-            .bind(body)
+            .bind(body_of(format))
             .bind(now.0)
             .bind(id)
             .execute_tx(&mut tx)
@@ -479,6 +650,7 @@ impl Store {
                 .await?;
         }
         tx.commit().await?;
+        admission.done(self).await;
         self.get_format(id).await
     }
 
@@ -489,12 +661,14 @@ impl Store {
         let mut tx = self.db.begin().await?;
         let row = self
             .db
-            .query("SELECT id, body, created_at, updated_at FROM custom_formats WHERE id = ?")
+            .query(
+                "SELECT id, body, origin, created_at, updated_at FROM custom_formats WHERE id = ?",
+            )
             .bind(id)
             .fetch_optional_tx(&mut tx)
             .await?
             .ok_or(Error::NotFound)?;
-        let name = scan_format(&row)?.format.name;
+        let name = scan_format(&format_row(&row)?)?.format.name;
         if let Some(config) = self.naming_tx(&mut tx).await? {
             let mut fields: Vec<&'static str> = config
                 .format_refs()
@@ -509,7 +683,7 @@ impl Store {
         }
         let profiles = self
             .db
-            .query("SELECT id, body, created_at, updated_at FROM quality_profiles")
+            .query("SELECT id, body, origin, created_at, updated_at FROM quality_profiles")
             .fetch_all_tx(&mut tx)
             .await?;
         for row in &profiles {
@@ -677,32 +851,32 @@ impl Store {
     }
 }
 
+fn corrupt(id: &str) -> impl Fn(serde_json::Error) -> Error + '_ {
+    |e| Error::Corrupt {
+        id: id.to_string(),
+        message: e.to_string(),
+    }
+}
+
 fn scan(row: &Row) -> Result<StoredProfile, Error> {
     let id: String = row.get("id")?;
     let body: String = row.get("body")?;
-    let profile = serde_json::from_str(&body).map_err(|e| Error::Corrupt {
-        id: id.clone(),
-        message: e.to_string(),
-    })?;
+    let origin: Option<String> = row.get("origin")?;
     Ok(StoredProfile {
+        profile: serde_json::from_str(&body).map_err(corrupt(&id))?,
+        origin: Origin::read(origin.as_deref()).map_err(corrupt(&id))?,
         id,
-        profile,
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
     })
 }
 
-fn scan_format(row: &Row) -> Result<StoredFormat, Error> {
-    let id: String = row.get("id")?;
-    let body: String = row.get("body")?;
-    let format = serde_json::from_str(&body).map_err(|e| Error::Corrupt {
-        id: id.clone(),
-        message: e.to_string(),
-    })?;
+pub(super) fn scan_format(row: &FormatRow) -> Result<StoredFormat, Error> {
     Ok(StoredFormat {
-        id,
-        format,
-        created_at: Timestamp(row.get("created_at")?),
-        updated_at: Timestamp(row.get("updated_at")?),
+        id: row.id.clone(),
+        format: serde_json::from_str(&row.body).map_err(corrupt(&row.id))?,
+        origin: Origin::read(row.origin.as_deref()).map_err(corrupt(&row.id))?,
+        created_at: Timestamp(row.created_at),
+        updated_at: Timestamp(row.updated_at),
     })
 }

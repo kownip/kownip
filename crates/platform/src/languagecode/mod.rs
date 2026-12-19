@@ -44,7 +44,31 @@ pub const NAMED: &[(&str, &str, &str)] = &[
     ("hr", "hrv", "Croatian"),
     ("sk", "slk", "Slovak"),
     ("ca", "cat", "Catalan"),
+    ("ta", "tam", "Tamil"),
+    ("te", "tel", "Telugu"),
+    ("ml", "mal", "Malayalam"),
+    ("is", "isl", "Icelandic"),
 ];
+
+/// The English name of a language, from any of its codes or from that name.
+/// `None` for one that is not in [`NAMED`].
+pub fn name_of(language: &str) -> Option<&'static str> {
+    let text = language.trim();
+    // Two that people tell apart by the country.
+    match text.to_ascii_lowercase().replace('_', "-").as_str() {
+        "pt-br" | "portuguese (brazil)" => return Some("Portuguese (Brazil)"),
+        "es-419" | "es-mx" | "spanish (latino)" => return Some("Spanish (Latino)"),
+        // What TMDB writes for Cantonese.
+        "cn" => return Some("Chinese"),
+        "nb" | "nn" | "nob" | "nno" => return Some("Norwegian"),
+        _ => {}
+    }
+    let code = normalize(text);
+    NAMED
+        .iter()
+        .find(|(two, _, name)| *two == code || name.eq_ignore_ascii_case(text))
+        .map(|(_, _, name)| *name)
+}
 
 /// Every three-letter code that names the language with the ISO 639-1 code
 /// `two`: its ISO 639-2/T and /B codes and the other aliases, sorted.
@@ -141,6 +165,30 @@ fn map_base(base: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_language_has_one_name_for_all_its_codes() {
+        for (from, want) in [
+            ("en", Some("English")),
+            ("eng", Some("English")),
+            (" english ", Some("English")),
+            ("de", Some("German")),
+            ("ger", Some("German")),
+            ("deu", Some("German")),
+            ("en-US", Some("English")),
+            ("pt", Some("Portuguese")),
+            ("pt-BR", Some("Portuguese (Brazil)")),
+            ("es-419", Some("Spanish (Latino)")),
+            ("nb", Some("Norwegian")),
+            ("cn", Some("Chinese")),
+            ("ta", Some("Tamil")),
+            ("sw", None),
+            ("", None),
+            ("xx", None),
+        ] {
+            assert_eq!(name_of(from), want, "{from}");
+        }
+    }
 
     #[test]
     fn normalize_matches_go_on_common_media_codes() {

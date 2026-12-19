@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 
+use crate::ways_in::{Held, Open, Remover};
 use moss_platform::db::{self, Db, Row};
 use moss_platform::sealed::{self, SealError};
 use moss_platform::secrets::Secret;
@@ -319,8 +320,16 @@ impl Store {
 
     /// Replaces the stored provider `provider.id` with `provider`. The
     /// secret follows `secret`. Refused with [`Error::IssuerHasLinks`] when
-    /// the issuer changes while links of the provider exist.
-    pub async fn update(&self, provider: &Provider, secret: &SecretChange) -> Result<()> {
+    /// the issuer changes while links of the provider exist, and with
+    /// [`Error::LastSignInMethod`] when the admin `caller` turns it off and the
+    /// rule of [`crate::ways_in`] would break.
+    pub async fn update(
+        &self,
+        provider: &Provider,
+        secret: &SecretChange,
+        held: &Held<'_>,
+        caller: &str,
+    ) -> Result<()> {
         let sealed = match secret {
             SecretChange::Keep => None,
             SecretChange::Set(secret) => Some(self.seal(&provider.id, secret)?),
@@ -328,12 +337,13 @@ impl Store {
         let mut tx = self.db.begin().await?;
         let current = tx
             .fetch_optional(
-                tx.query("SELECT issuer FROM signin_providers WHERE id = ?")
+                tx.query("SELECT issuer, enabled FROM signin_providers WHERE id = ?")
                     .bind(provider.id.clone()),
             )
             .await?
             .ok_or(Error::NotFound)?;
         let issuer: String = current.get("issuer")?;
+        let turned_off = current.get::<bool>("enabled")? && !provider.enabled;
         if issuer != provider.issuer {
             let linked = tx
                 .fetch_optional(
@@ -370,6 +380,15 @@ impl Store {
             )
             .await;
         updated.map_err(unique_error)?;
+        if turned_off {
+            let linked = linked_users_on(&mut tx, &provider.id).await?;
+            if !held
+                .removal_allowed(&mut tx, &linked, Remover::Admin(caller))
+                .await?
+            {
+                return Err(Error::LastSignInMethod);
+            }
+        }
         tx.commit().await?;
         Ok(())
     }
@@ -377,11 +396,20 @@ impl Store {
     /// Deletes the provider `id` with its links, and the
     /// accounts it made that still wait for approval, in one transaction.
     /// Refused with [`Error::HasDependents`] when some user would be left
-    /// with no way to sign in, unless `remove_dependents`. The sessions that
+    /// with no way to sign in, unless `remove_dependents`, and with
+    /// [`Error::LastSignInMethod`] in any case when the rule of
+    /// [`crate::ways_in`] would break for the admin `caller`. The sessions that
     /// signed in through its links are revoked at `at`; the answer is their
     /// ids and the users the links belonged to, for the caller to end after
     /// the commit ([`crate::users::Service::link_ended`]).
-    pub async fn delete(&self, id: &str, remove_dependents: bool, at: Timestamp) -> Result<Ended> {
+    pub async fn delete(
+        &self,
+        id: &str,
+        remove_dependents: bool,
+        at: Timestamp,
+        held: &Held<'_>,
+        caller: &str,
+    ) -> Result<Ended> {
         let mut tx = self.db.begin().await?;
         let found = tx
             .fetch_optional(
@@ -406,7 +434,7 @@ impl Store {
         }
         if !remove_dependents {
             // Waiting accounts have no other way in, so they count here.
-            let n = dependents_on(&mut tx, id).await?;
+            let n = dependents_on(&mut tx, id, &held.open()).await?;
             if n > 0 {
                 return Err(Error::HasDependents(n));
             }
@@ -447,14 +475,21 @@ impl Store {
         ] {
             tx.execute(tx.query(sql).bind(id.to_string())).await?;
         }
+        if !held
+            .removal_allowed(&mut tx, &users, Remover::Admin(caller))
+            .await?
+        {
+            return Err(Error::LastSignInMethod);
+        }
         tx.commit().await?;
         Ok(Ended { sessions, users })
     }
 
-    /// How many users can sign in only through provider `id`.
-    pub async fn dependents(&self, id: &str) -> Result<i64> {
+    /// How many users can sign in only through provider `id` while the settings
+    /// leave `open`.
+    pub async fn dependents(&self, id: &str, open: &Open) -> Result<i64> {
         let mut tx = self.db.begin().await?;
-        let n = dependents_on(&mut tx, id).await?;
+        let n = dependents_on(&mut tx, id, open).await?;
         tx.rollback().await?;
         Ok(n)
     }
@@ -621,22 +656,38 @@ pub(crate) async fn delete_pending_user_on(tx: &mut db::Tx, user_id: &str) -> Re
     Ok(true)
 }
 
-/// How many users have a link of provider `id` and no other way in: no
-/// password, no passkey, no link of another provider.
-async fn dependents_on(tx: &mut db::Tx, id: &str) -> Result<i64> {
+/// The users with an outside account linked through provider `id`.
+async fn linked_users_on(tx: &mut db::Tx, id: &str) -> Result<Vec<String>> {
+    let rows = tx
+        .fetch_all(
+            tx.query("SELECT DISTINCT user_id FROM signin_links WHERE provider_id = ?")
+                .bind(id.to_string()),
+        )
+        .await?;
+    rows.iter().map(|row| Ok(row.get("user_id")?)).collect()
+}
+
+/// How many users have a link of provider `id` and no other way in that works
+/// while the settings leave `open`: no password, no passkey, no link of another
+/// provider.
+async fn dependents_on(tx: &mut db::Tx, id: &str, open: &Open) -> Result<i64> {
     let row = tx
         .fetch_one(
             tx.query(
                 "SELECT COUNT(DISTINCT l.user_id) AS n FROM signin_links l \
                  WHERE l.provider_id = ? \
-                 AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.user_id = l.user_id) \
-                 AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = l.user_id) \
+                 AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.user_id = l.user_id \
+                                 AND CAST(? AS BIGINT) = 1) \
+                 AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = l.user_id \
+                                 AND k.rp_id = ?) \
                  AND NOT EXISTS (SELECT 1 FROM signin_links o \
                                  JOIN signin_providers p ON p.id = o.provider_id \
                                  WHERE o.user_id = l.user_id AND o.provider_id <> l.provider_id \
                                  AND p.enabled = ?)",
             )
             .bind(id.to_string())
+            .bind(i64::from(open.password))
+            .bind(open.passkey_host.clone().unwrap_or_default())
             .bind(true),
         )
         .await?;

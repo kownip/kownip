@@ -530,3 +530,36 @@ async fn an_endless_answer_is_too_large_not_buffered() {
         .unwrap_err();
     assert!(matches!(err, FetchError::TooLarge), "{err:?}");
 }
+
+#[test]
+fn the_languages_an_indexer_gives_have_the_names_custom_formats_use() {
+    let item = |inner: &str| {
+        let text = format!(
+            r#"<rss xmlns:newznab="x"><channel><language>en-gb</language><item><title>Some.Release</title>
+            <link>https://feed.example/1</link>{inner}</item></channel></rss>"#
+        );
+        parse_results(&text).unwrap().remove(0)
+    };
+    let attr = |value: &str| format!(r#"<newznab:attr name="language" value="{value}"/>"#);
+    for (inner, want) in [
+        (attr("French"), vec!["French"]),
+        (attr("English, German"), vec!["English", "German"]),
+        (
+            attr("fr") + &attr("ger") + &attr("French"),
+            vec!["French", "German"],
+        ),
+        (
+            "<language>pt-BR</language>".into(),
+            vec!["Portuguese (Brazil)"],
+        ),
+        // One that nobody knows says nothing. The language of the channel is
+        // not the one of a release.
+        (attr("Klingon, , N/A"), vec![]),
+        (String::new(), vec![]),
+    ] {
+        let found = item(&inner);
+        assert_eq!(found.languages, want, "{inner}");
+        let release = found.to_release(Protocol::Usenet, 1, Timestamp(0));
+        assert_eq!(release.languages, want);
+    }
+}

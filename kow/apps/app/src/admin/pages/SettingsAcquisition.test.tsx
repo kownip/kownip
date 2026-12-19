@@ -26,6 +26,7 @@ beforeEach(() => {
     setting('KOWNIP_SERVER_NAME', 'kownip', { type: 'string', options: undefined }),
     setting('KOWNIP_ACQUISITION_ENABLED', saved, { restart_required: saved !== String(running) }),
     setting('KOWNIP_ACQUISITION_REQUIRE_APPROVAL', 'true'),
+    setting('KOWNIP_ACQUISITION_RETENTION_DAYS', '0', { type: 'integer', options: undefined }),
     setting('KOWNIP_SEARCH_ONLINE_FOR_USERS', 'true'),
     setting('KOWNIP_METADATA_EPISODES_WITHOUT_FILES', 'true'),
     setting('KOWNIP_SEARCH_ALIAS_LANGUAGES', 'en', { type: 'string', options: undefined }),
@@ -93,7 +94,15 @@ test('a link to a request setting opens the request settings while acquisition i
   saved = 'true'
   mount('/settings?setting=admin.settings.acquisition.require_approval')
   await waitFor(() => expect(document.querySelector('[data-setting="KOWNIP_ACQUISITION_REQUIRE_APPROVAL"] [role="switch"]')).toBeTruthy())
-  expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+  expect(screen.getByRole('heading', { name: 'Requests', level: 1 })).toBeInTheDocument()
+})
+
+test('a link to a release limit opens the Downloads settings while acquisition is on', async () => {
+  running = true
+  saved = 'true'
+  mount('/settings?setting=admin.settings.acquisition.retention_days')
+  await waitFor(() => expect(document.querySelector('[data-setting="KOWNIP_ACQUISITION_RETENTION_DAYS"]')).toBeTruthy())
+  expect(screen.getByRole('heading', { name: 'Downloads', level: 1 })).toBeInTheDocument()
 })
 
 test.each([true, false])('the settings about titles and episodes that the server does not hold show only with acquisition (%s)', async (on) => {

@@ -326,6 +326,11 @@ fn asked(stage: &watch::Receiver<Step>) -> bool {
 /// then. Only the task that runs the fetch can tell: it is the one that hands the request
 /// to a connection. Aborted from the reader's thread, a fetch could hand it over at that
 /// moment, and the next reader asked again.
+///
+/// It looks whether the reader left before it runs the fetch on. The seek away frees the
+/// budget of the segment read last, and the first fetch that waits for it may be one the
+/// seek gives up: run on once more, that fetch was sent, and the seek's own request waited
+/// behind it, or behind a slow reply on another connection.
 async fn unless_left<T>(
     fetch: impl Future<Output = io::Result<T>>,
     left: &Notify,
@@ -333,10 +338,10 @@ async fn unless_left<T>(
 ) -> io::Result<T> {
     let mut fetch = pin!(fetch);
     tokio::select! {
-        // The fetch first, so `stage` is what this very poll left it at.
         biased;
-        result = &mut fetch => return result,
+        // `stage` is where the last poll of the fetch, also by this task, left it.
         () = left.notified() => {}
+        result = &mut fetch => return result,
     }
     if asked(stage) {
         return fetch.await;

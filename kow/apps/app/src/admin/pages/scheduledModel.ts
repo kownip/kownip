@@ -1,17 +1,17 @@
 import type { Schedule, ScheduleRun } from '../api/queries/jobs'
-import { describeSchedule } from './scheduleModel'
+import { describeInterval, describeSchedule } from './scheduleModel'
 import { when } from './librariesModel'
 
 const plural = (n: number, unit: string) => `${n} ${unit}${n === 1 ? '' : 's'}`
 
-/** How often a schedule runs, in words: "Every 6 hours", "Every day at 03:00", or the text as stored. */
+/** How often a schedule runs, in words, for every form moss sends: "Every day" for "24h0m0s", "Every 6 hours", "Every day at
+    03:00", "Manual only". A text that is none of these is shown as stored; an interval moss gives only as `cadence_s` is
+    read from that. */
 export function howOften(schedule: Pick<Schedule, 'schedule' | 'cadence_s'>): string {
-  const known = describeSchedule(schedule.schedule)
+  const words = describeSchedule(schedule.schedule)
   const { cadence_s: seconds } = schedule
-  if (known !== schedule.schedule.trim() || seconds === null || seconds <= 0) return known
-  if (seconds % 3600 === 0) return seconds === 3600 ? 'Every hour' : `Every ${plural(seconds / 3600, 'hour')}`
-  if (seconds % 60 === 0) return seconds === 60 ? 'Every minute' : `Every ${plural(seconds / 60, 'minute')}`
-  return `Every ${plural(seconds, 'second')}`
+  if (words !== schedule.schedule.trim() || seconds === null || seconds <= 0) return words
+  return describeInterval(seconds)
 }
 
 /** When the pass last ran. moss only knows runs since it started. */

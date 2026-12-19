@@ -32,13 +32,7 @@ export function ActivityTab({ user }: UserTabProps) {
   const filters = filtersOf({ range }, now, null, null, tz)
   const query = { ...filters, user_id: user.id }
 
-  // The cursor of each page after the first. A new range starts again at page 1.
-  const key = JSON.stringify(query)
-  const [trailed, setTrailed] = useState<{ key: string; trail: string[] }>({ key, trail: [] })
-  const trail = trailed.key === key ? trailed.trail : []
-  const go = (next: string[]) => setTrailed({ key, trail: next })
-
-  const history = useInsightsHistory(query, trail.at(-1), HISTORY_PAGE_SIZE)
+  const { query: history, page, pages, go } = useInsightsHistory(query, HISTORY_PAGE_SIZE)
   const person = useInsightsPerson(user.id, filters)
   const addresses = useUserAddresses(user.id)
   const prefs = useTablePrefs(TABLE_STORE, [])
@@ -72,30 +66,29 @@ export function ActivityTab({ user }: UserTabProps) {
         ) : (
           <>
             {history.data.items.length === 0 ? (
-              <CardEmpty>{trail.length > 0 ? 'This page has no sessions.' : 'No playback session started in this range.'}</CardEmpty>
+              <CardEmpty>No playback session started in this range.</CardEmpty>
             ) : (
               <>
-                <p className="ins-count" role="status">{`${plural(history.data.items.length, 'session', 'sessions')} on this page`}</p>
+                <p className="ins-count" role="status">{plural(history.data.total, 'session', 'sessions')}</p>
                 <DataTable
                   className="ins-table ins-sessions dt-flat"
                   label="Playback sessions, newest first"
                   rows={history.data.items}
                   columns={columns}
                   rowKey={(s) => s.session_id}
+                  serverPage={history.data.page}
                   prefs={prefs}
                   fit
                 />
               </>
             )}
-            {(trail.length > 0 || history.data.next_cursor !== null) && (
+            {pages > 1 && (
               <Pagination
                 label="Watch history pages"
-                page={trail.length + 1}
-                hasPrev={trail.length > 0}
-                hasNext={history.data.next_cursor !== null}
+                page={page}
+                pages={pages}
                 busy={history.isPlaceholderData}
-                onPrev={() => go(trail.slice(0, -1))}
-                onNext={() => history.data.next_cursor !== null && go([...trail, history.data.next_cursor])}
+                onPage={go}
               />
             )}
           </>

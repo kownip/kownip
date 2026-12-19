@@ -16,9 +16,11 @@ use webauthn_rs::prelude::{
 };
 use webauthn_rs_proto::ResidentKeyRequirement;
 
-use super::{auth, users, ways_in};
+use super::ways_in::{lock_user, Held, Remover};
+use super::{auth, users};
 use moss_platform::config::publicurl::PublicUrl;
-use moss_platform::db::{self, Db, Row};
+use moss_platform::config::SigninMethods;
+use moss_platform::db::{self, Db, Row, Tx};
 use moss_platform::random;
 use moss_platform::ratelimit::SlidingWindow;
 use moss_platform::timestamp::Timestamp;
@@ -81,7 +83,8 @@ pub enum Error {
     /// The credential is already registered.
     #[error("passkeys: this passkey is already registered")]
     Exists,
-    /// The change would leave the user with no way to sign in.
+    /// The change would leave the user, or every administrator, with no way to
+    /// sign in.
     #[error("passkeys: it is the last way to sign in")]
     LastSignInMethod,
     /// A passkey that does not exist or belongs to someone else.
@@ -93,6 +96,16 @@ pub enum Error {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
+}
+
+/// The server as authenticators see it.
+#[derive(Clone)]
+pub struct RelyingParty {
+    /// Runs the ceremonies.
+    pub webauthn: Arc<Webauthn>,
+    /// The relying party id: the host name a passkey made now belongs to, and
+    /// the only one it works for.
+    pub host: String,
 }
 
 /// The result of a passkeys operation.
@@ -186,13 +199,13 @@ impl Service {
 
     /// Whether the registration and sign-in ceremonies can run.
     pub fn available(&self) -> bool {
-        self.signin.webauthn().is_some()
+        self.signin.relying_party().is_some()
     }
 
     /// The relying party in effect. A ceremony started before a settings
     /// change fails at its finish step, because the relying party changed.
-    fn webauthn(&self) -> Result<Arc<Webauthn>> {
-        self.signin.webauthn().ok_or(Error::Unavailable)
+    fn relying_party(&self) -> Result<RelyingParty> {
+        self.signin.relying_party().ok_or(Error::Unavailable)
     }
 
     fn now_ms(&self) -> i64 {
@@ -207,7 +220,7 @@ impl Service {
         &self,
         user: &users::User,
     ) -> Result<(String, serde_json::Value)> {
-        let webauthn = self.webauthn()?;
+        let RelyingParty { webauthn, .. } = self.relying_party()?;
         let handle = self.handle_for(&user.id).await?;
         let handle = Uuid::parse_str(&handle)
             .map_err(|e| Error::Rejected(format!("stored user handle: {e}")))?;
@@ -253,7 +266,7 @@ impl Service {
         name: &str,
         credential: serde_json::Value,
     ) -> Result<Info> {
-        let webauthn = self.webauthn()?;
+        let RelyingParty { webauthn, host } = self.relying_party()?;
         let name = clean_name(name)?;
         let state = match self.registrations.take(self.now_ms(), ceremony_id) {
             Some(Registration { user_id, state }) if user_id == user.id => state,
@@ -271,8 +284,8 @@ impl Service {
         let result = self
             .db
             .query(
-                "INSERT INTO passkeys (id, user_id, name, credential_id, passkey, created_at) \
-                 VALUES (?, ?, ?, ?, ?, ?)",
+                "INSERT INTO passkeys (id, user_id, name, credential_id, passkey, created_at, rp_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(id.clone())
             .bind(user.id.clone())
@@ -280,6 +293,7 @@ impl Service {
             .bind(credential_id)
             .bind(json.clone())
             .bind(created_at)
+            .bind(host)
             .execute(&self.db)
             .await;
         match result {
@@ -306,7 +320,7 @@ impl Service {
     /// start [`LOGIN_STARTS_PER_WINDOW`] sign-ins per [`LOGIN_START_WINDOW`];
     /// past that it gets [`Error::RateLimited`].
     pub async fn start_login(&self, client: Option<IpAddr>) -> Result<(String, serde_json::Value)> {
-        let webauthn = self.webauthn()?;
+        let RelyingParty { webauthn, .. } = self.relying_party()?;
         if let Some(ip) = client {
             self.login_starts
                 .take(&auth::address_key(ip), LOGIN_STARTS_PER_WINDOW)
@@ -326,7 +340,7 @@ impl Service {
         ceremony_id: &str,
         credential: serde_json::Value,
     ) -> Result<users::User> {
-        let webauthn = self.webauthn()?;
+        let RelyingParty { webauthn, host } = self.relying_party()?;
         let Some(state) = self.logins.take(self.now_ms(), ceremony_id) else {
             return Err(Error::UnknownCeremony);
         };
@@ -367,19 +381,23 @@ impl Service {
             .map_err(rejected)?;
         let changed = passkey.update_credential(&result) == Some(true);
         let now = self.now_ms();
+        // The sign-in proves the passkey's host, which a passkey from before
+        // migration 0015 does not have yet.
         if changed {
             let json = serde_json::to_string(&passkey).map_err(rejected)?;
             self.db
-                .query("UPDATE passkeys SET passkey = ?, last_used_at = ? WHERE id = ?")
+                .query("UPDATE passkeys SET passkey = ?, last_used_at = ?, rp_id = ? WHERE id = ?")
                 .bind(json)
                 .bind(now)
+                .bind(host)
                 .bind(id)
                 .execute(&self.db)
                 .await?;
         } else {
             self.db
-                .query("UPDATE passkeys SET last_used_at = ? WHERE id = ?")
+                .query("UPDATE passkeys SET last_used_at = ?, rp_id = ? WHERE id = ?")
                 .bind(now)
+                .bind(host)
                 .bind(id)
                 .execute(&self.db)
                 .await?;
@@ -426,23 +444,14 @@ impl Service {
         scan_info(&row)
     }
 
-    /// Deletes a passkey of `user_id`. The user's last passkey stays when the
-    /// user has no password.
-    pub async fn delete(&self, user_id: &str, id: &str) -> Result<()> {
-        self.delete_checked(user_id, id, true).await
-    }
-
-    /// Deletes a passkey of `user_id` for an administrator, who can still set
-    /// a password afterwards, so there is no last-method check.
-    pub async fn admin_delete(&self, user_id: &str, id: &str) -> Result<()> {
-        self.delete_checked(user_id, id, false).await
-    }
-
-    async fn delete_checked(&self, user_id: &str, id: &str, keep_last_method: bool) -> Result<()> {
+    /// Deletes a passkey of `user_id` for `remover`. Refused with
+    /// [`Error::LastSignInMethod`] when the rule of [`crate::ways_in`] would
+    /// break.
+    pub async fn delete(&self, user_id: &str, id: &str, remover: Remover<'_>) -> Result<()> {
+        let ways = self.users.ways();
+        let held = ways.hold().await;
         let mut tx = self.db.begin().await?;
-        if keep_last_method {
-            ways_in::lock_user(&mut tx, user_id).await?;
-        }
+        lock_user(&mut tx, user_id).await?;
         let found = tx
             .fetch_optional(
                 tx.query("SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?")
@@ -453,17 +462,13 @@ impl Service {
         if found.is_none() {
             return Err(Error::NotFound);
         }
-        if keep_last_method && ways_in::ways_in(&mut tx, user_id).await?.total() <= 1 {
-            return Err(Error::LastSignInMethod);
-        }
         tx.execute(
             tx.query("DELETE FROM passkeys WHERE id = ? AND user_id = ?")
                 .bind(id.to_string())
                 .bind(user_id.to_string()),
         )
         .await?;
-        tx.commit().await?;
-        Ok(())
+        commit_removal(&held, tx, user_id, remover).await
     }
 
     /// Whether `user_id` has a password.
@@ -477,22 +482,19 @@ impl Service {
         Ok(row.is_some())
     }
 
-    /// Removes the password of `user_id`. It needs another way in: a
-    /// passkey or a linked outside account.
+    /// Removes the password of `user_id`. It needs another way in that works:
+    /// a passkey or a linked outside account.
     pub async fn remove_password(&self, user_id: &str) -> Result<()> {
+        let ways = self.users.ways();
+        let held = ways.hold().await;
         let mut tx = self.db.begin().await?;
-        ways_in::lock_user(&mut tx, user_id).await?;
-        let ways = ways_in::ways_in(&mut tx, user_id).await?;
-        if ways.passkeys + ways.links == 0 {
-            return Err(Error::LastSignInMethod);
-        }
+        lock_user(&mut tx, user_id).await?;
         tx.execute(
             tx.query("DELETE FROM credentials WHERE user_id = ?")
                 .bind(user_id.to_string()),
         )
         .await?;
-        tx.commit().await?;
-        Ok(())
+        commit_removal(&held, tx, user_id, Remover::Owner).await
     }
 
     // --- helpers -------------------------------------------------------
@@ -531,8 +533,38 @@ impl Service {
     }
 }
 
-/// The WebAuthn relying party for `url`; None when the URL cannot have one.
-pub(crate) fn build_webauthn(url: &PublicUrl) -> Option<Webauthn> {
+/// Commits a removal in `tx` from `user_id`, or rolls it back when the rule of
+/// [`crate::ways_in`] does not hold after it.
+async fn commit_removal(
+    held: &Held<'_>,
+    mut tx: Tx,
+    user_id: &str,
+    remover: Remover<'_>,
+) -> Result<()> {
+    let users = [user_id.to_string()];
+    if !held.removal_allowed(&mut tx, &users, remover).await? {
+        tx.rollback().await?;
+        return Err(Error::LastSignInMethod);
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+/// The relying party that `methods` and `url` give; None while passkeys are
+/// off or the URL cannot have them.
+pub(crate) fn relying_party(
+    url: Option<&PublicUrl>,
+    methods: SigninMethods,
+) -> Option<RelyingParty> {
+    let url = url.filter(|u| methods != SigninMethods::Password && u.features().passkeys)?;
+    Some(RelyingParty {
+        webauthn: Arc::new(build_webauthn(url)?),
+        host: url.rp_id()?.to_string(),
+    })
+}
+
+/// The WebAuthn ceremonies for `url`; None when the URL cannot have them.
+fn build_webauthn(url: &PublicUrl) -> Option<Webauthn> {
     let rp_id = url.rp_id()?;
     let origin = match Url::parse(&url.origin()) {
         Ok(origin) => origin,

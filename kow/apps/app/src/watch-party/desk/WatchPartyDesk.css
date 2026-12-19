@@ -113,7 +113,7 @@ button.dk-person-in:hover, button.dk-person-in[aria-expanded="true"] { backgroun
 .dk[data-room] .dk-main { flex: 1; grid-template-rows: minmax(0, 1fr); min-height: 0; width: 100%; max-width: none; }
 .dk-room { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .dk-body { flex: 1; min-height: 0; container-type: size; }
-.dk-grid {
+.dk-layout {
   --rail: 300px; --rail-max: 460px; --queue: 118px; --gap-x: var(--space-md);
   --w: max(320px, min(100cqw - var(--rail) - var(--gap-x), (100cqh - var(--queue)) * 16 / 9));
   display: grid; grid-template-columns: var(--w) minmax(var(--rail), var(--rail-max)); grid-template-rows: calc(var(--w) * 9 / 16) minmax(var(--queue), 1fr);
@@ -121,8 +121,8 @@ button.dk-person-in:hover, button.dk-person-in[aria-expanded="true"] { backgroun
 }
 .dk-screen { min-width: 0; }
 .dk-screen .dk-stage { width: 100%; }
-.dk-grid > .dk-rail { grid-column: 2; grid-row: 1 / -1; }
-.dk-grid > .qb { grid-column: 1; grid-row: 2; align-self: start; }
+.dk-layout > .dk-rail { grid-column: 2; grid-row: 1 / -1; }
+.dk-layout > .qb { grid-column: 1; grid-row: 2; align-self: start; }
 
 /* Above the phone layout the lobby and the room grow with the window by --hero-scale, as every page does (the header bar
    too: HomePage.css). The room's sizes stay true: .dk-body, the container they come from, is inside the zoom. */

@@ -119,21 +119,23 @@ test('a long press on a row enters select mode and selects that row', async () =
   }
 })
 
-test('the queue card shows the scheduler at a glance and links to the queue page', async () => {
+test('the Activity card says what kownip does and what is on hold, and links to the Activity page', async () => {
   standard({
     'GET /api/v1/admin/queue': () => json({
-      lanes: [{ name: 'workers', used: 3, capacity: 8 }], pending: { idle: 0, background: 4, normal: 1, requested: 0 }, running: 3, running_tasks: [],
+      work: [
+        { id: 'files', name: 'Library files', state: 'working', running: 3, limit: 4, waiting: 5, held: 0 },
+        { id: 'intros', name: 'Intros and credits', state: 'on_hold', running: 0, limit: 2, waiting: 2, held: 2, hold: { reason: 'transcoding' } },
+      ],
+      lanes: [{ name: 'workers', used: 3, capacity: 8, waiting: 7 }], pending: { idle: 0, background: 6, normal: 1, requested: 0 }, running: 3, running_tasks: [],
+      next: [], finished: [],
     }),
   })
   renderJobs()
-  const card = await screen.findByRole('link', { name: 'Open queue' })
-  expect(card).toHaveAttribute('href', '/admin/queue')
-  expect(await within(card).findByText('1 normal · 4 background')).toBeInTheDocument()
-  expect(card).toHaveTextContent('Workers busy3 / 8')
-  expect(card).toHaveTextContent('3 tasks running')
-  expect(card).toHaveTextContent('5 tasks waiting')
-  expect(card.querySelectorAll('.worker-capacity-track > span')).toHaveLength(8)
-  expect(card.querySelectorAll('.worker-capacity-track > [data-busy]')).toHaveLength(3)
+  const card = await screen.findByRole('link', { name: 'Open Activity' })
+  expect(card).toHaveAttribute('href', '/admin/jobs/activity')
+  expect(await within(card).findByText('3 tasks running, 7 waiting. One kind of work is on hold.')).toBeInTheDocument()
+  expect(within(card).getByRole('meter', { name: 'Tasks at once' })).toHaveAttribute('aria-valuetext', '3 of 8 at once')
+  expect(card).toHaveTextContent('Intros and credits: On hold while a stream is transcoded')
 })
 
 const RSS_SCHEDULE = { id: 'wanted.rss', label: 'RSS sync', scope: 'server', schedule: '6h0m0s', cadence_s: 21600, last_run: null, next_run: null, runs_as_task: true }
@@ -161,4 +163,15 @@ test('the Jobs page shows the jobs and not the timers', async () => {
   expect(screen.queryByRole('region', { name: 'Scheduled' })).toBeNull()
   expect(screen.queryByText('RSS sync')).toBeNull()
   expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/admin/schedules'))).toBe(false)
+})
+
+test("a job's card line says when it started and how long it took, and a job that has not started is queued", async () => {
+  standard({ 'GET /api/v1/jobs': () => json({ items: [JOBS[1], { id: 'j-wait', kind: 'metadata', key: 'a', state: 'queued', created_at: ago(5), tasks: { total: 0, done: 0, failed: 0 } }] }) })
+  renderJobs()
+  await screen.findByRole('table', { name: 'Jobs' })
+  const lines = within(table()).getAllByRole('row').slice(1).map((row) => row.querySelector('.name')!.textContent ?? '')
+  expect(lines.find((line) => line.includes('Started'))).toMatch(/Started .+ · 1 m 00 s/)
+  const queued = lines.filter((line) => /Queued .+ · /.test(line))
+  expect(queued).toHaveLength(1)
+  expect(queued[0]).not.toContain('Started')
 })

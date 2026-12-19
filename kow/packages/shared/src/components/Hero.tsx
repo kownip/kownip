@@ -267,7 +267,7 @@ export function HeroActions({ children, className }: { children: ReactNode; clas
     (it opens the title's information), named by the title. */
 export function HeroTitle({ title, src, onOpen }: { title: string; src?: string; onOpen?: () => void }) {
   const [failed, setFailed] = useState(false)
-  const content = src && !failed ? <img className="hero-logo" src={src} alt={title} onError={() => setFailed(true)} /> : title
+  const content = src && !failed ? <img className="hero-logo" src={src} alt={title} onError={() => setFailed(true)} /> : <span className="hero-title-text">{title}</span>
   // The release of a press pops the clear art past its size and back (Hero.css). The information opens when that ends,
   // so the pop is seen. A click with no press in it (a key, reduced motion) leaves the art at its size and opens at once.
   const cancelOpen = useRef<() => void>(undefined)

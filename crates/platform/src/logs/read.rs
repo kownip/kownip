@@ -32,6 +32,8 @@ pub struct Filter {
     pub text: Option<String>,
     /// Rows with an id below this one (the cursor, newest first).
     pub before_id: Option<i64>,
+    /// Rows to skip in the sorted list (a page by its number).
+    pub offset: i64,
     /// Oldest first instead of newest first (the report reads in order).
     pub oldest_first: bool,
     /// The page size, at most [`MAX_LIMIT`].
@@ -87,11 +89,47 @@ fn open(path: &Path) -> rusqlite::Result<Option<Connection>> {
     Ok(ready.map(|_| conn))
 }
 
+/// One page of rows, and how many rows the filter matches in all.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Page {
+    /// The rows of the page.
+    pub rows: Vec<StoredRow>,
+    /// Every row the filter matches, whatever the cursor, offset and limit.
+    pub total: i64,
+}
+
 /// The rows `filter` selects. A missing file or table reads as no rows.
 pub fn query(path: &Path, filter: &Filter) -> rusqlite::Result<Vec<StoredRow>> {
-    let Some(conn) = open(path)? else {
-        return Ok(Vec::new());
+    match open(path)? {
+        Some(conn) => select(&conn, filter),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// The rows `filter` selects with the count of all it matches, both read from
+/// one snapshot. A missing file or table reads as no rows.
+pub fn page(path: &Path, filter: &Filter) -> rusqlite::Result<Page> {
+    let Some(mut conn) = open(path)? else {
+        return Ok(Page::default());
     };
+    let snapshot = conn.transaction()?;
+    let (conditions, args) = conditions(&Filter {
+        before_id: None,
+        ..filter.clone()
+    });
+    let total = snapshot.query_row(
+        &format!("SELECT COUNT(*) FROM logs{conditions}"),
+        params_from_iter(args),
+        |row| row.get(0),
+    )?;
+    Ok(Page {
+        rows: select(&snapshot, filter)?,
+        total,
+    })
+}
+
+/// The `WHERE` of `filter` (empty when it matches every row) and its values.
+fn conditions(filter: &Filter) -> (String, Vec<rusqlite::types::Value>) {
     let mut clauses: Vec<&str> = Vec::new();
     let mut args: Vec<rusqlite::types::Value> = Vec::new();
     use rusqlite::types::Value as V;
@@ -133,21 +171,29 @@ pub fn query(path: &Path, filter: &Filter) -> rusqlite::Result<Vec<StoredRow>> {
         clauses.push("id < ?");
         args.push(V::Integer(before));
     }
-    let mut sql = String::from(
+    let sql = if clauses.is_empty() {
+        String::new()
+    } else {
+        format!(" WHERE {}", clauses.join(" AND "))
+    };
+    (sql, args)
+}
+
+fn select(conn: &Connection, filter: &Filter) -> rusqlite::Result<Vec<StoredRow>> {
+    use rusqlite::types::Value as V;
+    let (conditions, mut args) = conditions(filter);
+    let mut sql = format!(
         "SELECT id, at, level, priority, target, message, fields, request_id, \
-         client_request_id, user_id, job_id, task_id FROM logs",
+         client_request_id, user_id, job_id, task_id FROM logs{conditions}"
     );
-    if !clauses.is_empty() {
-        sql.push_str(" WHERE ");
-        sql.push_str(&clauses.join(" AND "));
-    }
     sql.push_str(if filter.oldest_first {
         " ORDER BY id ASC"
     } else {
         " ORDER BY id DESC"
     });
-    sql.push_str(" LIMIT ?");
+    sql.push_str(" LIMIT ? OFFSET ?");
     args.push(V::Integer(filter.limit.clamp(1, MAX_LIMIT)));
+    args.push(V::Integer(filter.offset.max(0)));
 
     let mut stmt = conn.prepare(&sql)?;
     let rows = stmt.query_map(params_from_iter(args), |row| {

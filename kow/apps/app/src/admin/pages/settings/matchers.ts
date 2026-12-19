@@ -21,12 +21,18 @@ export const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).st
 
 export const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_TRUSTED_PROXIES'
 
+/** The address people use to reach the server. */
+export const isPublicUrl = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_PUBLIC_URL'
+
+/** Which ways to sign in are on: drawn as two switches (SignInMethods). */
+export const isSignInMethods = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_ACCOUNTS_SIGNIN_METHODS'
+
 export const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
 
 /** The setting that makes the server find and download new media. */
 export const isAcquisition = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_ACQUISITION_ENABLED'
 
-/** The HTTPS settings (`KOWNIP_SERVER_TLS`, `_TLS_PORT`, `_TLS_CERT`, `_TLS_KEY`, `_TLS_REDIRECT`): their own section under General. */
+/** The HTTPS settings (`KOWNIP_SERVER_TLS`, `_TLS_PORT`, `_TLS_CERT`, `_TLS_KEY`, `_TLS_REDIRECT`): their own section on the Networking page. */
 export const isHttps = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_SERVER_TLS(_|$)/.test(settingsKey(s.key))
 
 /** The setting that turns HTTPS on. */

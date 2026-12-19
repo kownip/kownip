@@ -42,6 +42,8 @@ struct Fixture {
     preferred_protocol: Option<Protocol>,
     prefer_indexer_flags: bool,
     anime: bool,
+    release_limits: ReleaseLimits,
+    protocols: Protocols,
 }
 
 impl Fixture {
@@ -88,9 +90,11 @@ impl Fixture {
                 ],
                 sizes: Vec::new(),
             },
-            formats: FormatSet::new([("hdr", &hdr), ("bad", &bad)]),
+            formats: CompiledFormats::new([("hdr", &hdr), ("bad", &bad)]).for_title(None),
             terms: TermSet::default(),
             limits: Vec::new(),
+            release_limits: ReleaseLimits::default(),
+            protocols: Protocols::default(),
             blocklist: Vec::new(),
             held: None,
             propers: Propers::default(),
@@ -106,6 +110,8 @@ impl Fixture {
             formats: &self.formats,
             terms: &self.terms,
             limits: &self.limits,
+            release_limits: self.release_limits,
+            protocols: self.protocols,
             runtime_minutes: Some(100.0),
             blocklist: &self.blocklist,
             held: self.held,
@@ -136,7 +142,76 @@ fn profile_of(name: &str, required: &[&str], ignored: &[&str]) -> ReleaseProfile
 
 // --- group 2: content ------------------------------------------------------------
 
-// --- group 3: source -------------------------------------------------------------
+// --- group 3: source, and the limits of every release ----------------------------
+
+/// The WEB release, `age` minutes old and `size` bytes large.
+fn aged(protocol: Protocol, age: u64, size: u64) -> Release {
+    let mut r = Release::new(WEB, protocol);
+    r.age_minutes = Some(age);
+    r.size_bytes = Some(size);
+    r
+}
+
+fn codes(f: &Fixture, release: &Release) -> Vec<RejectionCode> {
+    decide(&f.ctx(), release)
+        .rejections
+        .iter()
+        .map(|r| r.code)
+        .collect()
+}
+
+#[test]
+fn the_retention_refuses_old_usenet_posts_only() {
+    let mut f = Fixture::new();
+    f.release_limits.retention_days = 10;
+    let day = 24 * 60;
+    let usenet = |age| codes(&f, &aged(Protocol::Usenet, age, GB));
+    assert_eq!(usenet(10 * day), Vec::new());
+    assert_eq!(usenet(10 * day + 1), vec![RejectionCode::PastRetention]);
+    assert_eq!(
+        codes(&f, &aged(Protocol::Torrent, 900 * day, GB)),
+        Vec::new()
+    );
+    // A post without a date passes.
+    assert_eq!(codes(&f, &Release::new(WEB, Protocol::Usenet)), Vec::new());
+}
+
+#[test]
+fn the_minimum_age_refuses_new_usenet_posts_only() {
+    let mut f = Fixture::new();
+    f.release_limits.minimum_age_minutes = 30;
+    let usenet = |age| codes(&f, &aged(Protocol::Usenet, age, GB));
+    assert_eq!(usenet(29), vec![RejectionCode::BelowMinimumAge]);
+    assert_eq!(usenet(30), Vec::new());
+    assert_eq!(codes(&f, &aged(Protocol::Torrent, 0, GB)), Vec::new());
+    assert_eq!(codes(&f, &Release::new(WEB, Protocol::Usenet)), Vec::new());
+}
+
+#[test]
+fn the_largest_size_refuses_bigger_releases_of_both_protocols() {
+    let mut f = Fixture::new();
+    f.release_limits.maximum_size_mb = 2048;
+    for protocol in [Protocol::Usenet, Protocol::Torrent] {
+        assert_eq!(codes(&f, &aged(protocol, 60, 2 * GB)), Vec::new());
+        assert_eq!(
+            codes(&f, &aged(protocol, 60, 2 * GB + 1)),
+            vec![RejectionCode::AboveSizeLimit]
+        );
+    }
+    // An unknown size passes.
+    assert_eq!(codes(&f, &Release::new(WEB, Protocol::Usenet)), Vec::new());
+}
+
+#[test]
+fn a_protocol_that_is_switched_off_is_refused() {
+    let mut f = Fixture::new();
+    f.protocols.torrent = false;
+    assert_eq!(codes(&f, &aged(Protocol::Usenet, 60, GB)), Vec::new());
+    assert_eq!(
+        codes(&f, &aged(Protocol::Torrent, 60, GB)),
+        vec![RejectionCode::ProtocolNotAllowed]
+    );
+}
 
 // --- group 4: the file the title has ---------------------------------------------
 
@@ -263,6 +338,20 @@ fn every_rejection_code_is_reachable_and_has_text() {
             seen.insert(x.code);
         }
     }
+    // The limits of every release need an age or a size too.
+    let mut f = Fixture::new();
+    f.release_limits = ReleaseLimits {
+        minimum_age_minutes: 30,
+        retention_days: 10,
+        maximum_size_mb: 1000,
+    };
+    f.protocols.usenet = false;
+    for (age, size) in [(5, GB / 2), (20_000, GB / 2), (60, 10 * GB)] {
+        for x in decide(&f.ctx(), &aged(Protocol::Usenet, age, size)).rejections {
+            assert!(!x.text.is_empty());
+            seen.insert(x.code);
+        }
+    }
     for code in RejectionCode::all() {
         assert!(seen.contains(&code), "no test reaches {code:?}");
     }
@@ -272,7 +361,7 @@ fn every_rejection_code_is_reachable_and_has_text() {
     assert_eq!(codes.len(), all.len());
     assert_eq!(
         all.len(),
-        8 + Reason::ALL.iter().filter(|r| !r.accepts()).count()
+        12 + Reason::ALL.iter().filter(|r| !r.accepts()).count()
     );
 }
 

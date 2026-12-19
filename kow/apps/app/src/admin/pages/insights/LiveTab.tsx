@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import { Drawer, ErrorPanel, Pill, PlayIcon, Segmented, Tile, TextInput, usePhoneLayout, useNow } from '@kow/shared'
 import { useMetricsHistory, useStreams, type MetricsHistory, type StreamSession } from '../../api/queries/liveActivity'
-import { ColumnChart, LineChart } from '../../components/charts'
+import { CHART_COLOR, ColumnChart, LineChart, byteTicks } from '../../components/charts'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { localStorageTablePrefs, useTablePrefs } from '../../components/tablePrefs'
 import { formatBytes, when } from '../librariesModel'
@@ -185,6 +185,7 @@ function History({ query }: { query: ReturnType<typeof useMetricsHistory> }) {
           points={points.map((p, i) => ({ key: String(i), label: hhmm(p.time), long: long(p.time), values: [p.sample?.net.out_bytes_per_s ?? 0] }))}
           format={speed}
           tick={(v) => (v === 0 ? '0' : speed(v)).replace('.0 ', ' ')}
+          ticks={byteTicks}
           empty="The server sent no media in the last 24 hours."
         />
       </Card>
@@ -192,7 +193,7 @@ function History({ query }: { query: ReturnType<typeof useMetricsHistory> }) {
         <ColumnChart
           label="Open streams and transcodes over the last 24 hours"
           category="Time"
-          series={[{ id: 'direct', name: 'Direct play', color: '1' }, { id: 'transcodes', name: 'Transcodes', color: '2' }]}
+          series={[{ id: 'direct', name: 'Direct play', color: CHART_COLOR.direct }, { id: 'transcodes', name: 'Transcodes', color: CHART_COLOR.transcode }]}
           columns={points.map((p, i) => {
             const streams = p.sample?.streams ?? 0
             const transcodes = Math.min(streams, p.sample?.transcodes ?? 0)

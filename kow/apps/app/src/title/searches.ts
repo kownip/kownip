@@ -29,6 +29,12 @@ const ENDED = new Set<Job['state']>(['completed', 'failed', 'canceled'])
 /** True when a job's result is a title search's (the only one with `searches`). */
 const isTitleSearchResult = (r: Job['result']): r is TitleSearchJobResult => !!r && 'searches' in r
 
+/** A search that found a release which waits before it is downloaded (the delay of the Downloads settings). */
+function heldOutcome(found: string, held?: { release_title?: string; held_until?: string }): string {
+  const until = held?.held_until ? ` until ${new Date(held.held_until).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}` : ''
+  return `${found} ${held?.release_title ?? 'a release'}. It waits${until} before it is downloaded.`
+}
+
 /** The toast at the end of a title search job. */
 export function jobOutcome(job: Job, kind: 'series' | 'movie'): string {
   if (job.state === 'failed') return job.error ? `The search failed: ${job.error}` : 'The search failed.'
@@ -38,11 +44,13 @@ export function jobOutcome(job: Job, kind: 'series' | 'movie'): string {
   if (kind === 'movie') {
     const grabbed = result.searches.find((s) => s.outcome === 'grabbed')
     if (result.grabbed) return grabbed?.release_title ? `Search done: grabbed ${grabbed.release_title}` : 'Search done: 1 grabbed'
+    if (result.held) return heldOutcome('Search done: found', result.searches.find((s) => s.outcome === 'held'))
     if (result.failed) return `Search done: the grab failed${result.searches[0]?.message ? `. ${result.searches[0].message}` : ''}`
     return 'Search done: nothing found'
   }
   if (result.wanted === 0) return 'Search done: no episode is wanted.'
   const parts = [`${result.grabbed} grabbed`, `${result.nothing_found} with nothing found`]
+  if (result.held) parts.push(`${result.held} waiting before the download`)
   if (result.failed) parts.push(`${result.failed} failed to grab`)
   return `Search done: ${parts.join(', ')}`
 }
@@ -127,6 +135,7 @@ export function useTitleSearch() {
 export function episodeOutcome(result: EpisodeSearchResult): string {
   switch (result.outcome) {
     case 'grabbed': return `Grabbed ${result.grab?.release_title ?? 'a release'}`
+    case 'held': return heldOutcome('Found', result)
     case 'no_results': return 'No releases found'
     case 'nothing_accepted': {
       const top = result.reasons.slice(0, 3).map((r) => `${r.text} (${r.count})`).join(', ')

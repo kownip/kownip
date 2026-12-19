@@ -57,6 +57,7 @@ async fn endpoint_json() {
             id: "e1".to_string(),
             kind: "episode".to_string(),
             title: "Pilot".to_string(),
+            series_id: "show-1".to_string(),
             series_title: "The Show".to_string(),
             season: Some(1),
             episode: Some(0),
@@ -77,6 +78,7 @@ async fn endpoint_json() {
     assert_eq!(items.len(), 1);
     let item = &items[0];
     assert_eq!(item["item"]["kind"], "episode");
+    assert_eq!(item["item"]["series_id"], "show-1");
     assert_eq!(item["item"]["series_title"], "The Show");
     assert_eq!(item["idle"], true);
     assert_eq!(item["item"]["season"], 1);

@@ -60,6 +60,8 @@ async fn the_blocklist_stops_a_new_grab_of_the_same_release() {
         formats: &formats,
         terms: &terms,
         limits: &[],
+        release_limits: Default::default(),
+        protocols: Default::default(),
         runtime_minutes: Some(100.0),
         blocklist: &blocklist,
         held: None,

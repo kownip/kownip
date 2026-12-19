@@ -306,6 +306,17 @@ fn scan_season(row: &db::Row) -> Result<SeasonFlag> {
     })
 }
 
+/// What judges the files of a title.
+#[derive(Debug, Clone)]
+pub struct TitleProfile {
+    /// Its library.
+    pub library_id: String,
+    /// Its own quality profile. `None`: the default one.
+    pub profile_id: Option<String>,
+    /// Its original language, as the metadata provider says it.
+    pub original_language: Option<String>,
+}
+
 /// Title management's store.
 #[derive(Clone)]
 pub struct Store {
@@ -325,19 +336,23 @@ impl Store {
 
     // --- files ---------------------------------------------------------
 
-    /// The library and quality profile (`None`: the default) of title `id`.
-    pub async fn title_profile(&self, kind: Kind, id: &str) -> Result<(String, Option<String>)> {
+    /// What judges the files of title `id`.
+    pub async fn title_profile(&self, kind: Kind, id: &str) -> Result<TitleProfile> {
         let row = self
             .db
             .query(&format!(
-                "SELECT library_id, profile_id FROM {} WHERE id = ?",
+                "SELECT library_id, profile_id, original_language FROM {} WHERE id = ?",
                 kind.table()
             ))
             .bind(id)
             .fetch_optional(&self.db)
             .await?
             .ok_or(Error::NotFound)?;
-        Ok((row.get("library_id")?, row.get("profile_id")?))
+        Ok(TitleProfile {
+            library_id: row.get("library_id")?,
+            profile_id: row.get("profile_id")?,
+            original_language: row.get("original_language")?,
+        })
     }
 
     /// The live files of title `id`, by season, episode and path. Empty

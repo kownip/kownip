@@ -37,7 +37,7 @@ impl Harness {
             Arc::clone(&now),
         ));
         let url = url.map(|u| PublicUrl::parse(u).expect("public url"));
-        let signin = Arc::new(crate::signin::SignIn::fixed(url, None));
+        let signin = Arc::new(crate::signin::SignIn::fixed(&users, url, None));
         let service = Service::new(db.clone(), Arc::clone(&users), signin, now);
         Harness {
             service,
@@ -209,7 +209,7 @@ async fn removing_both_ways_in_at_once_keeps_one() {
         let user = h.user(&format!("racer{round}")).await;
         let info = h.register(&user, &mut soft(), "Laptop").await;
         let (passkey, password) = tokio::join!(
-            h.service.delete(&user.id, &info.id),
+            h.service.delete(&user.id, &info.id, Remover::Owner),
             h.service.remove_password(&user.id),
         );
         let refused = |r: &Result<()>| matches!(r, Err(Error::LastSignInMethod));
@@ -240,7 +240,7 @@ async fn the_row_lock_lets_rows_that_reference_the_user_in() {
     }
     let user = h.user("alice").await;
     let mut tx = h.db.begin().await.unwrap();
-    crate::ways_in::lock_user(&mut tx, &user.id).await.unwrap();
+    lock_user(&mut tx, &user.id).await.unwrap();
     let insert =
         h.db.query(
             "INSERT INTO shortcuts (id, user_id, name, filter, created_at, updated_at) \
@@ -375,7 +375,10 @@ async fn passkey_delete_counts_links() {
     let info = h.register(&user, &mut soft(), "Laptop").await;
     drop_password(&h, &user.id).await;
     link_outside_account(&h, &user.id, true).await;
-    h.service.delete(&user.id, &info.id).await.unwrap();
+    h.service
+        .delete(&user.id, &info.id, Remover::Owner)
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
@@ -397,6 +400,77 @@ async fn links_of_off_providers_do_not_count() {
     assert!(matches!(err, Error::LastSignInMethod), "{err:?}");
     let info = h.register(&user, &mut soft(), "Laptop").await;
     drop_password(&h, &user.id).await;
-    let err = h.service.delete(&user.id, &info.id).await.unwrap_err();
+    let err = h
+        .service
+        .delete(&user.id, &info.id, Remover::Owner)
+        .await
+        .unwrap_err();
     assert!(matches!(err, Error::LastSignInMethod), "{err:?}");
+}
+
+/// Signs in with `auth`, which holds the credential of passkey `id`. The test
+/// authenticator stores no resident key, so the test names the credential and
+/// adds the user handle, as a browser's passkey would.
+async fn sign_in_with(h: &Harness, auth: &mut SoftPasskey, id: &str) -> Result<users::User> {
+    let row =
+        h.db.query(
+            "SELECT k.credential_id, u.handle FROM passkeys k \
+             JOIN passkey_users u ON u.user_id = k.user_id WHERE k.id = ?",
+        )
+        .bind(id.to_string())
+        .fetch_one(&h.db)
+        .await
+        .unwrap();
+    let credential_id: String = row.get("credential_id").unwrap();
+    let handle = Uuid::parse_str(&row.get::<String>("handle").unwrap()).unwrap();
+    let (ceremony, mut options) = h.service.start_login(None).await.expect("start");
+    options["publicKey"]["allowCredentials"] =
+        serde_json::json!([{ "type": "public-key", "id": credential_id }]);
+    let answer = auth
+        .do_authentication(
+            Url::parse(ORIGIN).unwrap(),
+            serde_json::from_value(options).expect("options"),
+        )
+        .expect("authenticator");
+    let mut answer = serde_json::to_value(&answer).unwrap();
+    answer["response"]["userHandle"] = URL_SAFE_NO_PAD.encode(handle.as_bytes()).into();
+    h.service.finish_login(&ceremony, answer).await
+}
+
+async fn host_of(h: &Harness, id: &str) -> Option<String> {
+    h.db.query("SELECT rp_id FROM passkeys WHERE id = ?")
+        .bind(id.to_string())
+        .fetch_one(&h.db)
+        .await
+        .unwrap()
+        .get("rp_id")
+        .unwrap()
+}
+
+/// A passkey from before migration 0015 has no host name. It is no way in
+/// until it signs in, which stores the host.
+#[tokio::test]
+async fn a_passkey_with_no_host_counts_again_after_a_sign_in_with_it() {
+    let h = Harness::new().await;
+    let user = h.user("alice").await;
+    let mut auth = soft();
+    let info = h.register(&user, &mut auth, "Laptop").await;
+    assert_eq!(
+        host_of(&h, &info.id).await.as_deref(),
+        Some("media.example.com")
+    );
+    h.db.query("UPDATE passkeys SET rp_id = NULL")
+        .execute(&h.db)
+        .await
+        .unwrap();
+    let err = h.service.remove_password(&user.id).await.unwrap_err();
+    assert!(matches!(err, Error::LastSignInMethod), "{err:?}");
+
+    let signed_in = sign_in_with(&h, &mut auth, &info.id).await.unwrap();
+    assert_eq!(signed_in.id, user.id);
+    assert_eq!(
+        host_of(&h, &info.id).await.as_deref(),
+        Some("media.example.com")
+    );
+    h.service.remove_password(&user.id).await.unwrap();
 }

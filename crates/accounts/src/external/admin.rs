@@ -333,8 +333,9 @@ impl Service {
         self.get(&provider.id).await
     }
 
-    /// Replaces provider `id` with `input`.
-    pub async fn replace(&self, id: &str, input: Input) -> Result<View> {
+    /// Replaces provider `id` with `input`, for the admin `caller`; see
+    /// [`super::store::Store::update`].
+    pub async fn replace(&self, id: &str, input: Input, caller: &str) -> Result<View> {
         let current = self.store.get(id).await?;
         let secret = match &input.client_secret {
             Some(secret) => SecretChange::Set(secret.clone()),
@@ -348,7 +349,11 @@ impl Service {
         if provider.enabled {
             self.check_turning_on(&provider).await?;
         }
-        self.store.update(&provider, &secret).await?;
+        {
+            let ways = self.users.ways();
+            let held = ways.hold().await;
+            self.store.update(&provider, &secret, &held, caller).await?;
+        }
         if provider.issuer != current.issuer
             || provider.allow_http != current.allow_http
             || provider.ca_cert != current.ca_cert
@@ -361,13 +366,16 @@ impl Service {
         self.get(id).await
     }
 
-    /// Deletes provider `id` with its links, and ends the sessions they made;
-    /// see [`super::store::Store::delete`].
-    pub async fn delete(&self, id: &str, remove_dependents: bool) -> Result<()> {
-        let ended = self
-            .store
-            .delete(id, remove_dependents, (self.now)())
-            .await?;
+    /// Deletes provider `id` with its links for the admin `caller`, and ends
+    /// the sessions they made; see [`super::store::Store::delete`].
+    pub async fn delete(&self, id: &str, remove_dependents: bool, caller: &str) -> Result<()> {
+        let ended = {
+            let ways = self.users.ways();
+            let held = ways.hold().await;
+            self.store
+                .delete(id, remove_dependents, (self.now)(), &held, caller)
+                .await?
+        };
         self.metadata.forget(id);
         self.users
             .link_ended(ended.sessions, &ended.users)

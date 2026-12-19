@@ -6,6 +6,24 @@
 .pager-where { min-width: 110px; text-align: center; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .pager[aria-busy="true"] .pager-where { opacity: 0.6; }
 
+/* "Page 3 of 21" is a quiet button; pressed, its number is a field of the same height, so the pager does not move. */
+.page-jump { padding: 4px 10px; border: 0; border-radius: var(--radius-control); background: none; color: inherit; font: inherit; font-variant-numeric: inherit; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.page-jump:hover { background: var(--raised); color: var(--text); }
+.page-jump, .page-jump-edit { box-sizing: border-box; justify-content: center; text-align: center; white-space: nowrap; }
+.page-jump-edit { display: inline-flex; align-items: center; gap: 6px; }
+.page-jump-edit input { box-sizing: content-box; height: 22px; padding: 0 2px; border: 1px solid var(--control); border-radius: var(--radius-item); background: transparent; color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: center; appearance: textfield; -moz-appearance: textfield; }
+.page-jump-edit input::-webkit-inner-spin-button, .page-jump-edit input::-webkit-outer-spin-button { appearance: none; margin: 0; }
+@media (pointer: coarse) { .page-jump-edit input { font-size: 16px; } } /* Safari zooms into a smaller field */
+
+/* A press squeezes the button and pushes its chevron the way the page turns; on release both spring back. The same for the
+   small arrows of a table's toolbar (Toolbar.css). */
+:is(.pager, .lead-pager) :is(.pager-prev, .pager-next, .lead-prev, .lead-next) { --turn: 4px; transition: scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft), opacity var(--dur-fast) var(--ease-soft); }
+:is(.pager, .lead-pager) :is(.pager-prev, .lead-prev) { --turn: -4px; }
+:is(.pager, .lead-pager) :is(.pager-prev, .pager-next, .lead-prev, .lead-next) svg { transition: translate var(--dur-slow) var(--ease-elastic); }
+:is(.pager, .lead-pager) :is(.pager-prev, .pager-next, .lead-prev, .lead-next):active:not(:disabled) { scale: 0.94; transform: none; transition-duration: var(--dur-instant), var(--dur-fast), var(--dur-fast), var(--dur-fast); }
+:is(.pager, .lead-pager) :is(.pager-prev, .pager-next, .lead-prev, .lead-next):active:not(:disabled) svg { translate: var(--turn) 0; transition-duration: var(--dur-instant); }
+&[data-reduced-motion] :is(.pager, .lead-pager) :is(.pager-prev, .pager-next, .lead-prev, .lead-next) svg { translate: none !important; }
+
 /* The pager row: Previous/Next and the page-size menu sit together and wrap instead of overflowing a phone. */
 .pager-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; margin: 32px 0 8px; }
 .pager-row .pager { margin: 0; }

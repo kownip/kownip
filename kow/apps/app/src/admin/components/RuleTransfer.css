@@ -1,0 +1,35 @@
+:where(html[data-app="admin"]) {
+/* Export and Import of custom formats, quality profiles and quality definitions (RuleTransfer.tsx): a centred dialog
+   with the file as text, then what the file holds. */
+.rule-transfer { --modal-w: var(--modal-w-form); }
+.rule-transfer .drawer-foot { flex-wrap: wrap; }
+.rule-transfer .drawer-foot .btn svg { width: 14px; height: 14px; margin-right: 6px; }
+.rule-text-box { display: grid; gap: var(--space-md); }
+.rule-text-box .drawer-note, .rule-review .drawer-note { margin: 0; }
+.rule-json { display: block; width: 100%; height: auto; min-height: 240px; padding: 10px 14px; border-radius: var(--radius-nested); font-family: var(--mono); font-size: var(--fs-sm); resize: vertical; }
+.rule-app { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+.rule-app p { flex: 1 1 240px; margin: 0; color: var(--text); font-size: var(--fs-md); }
+
+.rule-review { display: grid; gap: var(--space-lg); }
+.rule-review h3 { margin: 0 0 8px; color: var(--text); font-size: var(--fs-md); font-weight: 600; line-height: 22px; }
+/* One inset list, a hairline between the items, as the on/off lists of a form (ModalForm.css). */
+.rule-items { display: grid; list-style: none; margin: 0; padding: 0; border-radius: var(--radius-nested); background: var(--well); box-shadow: inset 0 0 0 1px var(--surface-line); }
+.rule-item { display: grid; gap: 8px; min-width: 0; padding: 12px 16px; }
+.rule-item + .rule-item { box-shadow: 0 -1px 0 var(--surface-line); }
+.rule-item-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 32px; }
+.rule-item-name { min-width: 0; color: var(--text); font-size: var(--fs-md); font-weight: 500; overflow-wrap: anywhere; }
+.rule-item-state { color: var(--faint); font-size: var(--fs-sm); }
+/* A score or a count stays at the end of the first line; the name beside it wraps. */
+.rule-item-head:has(> .rule-score), .rule-item-head:has(> .kow-fold) { flex-wrap: nowrap; }
+.rule-score { flex: none; color: var(--text); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.rule-item[data-left-out] .rule-item-name { color: var(--muted); }
+.rule-item .kow-input { flex: 1 1 220px; height: var(--field-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); font-size: var(--fs-md); }
+.rule-notes { display: grid; gap: 4px; list-style: none; margin: 0; padding: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 20px; overflow-wrap: anywhere; }
+.rule-notes strong { color: var(--text); font-weight: 500; }
+.rule-changes { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 0; font-size: var(--fs-sm); line-height: 20px; font-variant-numeric: tabular-nums; }
+.rule-changes > div { display: flex; gap: 6px; }
+.rule-changes dt { color: var(--faint); }
+.rule-changes dd { margin: 0; color: var(--text); overflow-wrap: anywhere; }
+.rule-changes del { color: var(--muted); text-decoration: none; }
+.rule-changes ins { font-weight: 500; text-decoration: none; }
+}

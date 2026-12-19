@@ -151,12 +151,8 @@ pub struct Deps {
     pub metrics_history: Option<Arc<moss_admin::metricshistory::Ring>>,
     /// Mounts the admin file browser at `GET /api/v1/admin/fs`.
     pub fs: bool,
-    /// The server timers and the library lister; when set, the schedules
-    /// route is served.
-    pub schedules: Option<(
-        Arc<moss_jobs::schedules::Registry>,
-        Arc<dyn moss_scan::LibraryLister>,
-    )>,
+    /// When set, the schedules and services routes are served.
+    pub schedules: Option<ScheduleDeps>,
     /// The hardware section's source; when set, the hardware route is served.
     pub hardware_source: Option<Arc<dyn moss_admin::hardware::Source>>,
     /// The streams section's sessions; when set, the streams route is served
@@ -199,6 +195,17 @@ pub struct Deps {
     pub background: moss_platform::background::Background,
 }
 
+/// What the schedules and services routes read.
+#[derive(Clone)]
+pub struct ScheduleDeps {
+    /// The server timers.
+    pub registry: Arc<moss_jobs::schedules::Registry>,
+    /// The libraries, for their scan schedules.
+    pub libraries: Arc<dyn moss_scan::LibraryLister>,
+    /// The state of the services that run all the time.
+    pub services: Arc<moss_jobs::services::Services>,
+}
+
 /// The acquisition services the routes use.
 #[derive(Clone, Default)]
 pub struct AcquisitionDeps {
@@ -206,6 +213,9 @@ pub struct AcquisitionDeps {
     pub requests: Option<Arc<moss_acquisition::requests::Requests>>,
     /// Wakes the download poller after a grab made through the routes.
     pub poll_waker: moss_acquisition::poll::PollWaker,
+    /// The limits every release must pass (the app's, so a change of them or
+    /// of the delay profile reaches the held releases at once).
+    pub rules: moss_acquisition::live_rules::LiveRules,
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
@@ -482,6 +492,9 @@ impl Server {
                     )))
                     .with_results(Arc::new(collaborators::Results::new(
                         scheduler.store().clone(),
+                    )))
+                    .with_subjects(Arc::new(moss_admin::jobsapi::CatalogSubjects::new(
+                        store.db().clone(),
                     )));
             }
             if let Some(metadata) = deps.metadata.clone() {
@@ -531,7 +544,6 @@ impl Server {
         );
         if let Some(settings) = deps.settings.clone() {
             let mut handler = moss_admin::settings::http::Handler::new(settings)
-                .with_passkeys(Arc::clone(&deps.passkeys))
                 .with_proxies(Arc::clone(&deps.trusted_proxies));
             if let Some(restart) = deps.restart.clone() {
                 handler = handler.with_restart(restart);
@@ -578,8 +590,10 @@ impl Server {
             .with_invalidator(deps.libraries_invalidator.clone())
             .routes(&mut mux);
         }
-        if let Some((registry, libraries)) = deps.schedules.clone() {
-            moss_admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
+        if let Some(schedules) = deps.schedules.clone() {
+            moss_admin::schedules::Handler::new(schedules.registry, schedules.libraries)
+                .routes(&mut mux);
+            moss_admin::services::Handler::new(schedules.services).routes(&mut mux);
         }
         api::routes(&mut mux, Arc::clone(&deps.tls)).add(
             "GET /api/v1/admin/server/tls",
@@ -866,7 +880,8 @@ fn acquisition_routes(
         let search = moss_acquisition::titles::TitleSearch::from_db(
             deps.db.clone(),
             acquisition.poll_waker.clone(),
-        );
+        )
+        .with_rules(acquisition.rules.clone());
         Arc::new(match acquisition.usenet_runtime.clone() {
             Some(usenet) => search.with_usenet(usenet),
             None => search,
@@ -887,7 +902,8 @@ fn acquisition_routes(
         moss_acquisition::clients::store::Store::new(deps.db.clone()),
         moss_acquisition::quality::Store::new(deps.db.clone()),
         acquisition.poll_waker.clone(),
-    );
+    )
+    .with_rules(acquisition.rules.clone());
     if let Some(usenet) = acquisition.usenet_runtime.clone() {
         admin = admin.with_usenet(usenet);
     }
@@ -898,7 +914,13 @@ fn acquisition_routes(
         admin = admin.with_clients_changed(changed);
     }
     if let Some(requests) = &acquisition.requests {
-        admin = admin.with_events(events(requests));
+        admin =
+            admin
+                .with_events(events(requests))
+                .with_holds(moss_acquisition::holds::Holds::new(
+                    search(),
+                    Arc::clone(requests),
+                ));
         titles = titles.with_events(events(requests));
         let mut handler = moss_acquisition::http::Handler::new(Arc::clone(requests))
             .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
@@ -1234,10 +1256,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         restart: app.restart.clone(),
         metrics_history: Some(Arc::clone(&app.history)),
         fs: true,
-        schedules: Some((
-            Arc::clone(&app.schedules),
-            Arc::clone(&app.store) as Arc<dyn moss_scan::LibraryLister>,
-        )),
+        schedules: Some(ScheduleDeps {
+            registry: Arc::clone(&app.schedules),
+            libraries: Arc::clone(&app.store) as Arc<dyn moss_scan::LibraryLister>,
+            services: Arc::clone(&app.services),
+        }),
         hardware_source: Some(Arc::new(EngineHardware {
             engine: Arc::clone(&app.engine),
         })),
@@ -1274,6 +1297,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         acquisition: app.acquisition.as_ref().map(|on| AcquisitionDeps {
             requests: Some(Arc::clone(&on.requests)),
             poll_waker: on.poll_waker.clone(),
+            rules: on.releases.rules.clone(),
             usenet_health: Some(Arc::clone(&on.usenet_health)),
             usenet_runtime: Some(Arc::clone(&app.usenet_runtime)),
             download_clients_changed: Some({

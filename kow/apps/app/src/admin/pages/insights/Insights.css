@@ -42,15 +42,22 @@
    across from 960px */
 .ins-kpis-block { display: grid; gap: var(--space-2xs); min-width: 0; }
 .ins-kpis { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
-.ins-about { margin: 0; max-inline-size: 90ch; color: var(--muted); font-size: var(--fs-xs); line-height: var(--lh-base); }
+.ins-about { margin: 0; max-inline-size: 90ch; color: var(--muted); font-size: var(--fs-xs); line-height: 1.5; }
 
 /* a card: its title and description at the left of its head, its toggles at the right; the chart or list under them */
 .ins-card { display: grid; align-content: start; gap: var(--space-md); padding: var(--pad); }
 .ins-card-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: var(--space-2xs) var(--gap); }
+/* a pin alone never takes a row of its own: it stays at the corner, beside the text */
+.ins-card-head[data-pin-only] { flex-wrap: nowrap; }
 .ins-card-text { display: grid; gap: calc(var(--chart-gap) * 2); flex: 1 1 18rem; min-width: 0; }
 .ins-card-text h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
 .ins-card-text p { margin: 0; max-inline-size: 80ch; color: var(--muted); font-size: var(--fs-xs); line-height: 1.5; }
 .ins-card-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); }
+
+/* one of two lists in a card: its heading over it, and more room over the second one than inside it */
+.ins-part { display: grid; gap: var(--gap); min-width: 0; }
+.ins-part + .ins-part { margin-block-start: var(--space-2xs); }
+.ins-part h3 { margin: 0; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; }
 
 /* two cards side by side on a wide page */
 .ins-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
@@ -66,11 +73,11 @@
 /* a row of a card's list (Rows): the picture, the text, the figure or pill at the right */
 .kow-rows > .ins-item { flex-wrap: nowrap; }
 .ins-item-icon { display: flex; flex: none; }
-.ins-item-text { display: grid; gap: calc(var(--chart-gap) * 2); flex: 1 1 auto; min-width: 0; }
+.ins-item-text { display: grid; gap: var(--chart-gap); flex: 1 1 auto; min-width: 0; line-height: 1.4; }
 .ins-item-name { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2xs); font-size: var(--fs-sm); font-weight: 500; }
 .ins-item-desc { color: var(--muted); font-size: var(--fs-xs); }
 .ins-item-meta { color: var(--faint); font-size: var(--fs-xs); }
-.ins-item-end { flex: none; margin-inline-start: auto; }
+.ins-item-end { flex: none; margin-inline-start: auto; font-size: var(--fs-sm); }
 
 .ins-link { color: var(--text); text-decoration: none; }
 .ins-link:hover { text-decoration: underline; }
@@ -83,6 +90,21 @@
 
 /* the hour-of-day and weekday charts of Viewing time: two across on a wide page (the hours take the wider share) */
 .ins-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-md); }
+
+/* the People table: a head stands over its cells, the figures at the right and the rest at the left. */
+.ins-people :is(th, td) { text-align: start; }
+.ins-people .n { font-variant-numeric: tabular-nums; }
+@media (min-width: 1321px) {
+  .ins-people :is(th, td).n { text-align: end; }
+}
+/* Every Insights table in the card layout: the first cell (the person) has the first line, and each other value is under
+   its name, as many across as fit. */
+@media (max-width: 1320px) {
+  .dt.dt-flat.ins-table tbody tr { grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: var(--gap); padding-inline: 0; }
+  .dt.dt-flat.ins-table tbody td { padding-inline: 0; font-size: var(--fs-sm); line-height: 1.4; }
+  .dt.dt-flat.ins-table tbody td:first-child { grid-column: 1 / -1; }
+  .dt.dt-flat.ins-table td[data-label]::before { content: attr(data-label); display: block; color: var(--faint); font-size: var(--fs-2xs); }
+}
 
 /* the tables of People and the sessions: a count line over the table, the cell of a person */
 .ins-count { margin: 0; color: var(--muted); font-size: var(--fs-xs); }
@@ -123,9 +145,9 @@
 .ins-live-tools .kow-input[type='search'] { inline-size: 15rem; max-inline-size: 100%; }
 /* Live with no session: the play mark in a round chip, a short heading and one line under it. */
 .ins-live-empty { display: flex; align-items: center; gap: var(--space-md); padding-block: var(--space-2xs); }
-.ins-live-empty-icon { display: grid; place-items: center; flex: none; inline-size: 44px; block-size: 44px; border-radius: 50%; color: var(--muted); }
-.ins-live-empty-icon svg { inline-size: 20px; block-size: 20px; }
-.ins-live-empty-text { display: grid; gap: 2px; min-width: 0; }
+.ins-live-empty-icon { display: grid; place-items: center; flex: none; inline-size: var(--row-h-dense); block-size: var(--row-h-dense); border-radius: 50%; color: var(--muted); }
+.ins-live-empty-icon svg { inline-size: var(--icon); block-size: var(--icon); }
+.ins-live-empty-text { display: grid; gap: var(--chart-gap); min-width: 0; }
 .ins-live-empty-text p { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .ins-live-empty-text .ins-live-empty-title { color: var(--text); font-size: var(--fs-md); font-weight: 600; }
 
@@ -180,8 +202,11 @@
 }
 @media (max-width: 760px) {
   .ins-card { padding: var(--space-md); }
-  .ins-actions { margin-bottom: 8px; }
+  .ins-actions { margin-bottom: var(--space-2xs); }
   .ins-range-details { justify-content: flex-start; }
+  /* Live's search takes the card's width, with the grouping under it at the same edge */
+  .ins-live-tools { flex: 1 1 100%; justify-content: flex-start; }
+  .ins-live-tools .kow-input[type='search'] { inline-size: 100%; }
 }
 }
 

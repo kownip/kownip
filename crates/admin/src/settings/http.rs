@@ -16,8 +16,6 @@ use moss_platform::identity::{self, CurrentUser};
 
 use super::service::Service;
 
-const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
-
 /// Starts a restart of the whole server. It returns at once: the server
 /// stops after the answer to the request that asked for it.
 pub type Restart = Arc<dyn Fn() + Send + Sync>;
@@ -26,7 +24,6 @@ pub type Restart = Arc<dyn Fn() + Send + Sync>;
 /// /api/v1/admin/server/restart` when the process can restart itself.
 pub struct Handler {
     svc: Arc<Service>,
-    passkeys: Option<Arc<moss_accounts::passkeys::Service>>,
     proxies: Option<Arc<TrustedProxies>>,
     restart: Option<Restart>,
 }
@@ -36,7 +33,6 @@ impl Handler {
     pub fn new(svc: Arc<Service>) -> Handler {
         Handler {
             svc,
-            passkeys: None,
             proxies: None,
             restart: None,
         }
@@ -66,41 +62,6 @@ impl Handler {
                 .map(|ip| ip.to_string()),
             can_restart: self.restart.is_some(),
         }
-    }
-
-    /// Refuses passkey-only sign-in from an admin who has no passkey, so the
-    /// change cannot lock that admin out.
-    pub fn with_passkeys(mut self, passkeys: Arc<moss_accounts::passkeys::Service>) -> Handler {
-        self.passkeys = Some(passkeys);
-        self
-    }
-
-    /// `400 invalid_value` when `sent` (from [`resolve_keys`]) sets
-    /// passkey-only sign-in and the caller has no passkey.
-    async fn check_passkey_only(
-        &self,
-        caller: &str,
-        sent: &[(&Setting, &serde_json::value::RawValue)],
-    ) -> Result<(), Failure> {
-        let Some(passkeys) = &self.passkeys else {
-            return Ok(());
-        };
-        let wants_passkey_only = sent
-            .iter()
-            .filter(|(setting, _)| setting.key == SIGNIN_METHODS_KEY)
-            .filter_map(|(_, raw)| serde_json::from_str::<String>(raw.get()).ok())
-            .any(|value| value.trim() == "passkey");
-        if !wants_passkey_only {
-            return Ok(());
-        }
-        let own = passkeys.list(caller).await.map_err(Failure::internal)?;
-        if !own.is_empty() {
-            return Ok(());
-        }
-        Err(Failure::Api(super::service::invalid_value(
-            SIGNIN_METHODS_KEY,
-            "add a passkey to your own account before you turn password sign-in off",
-        )))
     }
 
     /// Registers the endpoints on `mux`.
@@ -153,8 +114,7 @@ pub(super) async fn patch(
             "changing a setting that controls access",
         ));
     }
-    h.check_passkey_only(&caller.id, &sent).await?;
-    let resolved = h.svc.patch(patch).await?;
+    let resolved = h.svc.patch(&caller.id, patch).await?;
     Ok(api::write_json(StatusCode::OK, &h.to_json(&resolved)))
 }
 

@@ -122,6 +122,7 @@ impl start::Sessions for StartSessions {
             id: opened.item_id.clone(),
             kind: opened.kind.clone(),
             title: opened.item.title.clone(),
+            series_id: opened.item.series_id.clone(),
             series_title: opened.item.series_title.clone(),
             season: opened.item.season,
             episode: opened.item.episode,
@@ -298,6 +299,7 @@ pub fn stream_session(view: &sessions::View, user_name: String) -> moss_admin::s
         id: view.session.item.id.clone(),
         kind: view.session.item.kind.clone(),
         title: view.session.item.title.clone(),
+        series_id: view.session.item.series_id.clone(),
         series_title: view.session.item.series_title.clone(),
         ..streams::Item::default()
     };
@@ -471,6 +473,7 @@ impl RecentWatching {
             Err(e) => return gone(e),
         };
         item.title = episode.title;
+        item.series_id = episode.series_id;
         item.series_title = series.title;
         item.season = Some(season.number);
         item.episode = Some(episode.number);

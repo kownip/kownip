@@ -1,4 +1,5 @@
-/* The Scheduled page (`/jobs/scheduled`), a page of Jobs: the timers kownip runs by itself. */
+/* The Scheduled page (`/jobs/scheduled`), a page of Jobs: the timers kownip runs by itself. Where moss names the setting
+   that holds a schedule (or the schedule is a library's own), the interval is a button that changes it. */
 import { useState } from 'react'
 import { ErrorPanel, PageHeader, Surface, describeError, useNow } from '@kow/shared'
 import { Link } from '../router'
@@ -7,6 +8,9 @@ import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
 import { pageLead } from '../components/PageLead'
 import { SectionGear, SectionNav } from '../components/SectionNav'
 import { SettingsToggle } from '../components/SettingsToggle'
+import { RssIntervalModal } from './RssIntervalModal'
+import { isChangeable, ScheduleEditModal } from './ScheduledJobsEdit'
+import { RSS_INTERVAL } from './settingsModel'
 import { howOften, lastRunText, nextRunText, runSummary } from './scheduledModel'
 import './pages.css'
 import './ScheduledJobs.css'
@@ -16,6 +20,8 @@ type Outcome = { run: ScheduleRun } | { error: string }
 function ScheduleRow({ schedule, now }: { schedule: Schedule; now: Date }) {
   const run = useRunSchedule()
   const [outcome, setOutcome] = useState<Outcome>()
+  const [editing, setEditing] = useState(false)
+  const often = howOften(schedule)
   const start = () => {
     setOutcome(undefined)
     run.mutate(schedule.id, {
@@ -28,7 +34,11 @@ function ScheduleRow({ schedule, now }: { schedule: Schedule; now: Date }) {
     <li className="sj-row">
       <div className="sj-what">
         <span className="sj-name">{schedule.label}</span>
-        <span className="sj-often">{howOften(schedule)}</span>
+        {isChangeable(schedule) ? (
+          <button type="button" className="sj-often sj-change" aria-label={`${often}. Change the schedule of ${schedule.label}`} onClick={() => setEditing(true)}>{often}</button>
+        ) : (
+          <span className="sj-often">{often}</span>
+        )}
       </div>
       <dl className="sj-times">
         <div><dt>Last run</dt><dd>{lastRunText(schedule, now)}</dd></div>
@@ -51,6 +61,15 @@ function ScheduleRow({ schedule, now }: { schedule: Schedule; now: Date }) {
           </p>
         )
       )}
+      {editing && (schedule.setting === RSS_INTERVAL ? (
+        <RssIntervalModal label={schedule.label} onClose={() => setEditing(false)} />
+      ) : (
+        <ScheduleEditModal
+          schedule={schedule}
+          onClose={() => setEditing(false)}
+          onRefused={(error) => setOutcome({ error })}
+        />
+      ))}
     </li>
   )
 }

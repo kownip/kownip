@@ -30,13 +30,13 @@ type JobColumn = DataTableColumn<JobRow, JobColumnId>
 type JobColumnInfo = Omit<JobColumn, 'render' | 'sortValue'>
 
 export const JOB_COLUMNS: readonly JobColumnInfo[] = [
-  { id: 'job', header: 'Job', hideable: false, label: false, cellClassName: 'name', minWidth: 140 },
-  { id: 'kind', header: 'Kind', defaultWidth: 96, cellClassName: 'kind' },
-  { id: 'started', header: 'Started', defaultWidth: 158, cellClassName: 'last dim', cellTitle: (row) => jobStart(row.job) },
-  { id: 'elapsed', header: 'Elapsed', numeric: true, defaultWidth: 92, cellClassName: 'dim' },
-  { id: 'progress', header: 'Progress', defaultWidth: 150, cellClassName: 'live-progress' },
-  { id: 'result', header: 'Result', defaultWidth: 300, cellClassName: 'dim result' },
-  { id: 'state', header: 'State', defaultWidth: 152, cellClassName: 'state', cellTitle: (row) => jobStateLabel(row.job.state) },
+  { id: 'job', header: 'Job', hideable: false, label: false, cellClassName: 'name', cellTitle: jobTitle, minWidth: 240 },
+  { id: 'kind', header: 'Kind', defaultWidth: 190, minWidth: 110, cellClassName: 'kind' },
+  { id: 'started', header: 'Started', defaultWidth: 158, minWidth: 142, cellClassName: 'last dim', cellTitle: (row) => jobStart(row.job) },
+  { id: 'elapsed', header: 'Elapsed', numeric: true, defaultWidth: 92, minWidth: 84, cellClassName: 'dim elapsed' },
+  { id: 'progress', header: 'Progress', defaultWidth: 170, minWidth: 160, cellClassName: 'live-progress' },
+  { id: 'result', header: 'Result', defaultWidth: 300, minWidth: 140, cellClassName: 'dim result', cellTitle: (row) => (row.job.state === 'failed' && row.job.error) || resultSummary(row.job) },
+  { id: 'state', header: 'State', defaultWidth: 152, minWidth: 142, cellClassName: 'state', cellTitle: (row) => jobStateLabel(row.job.state) },
   {
     id: 'act',
     header: 'Actions',
@@ -70,6 +70,9 @@ interface ColumnContext {
   bulk: JobBulkActions
 }
 
+/** How long a job ran, or has run so far. */
+const took = (job: Job, now: Date) => (job.finished_at ? duration(jobStart(job), job.finished_at) : formatElapsed(elapsedSeconds(job, now)))
+
 const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render' | 'sortValue'>> = {
   job: ({ now }) => ({
     sortValue: (row) => jobTitle(row).toLowerCase(),
@@ -80,7 +83,10 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
           ? <span className="p mono" title={row.library.root_path}>{row.library.root_path}</span>
           : <span className="p">{KIND_ABOUT[row.job.kind]}</span>}
         <span className="meta2">
-          Started {when(jobStart(row.job), now)}
+          {row.job.started_at
+            ? <>Started {when(row.job.started_at, now)} · <span className="took">{took(row.job, now)}</span></>
+            : `Queued ${when(row.job.created_at, now)}`}
+          {' · '}
           <span className="meta2-scan">{jobDescription(row.job)}</span>
         </span>
       </>
@@ -96,10 +102,7 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
   }),
   elapsed: ({ now }) => ({
     sortValue: (row) => elapsedSeconds(row.job, now),
-    render: (row) =>
-      row.job.finished_at
-        ? duration(jobStart(row.job), row.job.finished_at)
-        : formatElapsed(elapsedSeconds(row.job, now)),
+    render: (row) => took(row.job, now),
   }),
   progress: () => ({
     render: (row) =>
@@ -110,8 +113,8 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
   result: () => ({
     render: (row) => {
       const text = resultSummary(row.job)
-      if (row.job.state === 'failed' && row.job.error) return <span className="job-error">{row.job.error}</span>
-      if (text) return text
+      if (row.job.state === 'failed' && row.job.error) return <span className="job-result job-error">{row.job.error}</span>
+      if (text) return <span className="job-result">{text}</span>
       // A finished job without a result had nothing to do; a queued or running one has no result yet.
       return jobStateKey(row.job.state) === 'succeeded' && row.job.tasks.total <= 1 ? 'Nothing to do' : <Dash />
     },

@@ -192,7 +192,7 @@ async fn a_quality_title_and_an_included_format_reach_the_name() {
         .await
         .unwrap();
     for (id, name, include) in [("f1", "Group Tag", true), ("f2", "Hidden", false)] {
-        let format: CustomFormat = serde_json::from_value(json!({
+        let format: moss_release::CustomFormat = serde_json::from_value(json!({
             "name": name,
             "conditions": [{"type": "group", "pattern": "^GRP$"}],
             "include_in_name": include,

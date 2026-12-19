@@ -1,19 +1,18 @@
 //! The listener for Jellyfin apps through the whole app: the settings start,
-//! move and stop it at once, its state is the `export.jellyfin` server timer,
+//! move and stop it at once, its state is the `jellyfin` entry of the services answer,
 //! and the port answers as Jellyfin does.
 
 use http::Method;
 use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use moss_jellyfin::listener::SCHEDULE_ID;
 use moss_platform::config::jellyfin::{DEFAULT_PORT, ENABLED_KEY, PORT_KEY};
 
 use super::app_tests::new_env;
 
 const CONFIG: &str = "/api/v1/admin/config";
-const SCHEDULES_OP: &str = "GET /api/v1/admin/schedules";
-const SCHEDULES: &str = "/api/v1/admin/schedules";
+const SERVICES_OP: &str = "GET /api/v1/admin/services";
+const SERVICES: &str = "/api/v1/admin/services";
 
 /// A port nothing listens on now.
 fn free_port() -> u16 {
@@ -24,13 +23,12 @@ fn free_port() -> u16 {
         .port()
 }
 
-/// The `export.jellyfin` timer's listener in a schedules answer.
+/// The Jellyfin listener's state in a services answer.
 fn listener(body: &Value) -> Value {
-    body["items"]
-        .as_array()
-        .and_then(|items| items.iter().find(|s| s["id"] == json!(SCHEDULE_ID)))
-        .map(|s| s["listener"].clone())
-        .unwrap_or_else(|| panic!("no {SCHEDULE_ID} timer: {body}"))
+    match &body["jellyfin"] {
+        Value::Null => panic!("no jellyfin state: {body}"),
+        state => state.clone(),
+    }
 }
 
 /// Sends one HTTP/1.1 request to `port` on this machine and answers the
@@ -65,7 +63,7 @@ async fn the_listener_follows_the_settings_live() {
 
     // Off by default, and not listening.
     let body = env
-        .contract_call(&spec, SCHEDULES_OP, SCHEDULES, None, 200)
+        .contract_call(&spec, SERVICES_OP, SERVICES, None, 200)
         .await;
     let status = listener(&body);
     assert_eq!(status["listening"], json!(false), "{status}");
@@ -84,7 +82,7 @@ async fn the_listener_follows_the_settings_live() {
     // The change runs on a task; this waits for it.
     env.app.jellyfin.apply().await;
     let body = env
-        .contract_call(&spec, SCHEDULES_OP, SCHEDULES, None, 200)
+        .contract_call(&spec, SERVICES_OP, SERVICES, None, 200)
         .await;
     let status = listener(&body);
     assert_eq!(status["listening"], json!(true), "{status}");
@@ -153,7 +151,7 @@ async fn the_listener_follows_the_settings_live() {
     assert_eq!(status, 200, "{body}");
     env.app.jellyfin.apply().await;
     let body = env
-        .contract_call(&spec, SCHEDULES_OP, SCHEDULES, None, 200)
+        .contract_call(&spec, SERVICES_OP, SERVICES, None, 200)
         .await;
     assert_eq!(listener(&body)["listening"], json!(false), "{body}");
     assert!(std::net::TcpStream::connect(("127.0.0.1", moved)).is_err());

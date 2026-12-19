@@ -74,9 +74,13 @@ export function useQualityProfiles() {
 
 /** A library and the server name their default profile, a request offers the profiles, and a delete with a
     replacement moves titles to another profile. */
-function profilesChanged(queryClient: QueryClient) {
-  markOld(queryClient, acquisitionKeys.libraryProfiles, acquisitionKeys.defaults, ['request-options'], titleAcquisitionKeys.all)
-  return queryClient.invalidateQueries({ queryKey: qualityProfilesQuery().queryKey })
+export function profilesChanged(queryClient: QueryClient) {
+  markOld(queryClient, acquisitionKeys.libraryProfiles, ['request-options'], titleAcquisitionKeys.all)
+  return Promise.all([
+    queryClient.invalidateQueries({ queryKey: qualityProfilesQuery().queryKey }),
+    // The first profile becomes the server's default, and the profiles page shows which one that is.
+    queryClient.invalidateQueries({ queryKey: acquisitionKeys.defaults }),
+  ])
 }
 
 /** Create a profile, or replace the one with `id`. */

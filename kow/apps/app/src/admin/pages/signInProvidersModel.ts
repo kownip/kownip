@@ -1,13 +1,13 @@
 import { ApiError, describeError, unreachableClass, unreachableText } from '@kow/shared'
 import type { SignInProvider, SignInProviderInput } from '../api/queries/signInProviders'
-import { SECURITY_SIGNIN } from '../components/navItems'
+import { NETWORK_PATH } from '../components/navItems'
 
 export const DEFAULT_SCOPES = 'openid profile email'
 export const LABEL_MAX = 40
 
 /** The registry name of the public URL setting, for a link from search (`?setting=`). */
 export const PUBLIC_URL_SETTING = 'admin.settings.server.public_url'
-export const PUBLIC_URL_LINK = `${SECURITY_SIGNIN}?setting=${PUBLIC_URL_SETTING}`
+export const PUBLIC_URL_LINK = `${NETWORK_PATH}?setting=${PUBLIC_URL_SETTING}`
 
 export type UnknownUsers = SignInProviderInput['unknown_users']
 
@@ -80,6 +80,13 @@ export function inputOf(draft: Draft, provider?: SignInProvider): { input: SignI
 
 const FIELDS: readonly string[] = ['label', 'issuer', 'client_id', 'client_secret', 'scopes', 'unknown_users', 'allow_http', 'ca_cert']
 
+/** Removing a way to sign in that the admin, or the last admin who can sign in, needs. */
+export const LAST_ADMIN_WAY_IN = 'Set a password first. Without this, you or the last admin could not sign in.'
+
+/** The line for a failed removal of a way to sign in. */
+export const removalText = (error: unknown) =>
+  error instanceof ApiError && error.code === 'last_sign_in_method' ? LAST_ADMIN_WAY_IN : describeError(error, '').message
+
 /** moss's refusal of a save, on the field it names. */
 export function refusalFor(error: unknown, label: string): Refusal {
   if (error instanceof ApiError) {
@@ -91,6 +98,7 @@ export function refusalFor(error: unknown, label: string): Refusal {
       case 'provider_label_taken': return { field: 'label', text: 'A different provider has this label.' }
       case 'issuer_taken': return { field: 'issuer', text: 'A different provider uses this issuer.' }
       case 'issuer_has_links': return { field: 'issuer', text: 'People linked accounts from this issuer, so the issuer cannot change. To use a different issuer, add a new provider.' }
+      case 'last_sign_in_method': return { text: LAST_ADMIN_WAY_IN }
       case 'public_url_required': return { text: PUBLIC_URL_TEXT, publicUrl: true }
       case 'signin_provider_unreachable': return { text: `kownip cannot turn on ${label || 'the provider'}. ${unreachableText(unreachableClass(error))}` }
     }

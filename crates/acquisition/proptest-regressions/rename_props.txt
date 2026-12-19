@@ -7,3 +7,5 @@
 cc b555435d3a2295ed65786fb50e4512d9373907419cd42d2bb6418f808fc96a75 # shrinks to ops = [CreateFormat(0), NameFormats([0], false, [false]), RenameFormat(0, 2)]
 cc 36d8bad656cb9ad85f445cc61fc5b048989c88f5bfb5cf2e570112bcbb191254 # shrinks to ops = [CreateFormat(0), NameFormats([0], false, [false]), DeleteFormat(0)]
 cc 34abb086634b94955777bd42cca9112938e5327ae7a0f0253877824aa7e6d029 # shrinks to ops = [CreateProfile(0), AssignLibrary(0, 0), DeleteProfile(0, None)]
+cc dc8a227a382a8690cb3a21804536f86b9e9f24b2a9a8cbfb4d9a876a84c1ec3e # shrinks to ops = [CreateFormat(0), NameFormats([0], false, [false]), RenameFormat(0, 2)]
+cc 7f1780ac040b9ddbff3e45cf9c32c26e5103a0be8c31e4eeaae1d00b80a572eb # shrinks to ops = [CreateFormat(0), NameFormats([0], false, [false]), DeleteFormat(0)]

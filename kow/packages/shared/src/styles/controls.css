@@ -12,8 +12,16 @@
 /* A quiet text button beside an outlined one (Reset beside Refresh): no line until the pointer is on it. */
 .btn.ghost { border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--text); }
-.icon-btn { display: grid; place-items: center; width: 42px; height: 42px; margin: 0 3px; flex: none; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
-.icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--mat-control-fill); box-shadow: inset 0 0 0 1px var(--mat-control-line), inset 0 1px 0 var(--mat-control-edge); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); color: var(--text); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
+/* A disabled button is inert, as the disabled controls in Fields.css: faded, no hover, and no pointer light on its edge. */
+.btn:disabled { opacity: 0.5; pointer-events: none; }
+:root[data-sheen] .btn:disabled[data-material]::after { display: none; }
+/* No fill and no line, unless the button has a material (`data-material`): `:where` lets the material's own win. */
+:where(.icon-btn) { border: 0; background: none; }
+.icon-btn { display: grid; place-items: center; width: 42px; height: 42px; margin: 0 3px; flex: none; border-radius: var(--radius-chrome); color: var(--muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+:where(:not([data-material])).icon-btn:is(:hover, [aria-expanded="true"]) { background: var(--mat-control-fill); box-shadow: inset 0 0 0 1px var(--mat-control-line), inset 0 1px 0 var(--mat-control-edge); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { color: var(--text); }
+/* With a material the line and the edge are there at rest, so the lit state only brightens the fill, as on a .btn. */
+.icon-btn[data-material="control"]:is(:hover, [aria-expanded="true"]):not(:disabled, [aria-disabled="true"]) { background-image: linear-gradient(color-mix(in srgb, var(--text) 10%, transparent), color-mix(in srgb, var(--text) 10%, transparent)); }
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
 /* Keyboard shortcut key, shared by the shortcut list and navigation hints. */

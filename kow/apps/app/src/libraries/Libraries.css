@@ -54,9 +54,10 @@ html[data-reduced-motion] .lb-open:active { transform: none !important; }
 .lb-shelf-toggle:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 2px; }
 .lb-shelf-text { display: grid; gap: 2px; flex: 1; min-width: 0; padding: 14px 0; }
 .lb-shelf-line { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
+.lb-shelf-line .lb-sub { flex: none; }
 /* The name is a link: it underlines and its chevron slides in on hover, so it reads apart from the row that folds the shelf. */
-.lb-shelf-link { display: inline-flex; align-items: center; gap: 2px; color: var(--text); text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 5px; text-decoration-thickness: 2px; border-radius: var(--radius-item); transition: text-decoration-color var(--dur-fast) var(--ease-soft); }
-.lb-shelf-link b { font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; }
+.lb-shelf-link { display: inline-flex; align-items: center; gap: 2px; min-width: 0; color: var(--text); text-decoration: underline; text-decoration-color: transparent; text-underline-offset: 5px; text-decoration-thickness: 2px; border-radius: var(--radius-item); transition: text-decoration-color var(--dur-fast) var(--ease-soft); }
+.lb-shelf-link b { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--fs-lg); font-weight: 600; white-space: nowrap; }
 .lb-shelf-link svg { width: 16px; height: 16px; margin-left: -6px; opacity: 0; color: var(--muted); transition: opacity var(--dur-fast) var(--ease-soft), margin var(--dur-base) var(--ease-out); }
 .lb-shelf-link:hover { text-decoration-color: currentColor; }
 .lb-shelf-link:hover svg, .lb-shelf-link:focus-visible:where([data-input-mode="keyboard"] *) svg { opacity: 1; margin-left: 0; }

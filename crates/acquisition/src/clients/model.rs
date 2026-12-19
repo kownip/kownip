@@ -20,6 +20,7 @@ use super::store::Stored;
 use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
+use moss_release::{LANGUAGES, ORIGINAL};
 
 /// The longest name.
 pub const MAX_NAME: usize = 100;
@@ -139,6 +140,11 @@ pub struct IndexerSettings {
     /// (`acquisition::wanted`).
     #[serde(default = "default_true")]
     pub rss: bool,
+    /// The languages that `MULTi` in a release name stands for at this
+    /// indexer, each one of [`moss_release::LANGUAGES`] or
+    /// [`moss_release::ORIGINAL`].
+    #[serde(default)]
+    pub multi_languages: Vec<String>,
 }
 
 impl IndexerSettings {
@@ -531,6 +537,8 @@ pub struct IndexerInput {
     tags: Vec<String>,
     #[serde(default)]
     rss: Option<bool>,
+    #[serde(default)]
+    multi_languages: Vec<String>,
 }
 
 /// The body of a client create, replace or test.
@@ -709,6 +717,28 @@ fn kind_error<const N: usize>(keys: [&'static str; N], got: &str) -> api::Error 
         )
 }
 
+/// The languages of `MULTi`, as [`LANGUAGES`] writes them and each one once.
+fn multi_languages(code: ErrorCode, values: &[String]) -> Result<Vec<String>, api::Error> {
+    let known = || LANGUAGES.iter().copied().chain([ORIGINAL]);
+    let mut out: Vec<String> = Vec::new();
+    for value in values {
+        let Some(name) = known().find(|k| k.eq_ignore_ascii_case(value.trim())) else {
+            return Err(
+                Invalid::new("multi_languages", Expected::OneOf, Got::Unknown)
+                    .allowed(known())
+                    .error(
+                        code,
+                        "multi_languages holds a language that kownip does not know",
+                    ),
+            );
+        };
+        if !out.iter().any(|l| l == name) {
+            out.push(name.to_string());
+        }
+    }
+    Ok(out)
+}
+
 impl IndexerInput {
     /// The checked settings and the secret (`None`: keep the stored one).
     pub fn check(&self) -> Result<(IndexerSettings, Option<Secret>), api::Error> {
@@ -847,6 +877,7 @@ impl IndexerInput {
             download_client_id: (!download_client_id.is_empty()).then_some(download_client_id),
             tags: crate::tags::check(CODE, "tags", &self.tags)?,
             rss: self.rss.unwrap_or(true),
+            multi_languages: multi_languages(CODE, &self.multi_languages)?,
         };
         Ok((settings, secret(CODE, "api_key", self.api_key.as_deref())?))
     }

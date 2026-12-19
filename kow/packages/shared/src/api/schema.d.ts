@@ -233,6 +233,17 @@ export interface paths {
          *     default applies and `source` says so; the stored row is kept, and a
          *     non-empty directory carrying vod's `.vod-transcode` marker is accepted.
          *
+         *     A change of `KOWNIP_ACCOUNTS_SIGNIN_METHODS` or `KOWNIP_SERVER_PUBLIC_URL`
+         *     (a reset too) after which you, or every enabled administrator, could not
+         *     sign in is `409 sign_in_lockout`, and nothing is stored. A password counts
+         *     while passwords are on, a passkey while passkeys are on and only for the
+         *     host name it was made on, and a linked outside account while its provider
+         *     is on and a public URL is set. `details.key` names the setting and
+         *     `details.fix` what to do first: `set_password`, `add_passkey`,
+         *     `use_passkey` (sign in with it once: kownip does not know the host name of
+         *     a passkey from before it stored one), `turn_on_passwords`,
+         *     `set_public_url` or `give_admin_a_way_in`.
+         *
          *     The new directory takes effect at the next restart: vod takes its work
          *     dir when its engine is built, so `restart_required` is true until then
          *     and running streams keep using the old directory. kownip never deletes
@@ -700,6 +711,28 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/services": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The state of the NFS export, the library mount and the Jellyfin listener
+         * @description These services are on or off and run no timed work, so they are not in
+         *     `GET /api/v1/admin/schedules`. Each key is absent until that service has
+         *     reported. Admins only, as the schedules list is.
+         */
+        get: operations["getServices"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/qualities": {
         parameters: {
             query?: never;
@@ -999,7 +1032,10 @@ export interface paths {
          *     is one of `empty_name`, `no_conditions`, `too_many_conditions`,
          *     `empty_value`, `bad_pattern`, `unknown_key`, `bad_range`, `no_bounds`,
          *     `name_too_long`, and `error.details.condition` is the 0-based index of the condition at
-         *     fault, or null. A name another format has (ignoring case) is
+         *     fault, or null. `no_room` is for all formats of the server together:
+         *     it holds 2,000 formats with 10,000 conditions at most, and their
+         *     patterns may take only so much memory. A change that makes a format
+         *     smaller is always allowed. A name another format has (ignoring case) is
          *     `format_name_taken`.
          */
         post: operations["createCustomFormat"];
@@ -1063,6 +1099,143 @@ export interface paths {
          *     `invalid_release_name`.
          */
         post: operations["testCustomFormats"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rule-files/{kind}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export custom formats, quality profiles or quality definitions
+         * @description The file a person keeps or gives to someone, for
+         *     `readRuleFile`. A profile names its custom formats by name and carries
+         *     their definitions. The quality definitions are always the whole table.
+         *     The `origin` of a format or a profile is not in the file.
+         */
+        get: operations["exportRuleFile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rule-file-readings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Read a file of custom formats, quality profiles or quality definitions
+         * @description Says what a file holds, translated to kownip and compared with this
+         *     server. Nothing is stored; `importRules` does that. It reads a kownip
+         *     export, an export or an API answer of Sonarr or Radarr, and the JSON of
+         *     the TRaSH Guides.
+         *
+         *     Sonarr and Radarr use other numbers for the same thing. The app is
+         *     found from what only one of them has. When it is not clear and makes a
+         *     difference, the answer has `needs_app` and no items: send the text
+         *     again with `app`.
+         *
+         *     A text that cannot be read is `invalid_rule_file`;
+         *     `error.details.reason` is `not_json`, `empty`, `unknown_shape`,
+         *     `wrong_kind` (`kind` says what it holds), `newer_version`, `too_many`
+         *     or `mixed_apps`, and the message is a sentence for a person. The text
+         *     is only parsed: no path or address in it is opened.
+         */
+        post: operations["readRuleFile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rule-file-imports": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Store custom formats, quality profiles and quality definitions together
+         * @description Stores what a person took from a `readRuleFile` or `readRulePreset`
+         *     answer: all of it, or nothing when any part is refused. It only adds formats and profiles;
+         *     it never changes one. A quality that is not named keeps its values.
+         *
+         *     Each part follows the rules of its own route (`invalid_format`,
+         *     `invalid_profile`, `unknown_format`, `invalid_size_limits`,
+         *     `invalid_title`, `format_name_taken`, `profile_name_taken`), and
+         *     `error.details.name` names the format or profile. Otherwise it is
+         *     `invalid_rule_file`, and `error.details.reason` is `empty`, `too_many`
+         *     (for one request), `no_room` (for all formats of the server together,
+         *     as in `createCustomFormat`), `duplicate_ref` or `unknown_guide_id` (not
+         *     in the guide of this server).
+         */
+        post: operations["importRules"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rule-presets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Ready-made quality profiles
+         * @description The quality profiles of the TRaSH Guides, from the copy that is part of
+         *     this server. Nothing is fetched. A preset changes nothing until a
+         *     person stores it: read it with `readRulePreset`, then use
+         *     `importRules`.
+         */
+        get: operations["listRulePresets"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/rule-presets/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of a preset in `listRulePresets`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * What a ready-made quality profile holds
+         * @description A preset with its custom formats, their scores and its size limits,
+         *     compared with this server. `reading` has the shape of a `readRuleFile`
+         *     answer and holds every format a person can take; `groups` says which
+         *     ones belong together. Nothing is stored; `importRules` does that.
+         */
+        get: operations["readRulePreset"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -1651,10 +1824,112 @@ export interface paths {
          * @description The open grabs (grabbed, downloading, completed, importing) and the grabs whose
          *     import failed (`import_failed`, with `message` saying why), newest first, each
          *     with what its client says about it now. Each client is asked once; a
-         *     client that fails gives `client_error` on its grabs.
+         *     client that fails gives `client_error` on its grabs. `held` lists the
+         *     releases that were found and wait before they go to a client (the
+         *     delay profile, the minimum age, or a download that did not start),
+         *     season packs first, then the one due first.
          */
         get: operations["getDownloadQueue"];
         put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/held-releases/{id}/grab": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Download a held release now
+         * @description Sends the best release of a hold to a download client now, whatever
+         *     it waits for. A release that was blocked meanwhile, or that no longer
+         *     improves on the file, is skipped. When none is left the hold is
+         *     removed and the answer is `held_release_gone` (409). When the download
+         *     does not start the hold stays as it was, and the answer is the error,
+         *     as for `createGrab`.
+         */
+        post: operations["grabHeldRelease"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/held-releases/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Remove a held release
+         * @description Lets go of everything the hold has; a later search may find it again.
+         *     With `blocklist=true` only its best release goes, onto the blocklist,
+         *     and the hold goes on with the next one. A hold left with none is
+         *     removed. Another `blocklist` value is `invalid_removal`.
+         */
+        delete: operations["deleteHeldRelease"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/delay-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The delay profiles
+         * @description How long a found release waits before an automatic download, so a
+         *     better one can take its place. Today there is one, `default`, for
+         *     every title.
+         */
+        get: operations["listDelayProfiles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/delay-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Change a delay profile
+         * @description Replaces the rules of the profile. They apply at once, also to the
+         *     releases that wait now: with a shorter delay they go out sooner. A
+         *     profile with both protocols off, with a preferred protocol that is
+         *     off, or with a number out of range is `invalid_delay_profile`.
+         */
+        put: operations["updateDelayProfile"];
         post?: never;
         delete?: never;
         options?: never;
@@ -2844,7 +3119,9 @@ export interface paths {
          *     release is grabbed and `grabbed` history is written without
          *     `manual`. Sets `searched_at`.
          *
-         *     `outcome` is `grabbed` (with `grab`), `nothing_accepted` (with the
+         *     `outcome` is `grabbed` (with `grab`), `held` (with `held_until`: the
+         *     post is newer than the minimum age; the delay profile does not hold a
+         *     search by hand), `nothing_accepted` (with the
          *     top 5 `reasons` and how many releases each refused) or `no_results`.
          *     When releases were accepted but every grab failed, the answer is the
          *     error of the last grab, as for `createGrab`. No quality profile at
@@ -4093,10 +4370,12 @@ export interface paths {
         };
         /**
          * The task queue
-         * @description The scheduler's lanes (slots in use and their size), the tasks waiting
-         *     at each priority (a background task that waited past the aging
-         *     threshold counts as `normal`; tasks of paused jobs are not counted) and
-         *     the tasks running now.
+         * @description What moss works on: the kinds of work with a plain name (`work`), the
+         *     scheduler's lanes behind them, the tasks waiting at each priority (a
+         *     background task that waited past the aging threshold counts as
+         *     `normal`; tasks of paused jobs are not counted), the tasks running now,
+         *     the tasks that start next, and the tasks that finished in the last 24
+         *     hours.
          */
         get: operations["getQueue"];
         put?: never;
@@ -6082,7 +6361,7 @@ export interface paths {
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
                  *     | `recent-searches` | yes | `items` |
-                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
                  *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
                  *     hyphens, up to 128 characters. The user settings registry names
@@ -6126,10 +6405,10 @@ export interface paths {
          *     `AppearancePreference`, `SubtitleStylePreference`, ...): `version` 1,
          *     and only the fields that shape names, each with its type, range or set
          *     of values. A field the shape does not name is refused. Size limits:
-         *     256 bytes for `swipe-actions` and the series and item keys, 128 for
-         *     `admin-portal`, 64 for the language keys, 512 for `appearance`, 1 KiB
-         *     for `playback`, 2 KiB for `subtitle-style` and 16 KiB for `browse` and
-         *     `recent-searches`. All of one user's documents together may hold 2 MiB of
+         *     256 bytes for `swipe-actions` and the series and item keys, 64 for the
+         *     language keys, 512 for `appearance`, 1 KiB for `playback`, 2 KiB for
+         *     `subtitle-style` and 16 KiB for `browse`, `recent-searches` and
+         *     `admin-portal`. All of one user's documents together may hold 2 MiB of
          *     characters.
          */
         put: operations["putPreference"];
@@ -6270,8 +6549,9 @@ export interface paths {
         /**
          * Remove your own password
          * @description Leaves passkeys as the only way to sign in. Answers 409
-         *     `last_sign_in_method` when the account has no passkey, because it
-         *     would have no way to sign in.
+         *     `last_sign_in_method` when the account would have no way to sign in
+         *     that works: no passkey for the host name in use and no linked account
+         *     of a provider that is on.
          */
         delete: operations["removeMyPassword"];
         options?: never;
@@ -6634,9 +6914,9 @@ export interface paths {
         post?: never;
         /**
          * Delete one of your passkeys
-         * @description Answers 409 `last_sign_in_method` when it is the only passkey and the
-         *     account has no password, because the account would have no way to
-         *     sign in.
+         * @description Answers 409 `last_sign_in_method` when the account would have no way
+         *     to sign in that works. A password does not count while password sign-in
+         *     is off, nor a passkey made for another host name.
          */
         delete: operations["deleteMyPasskey"];
         options?: never;
@@ -6711,8 +6991,8 @@ export interface paths {
         /**
          * Unlink one of your outside accounts
          * @description Answers 409 `last_sign_in_method` when the account would have no
-         *     way to sign in left (no password, no passkey, no other link of a
-         *     provider that is on). Unlinking your own ends no session.
+         *     way to sign in left that works (no password, no passkey, no other
+         *     link of a provider that is on). Unlinking your own ends no session.
          */
         delete: operations["deleteMySignInLink"];
         options?: never;
@@ -6813,9 +7093,9 @@ export interface paths {
          * @description Any subset of the fields. Disabling a user, resetting the password or
          *     demoting an administrator ends all of that user's sessions and revokes
          *     every refresh token other apps hold for them (OpenID Connect). A
-         *     change that would leave no
-         *     enabled administrator (demoting or disabling the last one, yourself
-         *     included) answers 409 `last_admin`. These changes need a sign-in in
+         *     change that would leave no enabled administrator who can sign in
+         *     (demoting or disabling the last one, yourself included) answers 409
+         *     `last_admin`. These changes need a sign-in in
          *     the last 10 minutes, else 403 `recent_sign_in_required` and nothing
          *     is written: one that makes the user an enabled administrator
          *     (`is_admin` true on a non-admin, or `disabled` false on a disabled
@@ -6904,9 +7184,10 @@ export interface paths {
         post?: never;
         /**
          * Delete a user's passkey
-         * @description Has no last-sign-in-method check: an administrator can still set a
-         *     password for the user afterwards. An unknown user or passkey answers
-         *     404 `not_found`.
+         * @description It may be the user's last way to sign in: an administrator can still
+         *     set a password for them afterwards. Answers 409 `last_sign_in_method`
+         *     when it is your own last way to sign in, or when no administrator could
+         *     sign in any more. An unknown user or passkey answers 404 `not_found`.
          */
         delete: operations["deleteUserPasskey"];
         options?: never;
@@ -6946,8 +7227,10 @@ export interface paths {
         post?: never;
         /**
          * Unlink a user's outside account
-         * @description Has no last-sign-in-method check: an administrator can give the user
-         *     a login code afterwards. The sessions that signed in through the link
+         * @description It may be the user's last way to sign in: an administrator can give them
+         *     a login code afterwards. Answers 409 `last_sign_in_method` when it is
+         *     your own last way to sign in, or when no administrator could sign in
+         *     any more. The sessions that signed in through the link
          *     end. An unknown user or link answers 404 `not_found`.
          *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
@@ -7704,7 +7987,9 @@ export interface paths {
          * @description Replaces every field; `client_secret` left out keeps the stored
          *     secret. The issuer cannot change while people have linked accounts
          *     from it (`issuer_has_links`): the same `sub` at another issuer is
-         *     another person. Changing the client id keeps the links.
+         *     another person. Changing the client id keeps the links. Turning the
+         *     provider off answers 409 `last_sign_in_method` when you, or every
+         *     administrator, could then not sign in.
          *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         put: operations["replaceSignInProvider"];
@@ -7716,7 +8001,8 @@ export interface paths {
          *     Refused with `provider_has_dependents` (`details.count`) while
          *     someone could then sign in no other way, unless
          *     `?dependents=remove`: they keep their account and need a sign-in
-         *     code. Sign-ins in progress fail.
+         *     code. Refused with `last_sign_in_method` in any case when you, or every
+         *     administrator, could then not sign in. Sign-ins in progress fail.
          *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         delete: operations["deleteSignInProvider"];
@@ -8176,6 +8462,11 @@ export interface components {
         LogPage: {
             items: components["schemas"]["LogRow"][];
             next_cursor: string | null;
+            /**
+             * Format: int64
+             * @description Every row the filters match, on any page.
+             */
+            total: number;
         };
         LogStatus: {
             /** @description Whether the stored log is on. */
@@ -8685,9 +8976,10 @@ export interface components {
                  *     covers `invalid_json`, `empty_patch`, `not_a_directory` and
                  *     every `invalid_*` code except these, which keep their own
                  *     shape: `invalid_setting` (`key` or `keys`), `dotted_setting_name` (`key`, `use`), `invalid_value`
-                 *     (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
-                 *     `invalid_format` (`reason`, `condition`). `invalid_query_string`
-                 *     has no `details`.
+                 *     (`key`, `reason`), `invalid_profile` (`reason`, `quality`),
+                 *     `invalid_format` (`reason`, `condition`) and
+                 *     `invalid_rule_file` (`reason`, and `kind` or `line` and
+                 *     `column`). `invalid_query_string` has no `details`.
                  */
                 details?: unknown;
                 /**
@@ -8750,6 +9042,7 @@ export interface components {
          *     - `invalid_client_version` (400): The client version is too long.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
+         *     - `invalid_delay_profile` (400): The delay profile is invalid. `details.field` names the field.
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
          *     - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
          *     - `invalid_download_client` (400): The download client settings are invalid.
@@ -8791,6 +9084,7 @@ export interface components {
          *     - `invalid_report` (400): The report names neither a request nor a job.
          *     - `invalid_request` (400): The request for a title is invalid; `details.field` names the field.
          *     - `invalid_root_path` (400): The library root path is invalid.
+         *     - `invalid_rule_file` (400): The file of custom formats, quality profiles or quality definitions cannot be imported. `details.reason` says why.
          *     - `invalid_scan_interval` (400): The scan interval is out of range.
          *     - `invalid_scan_schedule` (400): The library scan schedule is not a valid schedule.
          *     - `invalid_schedule` (400): The schedule is not a valid interval or cron pattern.
@@ -8856,14 +9150,15 @@ export interface components {
          *     - `frames_unreadable` (409): The pictures of the file cannot be read: it has no video track, or ffmpeg failed.
          *     - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
          *     - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
+         *     - `held_release_gone` (409): Nothing that waited can be downloaded any more: the release is gone, or the title no longer needs it.
          *     - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
          *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
          *     - `issuer_has_links` (409): People have linked accounts from the issuer, so it cannot change; add a new provider instead.
          *     - `issuer_taken` (409): Another sign-in provider uses the issuer.
          *     - `job_inactive` (409): The task's job was canceled or failed.
-         *     - `last_admin` (409): The change would leave no enabled administrator.
-         *     - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
+         *     - `last_admin` (409): The change would leave no enabled administrator who can sign in.
+         *     - `last_sign_in_method` (409): The change would leave the account, or every administrator, with no way to sign in.
          *     - `library_busy` (409): A scan, metadata refresh or title move holds the library.
          *     - `library_exists` (409): Another library uses this root path.
          *     - `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.
@@ -8876,7 +9171,7 @@ export interface components {
          *     - `not_pausable` (409): Only a built-in download client in `download` mode can pause.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
-         *     - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
+         *     - `not_runnable` (409): The schedule has no "Run now".
          *     - `not_running` (409): The job is no longer active.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
@@ -8890,6 +9185,7 @@ export interface components {
          *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
          *     - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
          *     - `request_state` (409): The request is not in a state that allows this.
+         *     - `sign_in_lockout` (409): After the change of the sign-in settings the caller, or every administrator, could not sign in. `details.fix` says what to do first and `details.key` names the setting.
          *     - `signin_provider_off` (409): The sign-in provider is turned off.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
          *     - `torrent_client_exists` (409): A built-in torrent client already exists; there can be only one.
@@ -8922,7 +9218,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_outside_job" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_audio" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_client_version" | "invalid_collection_id" | "invalid_cursor" | "invalid_delay_profile" | "invalid_dependents" | "invalid_device" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_offset" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_player_report" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_release_name" | "invalid_removal" | "invalid_replacement" | "invalid_report" | "invalid_request" | "invalid_root_path" | "invalid_rule_file" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_stream_layout" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "device_sign_in_not_found" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "session_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_in_use" | "client_is_public" | "detection_off" | "device_sign_in_approved" | "device_sign_in_pending" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_in_naming" | "format_name_taken" | "frames_unreadable" | "grab_closed" | "grab_exists" | "held_release_gone" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_builtin_client" | "not_in_library" | "not_outside_job" | "not_pausable" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "profile_in_use" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "sign_in_lockout" | "signin_provider_off" | "too_many_secrets" | "torrent_client_exists" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "field_not_for_mode" | "mode_fixed" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -9466,12 +9762,12 @@ export interface components {
              *     uses), `logs.purge` (deletes old stored logs), `db.backup` (the
              *     daily database snapshot), `usenet.layouts` (keeps the Usenet post
              *     lists and the catalog in step), `downloads.refresh` (reads the
-             *     download clients' queues) and `requests.sweep` (searches again
-             *     for wanted requests); these set no `result`. `progress` and
-             *     `result` follow the kind.
+             *     download clients' queues), `downloads.held` (looks at the releases
+             *     that wait before a download) and `requests.sweep` (searches again
+             *     for wanted requests). `progress` and `result` follow the kind.
              * @enum {string}
              */
-            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community" | "tasks.prune" | "metadata.sweep" | "logs.purge" | "db.backup" | "usenet.layouts" | "downloads.refresh" | "requests.sweep";
+            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community" | "tasks.prune" | "metadata.sweep" | "logs.purge" | "db.backup" | "usenet.layouts" | "downloads.refresh" | "downloads.held" | "requests.sweep";
             /**
              * @description What the job runs on: the library id for `scan` and `metadata`
              *     (`changes:<provider>` for the timed metadata refresh), `search` for
@@ -9548,11 +9844,19 @@ export interface components {
              *     - `download-client-redownload`:
              *       `DownloadClientRedownloadJobResult`.
              *     - `export_strm`: `StrmExportJobResult`.
+             *     - `tasks.prune`: `PruneJobResult`.
+             *     - `metadata.sweep`: `TitleSweepJobResult`.
+             *     - `logs.purge`: `LogPurgeJobResult`.
+             *     - `db.backup`: `SnapshotJobResult`.
+             *     - `usenet.layouts`: `PostListsJobResult`.
+             *     - `downloads.refresh`: `DownloadRefreshJobResult`.
+             *     - `downloads.held`: `HeldReleasesJobResult`.
+             *     - `requests.sweep`: `RequestSweepJobResult`.
              *     - `segments`, `segments.now` and `segments.community`:
              *       `SegmentsJobResult` (what the comparisons and lookups found so
              *       far; set while the job runs).
              */
-            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"] | components["schemas"]["UsenetHealthJobResult"] | components["schemas"]["DownloadClientRedownloadJobResult"] | components["schemas"]["StrmExportJobResult"] | components["schemas"]["SegmentsJobResult"];
+            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"] | components["schemas"]["UsenetHealthJobResult"] | components["schemas"]["DownloadClientRedownloadJobResult"] | components["schemas"]["StrmExportJobResult"] | components["schemas"]["PruneJobResult"] | components["schemas"]["TitleSweepJobResult"] | components["schemas"]["LogPurgeJobResult"] | components["schemas"]["SnapshotJobResult"] | components["schemas"]["PostListsJobResult"] | components["schemas"]["DownloadRefreshJobResult"] | components["schemas"]["HeldReleasesJobResult"] | components["schemas"]["RequestSweepJobResult"] | components["schemas"]["SegmentsJobResult"];
             /** @description Things the job noticed that did not stop it. Omitted when none. */
             warnings?: string[];
             /** @description Set when `state` is `failed`. */
@@ -9617,17 +9921,111 @@ export interface components {
             /** Format: date-time */
             finished_at?: string;
         };
+        /**
+         * @description One kind of work, as a person sees it. A task belongs to the kind of
+         *     its lane; a job to the kind of its `kind`. `other` is the work with no
+         *     lane of its own: searches, the RSS sync and the server's upkeep.
+         * @enum {string}
+         */
+        QueueWorkId: "files" | "details" | "download_checks" | "intros" | "heavy" | "other";
+        /** @description Why a lane starts nothing now. */
+        QueueHold: {
+            /**
+             * @description `quiet_hours`: the lane works only in the quiet hours of intro
+             *     detection. `transcoding`: a stream transcodes now, and playback
+             *     comes first. `unavailable`: a service did not answer, and moss
+             *     waits before it asks again.
+             * @enum {string}
+             */
+            reason: "quiet_hours" | "transcoding" | "unavailable";
+            /**
+             * Format: date-time
+             * @description When the lane opens again; absent when no time is known (`transcoding`).
+             */
+            until?: string;
+        };
+        /** @description One kind of work and where it stands. */
+        QueueWork: {
+            id: components["schemas"]["QueueWorkId"];
+            /** @description Its plain name, such as `Library files`. */
+            name: string;
+            /**
+             * @description `working`: a task runs. `on_hold`: none runs, and every waiting task
+             *     waits for `hold`. `waiting`: none runs, and at least one task waits
+             *     for something else (a free slot, its retry time). `idle`: nothing
+             *     runs or waits.
+             * @enum {string}
+             */
+            state: "working" | "on_hold" | "waiting" | "idle";
+            /** @description Tasks of this kind that run now. */
+            running: number;
+            /** @description The most tasks of this kind at once; null when only the `workers` lane limits them. */
+            limit: number | null;
+            /** @description Tasks that wait to run, the held ones included. */
+            waiting: number;
+            /** @description Waiting tasks whose lane is on hold. */
+            held: number;
+            /** @description What most of the held tasks wait for; absent when `held` is 0. */
+            hold?: components["schemas"]["QueueHold"];
+        };
+        /** @description A task that waits or runs, with what it works on in words. */
+        QueueTask: {
+            id: string;
+            /** @description Absent for a task without a job. */
+            job_id?: string;
+            kind: string;
+            key: string;
+            work: components["schemas"]["QueueWorkId"];
+            /**
+             * @description The title, season, file or library it works on, such as
+             *     `Severance · Season 2`; absent when the task names none.
+             */
+            subject?: string;
+            /**
+             * @description The priority it is ordered by now.
+             * @enum {string}
+             */
+            priority: "idle" | "background" | "normal" | "requested";
+            /** @description The job it belongs to; absent for a task without a job. */
+            job?: {
+                kind: string;
+                /** @description What the job runs on, such as the library's name; absent when it names none. */
+                subject?: string;
+                /** @description Tasks of the job that succeeded or failed. */
+                done: number;
+                /** @description Tasks of the job so far; a job can add tasks while it runs. */
+                total: number;
+            };
+        };
+        /** @description One hour of finished work. */
+        QueueFinishedHour: {
+            /**
+             * Format: date-time
+             * @description The start of the hour.
+             */
+            start: string;
+            /** @description The kinds of work that finished tasks in this hour; empty when none did. */
+            work: {
+                id: components["schemas"]["QueueWorkId"];
+                /** @description Tasks that succeeded. */
+                done: number;
+                /** @description Tasks that failed. */
+                failed: number;
+            }[];
+        };
         Queue: {
+            /** @description Every kind of work, always all of them and in the same order. */
+            work: components["schemas"]["QueueWork"][];
             lanes: {
-                /** @description `workers`, `disk`, `cpu`, `tmdb`, or `kind:<name>` for a kind with no shared lane. */
+                /** @description `workers` (every task but short upkeep holds it), `disk`, `cpu`, `tmdb`, `tmdb_details`, `segments`, `segments_now` or `health_now`. */
                 name: string;
                 used: number;
+                /** @description The slots that may be used now; 0 while the lane is closed. */
                 capacity: number;
-                /**
-                 * Format: date-time
-                 * @description Set while the lane is paused after a dependency failed.
-                 */
-                paused_until?: string;
+                /** @description Waiting tasks that need this lane. */
+                waiting: number;
+                /** @description Set while the lane is closed or paused. */
+                hold?: components["schemas"]["QueueHold"];
             }[];
             /** @description Tasks waiting to run, by effective priority. */
             pending: {
@@ -9637,12 +10035,22 @@ export interface components {
                 requested: number;
             };
             running: number;
-            running_tasks: {
-                id: string;
-                job_id?: string;
-                kind: string;
-                key: string;
-            }[];
+            /** @description The tasks that run now, oldest first. */
+            running_tasks: (components["schemas"]["QueueTask"] & {
+                /** Format: date-time */
+                started_at: string;
+            })[];
+            /**
+             * @description The tasks that start next, in order. A task on hold, or one that
+             *     waits for its retry time, is not among them.
+             */
+            next: components["schemas"]["QueueTask"][];
+            /**
+             * @description The last 24 clock hours, oldest first, the current hour last. It is read
+             *     from the job history, which counts all tasks of a job in the hour the
+             *     job ended. A task without a job leaves no history and is not counted.
+             */
+            finished: components["schemas"]["QueueFinishedHour"][];
         };
         LiveLogEntry: components["schemas"]["JobLogEntry"] & {
             job_id?: string;
@@ -9836,6 +10244,8 @@ export interface components {
             KOWNIP_METADATA_SWEEP_SCHEDULE?: string | null;
             /** @description When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`. */
             KOWNIP_JOBS_PRUNE_SCHEDULE?: string | null;
+            /** @description When kownip writes a copy of the database (SQLite only), as an interval such as `24h` (the default; at least `1m`) or a cron schedule such as `0 4 * * *`, in the server time zone. Never `manual`, because the snapshot cannot be turned off. Live. An interval first runs ten minutes after start. */
+            KOWNIP_JOBS_SNAPSHOT_SCHEDULE?: string | null;
             /**
              * @description Whether kownip finds intros and credits in episodes from their own audio and picture. Applies after a restart.
              * @enum {string|null}
@@ -9843,7 +10253,7 @@ export interface components {
             KOWNIP_SEGMENTS_DETECT?: "true" | "false" | null;
             /** @description When intro and credits detection may read files, as `HH:MM-HH:MM` in the server time zone (may wrap past midnight). Empty means any time. Applies after a restart. */
             KOWNIP_SEGMENTS_QUIET_HOURS?: string | null;
-            /** @description How often kownip looks for episodes to detect intros and credits in, as an interval such as `6h` (at least `1m`) or a cron schedule such as `0 2 * * *`. Applies after a restart. */
+            /** @description How often kownip looks for episodes to detect intros and credits in, as an interval such as `6h` (at least `1m`) or a cron schedule such as `0 2 * * *`. Live while detection is on. */
             KOWNIP_SEGMENTS_SCHEDULE?: string | null;
             /**
              * @description Whether the season of a newly added episode is read right away, outside the quiet hours (never while someone is watching). Applies after a restart.
@@ -10043,12 +10453,12 @@ export interface components {
              *     is NFSv3, read-only, with the mount protocol on the same port; it
              *     shows the libraries the user of `KOWNIP_EXPORT_MOUNT_KEY` may see.
              *     Turning it on without a mount key is `400 invalid_value`. The
-             *     listener's state is the `export.nfs` entry of
-             *     `GET /api/v1/admin/schedules` (`listener`).
+             *     listener's state is the `nfs` entry of
+             *     `GET /api/v1/admin/services`.
              * @enum {string|null}
              */
             KOWNIP_EXPORT_NFS_ENABLED?: "true" | "false" | null;
-            /** @description The port on `127.0.0.1` the NFS export listens on, for both NFS and the mount protocol. Default 11111. Live; a port that is taken shows in the `export.nfs` listener `error`. */
+            /** @description The port on `127.0.0.1` the NFS export listens on, for both NFS and the mount protocol. Default 11111. Live; a port that is taken shows in the `nfs` entry of `GET /api/v1/admin/services` as `error`. */
             KOWNIP_EXPORT_NFS_PORT?: number | null;
             /**
              * @description The id of the access key (`/api/v1/admin/access-keys`) whose user's
@@ -10079,8 +10489,8 @@ export interface components {
              *     folder while something it needs is missing is `400
              *     invalid_value` naming what is missing. A Linux build without FUSE,
              *     and every other platform, shows the state `unsupported`. The
-             *     mount's state is the `export.mount` entry of
-             *     `GET /api/v1/admin/schedules` (`mount`).
+             *     mount's state is the `mount` entry of
+             *     `GET /api/v1/admin/services`.
              */
             KOWNIP_EXPORT_MOUNT_PATH?: string | null;
             /**
@@ -10091,12 +10501,11 @@ export interface components {
              *     connection. The apps sign in with a kownip user name and password
              *     and see the libraries that user may see. Its routes are Jellyfin's
              *     and are not in this spec. The listener's state is the
-             *     `export.jellyfin` entry of `GET /api/v1/admin/schedules`
-             *     (`listener`).
+             *     `jellyfin` entry of `GET /api/v1/admin/services`.
              * @enum {string|null}
              */
             KOWNIP_EXPORT_JELLYFIN_ENABLED?: "true" | "false" | null;
-            /** @description The port of the listener for Jellyfin apps. Default 8096, the port of a Jellyfin server, which the apps try first. Live; a port that is taken shows in the `export.jellyfin` listener `error`. */
+            /** @description The port of the listener for Jellyfin apps. Default 8096, the port of a Jellyfin server, which the apps try first. Live; a port that is taken shows in the `jellyfin` entry of `GET /api/v1/admin/services` as `error`. */
             KOWNIP_EXPORT_JELLYFIN_PORT?: number | null;
             /**
              * @description Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
@@ -10199,6 +10608,14 @@ export interface components {
              * @enum {string|null}
              */
             KOWNIP_ACQUISITION_REQUIRE_APPROVAL?: "true" | "false" | null;
+            /** @description How old a Usenet post must be before kownip downloads it, in minutes. A newer post waits until it is old enough. 0 for no minimum. */
+            KOWNIP_ACQUISITION_MINIMUM_AGE_MINUTES?: number | null;
+            /** @description How many days the Usenet provider keeps a post; an older post is not downloaded. 0 for no limit. */
+            KOWNIP_ACQUISITION_RETENTION_DAYS?: number | null;
+            /** @description The largest release kownip downloads on its own, in MB. 0 for no limit. */
+            KOWNIP_ACQUISITION_MAXIMUM_SIZE_MB?: number | null;
+            /** @description How often kownip reads the newest releases of every indexer, in minutes. 0 turns it off; any other value is at least 10. A change applies at once. */
+            KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES?: number | null;
             /**
              * @description Full-size episode stills, shown in episode details. off keeps only the small ones.
              * @enum {string|null}
@@ -11652,6 +12069,17 @@ export interface components {
              */
             refreshSeconds?: 0 | 5 | 15 | 60;
             showAdvancedSettings?: boolean;
+            /**
+             * @description The widgets of the portal's Dashboard, in order. Absent: the
+             *     portal's own first layout. moss does not know the widgets: the
+             *     portal skips an `id` or a `size` it has no widget for.
+             */
+            dashboard?: {
+                id: string;
+                size: string;
+                /** @description The widget's own choice, such as its range. */
+                option?: string;
+            }[];
         };
         /** @description The brief live state of one built-in downloader, for the Clients list. */
         DownloaderSummary: {
@@ -12376,6 +12804,11 @@ export interface components {
                 bytes: number;
             }[];
             next_cursor: components["schemas"]["NextCursor"];
+            /**
+             * Format: int64
+             * @description Every session the filters match, on any page.
+             */
+            total: number;
         };
         /** @description An episode of a show. */
         InsightsEpisodeRef: {
@@ -12792,10 +13225,28 @@ export interface components {
             runs_as_task: boolean;
             /** @description How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass. */
             status?: components["schemas"]["RunStatus"];
-            /** @description The state of a server that listens rather than runs passes. Only on the NFS export (`export.nfs`) and the listener for Jellyfin apps (`export.jellyfin`). */
-            listener?: components["schemas"]["ListenerStatus"];
-            /** @description The state of the library mount. Only on `export.mount`. */
+            /**
+             * @description The key of the setting that holds this schedule, such as `KOWNIP_METADATA_SWEEP_SCHEDULE`.
+             *     Change the schedule with `PATCH /api/v1/admin/config` on this key; it applies at once, and
+             *     this list shows the new `schedule` and `next_run` after that. Absent when the schedule is
+             *     fixed, and on a library scan: a library keeps its own schedule (`scan_schedule` of
+             *     `PATCH /api/v1/libraries/{id}`), and the default in `KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE`
+             *     only seeds a library when it is created.
+             */
+            setting?: string;
+        };
+        /**
+         * @description The state of the services that are on or off and run no timed work: the NFS export,
+         *     the library mount and the listener for Jellyfin apps. A service that has not reported
+         *     yet is absent.
+         */
+        ServicesState: {
+            /** @description The NFS export (`KOWNIP_EXPORT_NFS_ENABLED`). */
+            nfs?: components["schemas"]["ListenerStatus"];
+            /** @description The library mount (`KOWNIP_EXPORT_MOUNT_PATH`). */
             mount?: components["schemas"]["MountStatus"];
+            /** @description The listener for Jellyfin apps (`KOWNIP_EXPORT_JELLYFIN_ENABLED`). */
+            jellyfin?: components["schemas"]["ListenerStatus"];
         };
         /**
          * @description The library mount (`KOWNIP_EXPORT_MOUNT_PATH`). On macOS it is the NFS
@@ -12999,6 +13450,7 @@ export interface components {
              *     out: none. A bad tag is `invalid_indexer`, field `tags`.
              */
             tags?: components["schemas"]["TagList"];
+            multi_languages?: components["schemas"]["MultiLanguages"];
         };
         Indexer: {
             id: string;
@@ -13037,6 +13489,7 @@ export interface components {
             /** @description `null`: grabs go to the first client of the protocol. */
             download_client_id: string | null;
             tags: components["schemas"]["TagList"];
+            multi_languages: components["schemas"]["MultiLanguages"];
             status: components["schemas"]["IndexerStatus"];
             /** @description The last caps a test read for this indexer; null before one. */
             caps: components["schemas"]["IndexerCaps"] | null;
@@ -13045,6 +13498,15 @@ export interface components {
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description The languages of a release of this indexer whose name says `MULTi`.
+         *     They count beside the ones the name or the indexer gives. `Original` is
+         *     the original language of the title. Empty (the default): the word adds
+         *     nothing. A name outside the list is `invalid_indexer`, field
+         *     `multi_languages`.
+         * @default []
+         */
+        MultiLanguages: (components["schemas"]["ReleaseLanguage"] | "Original")[];
         /**
          * @description How the indexer is doing. A failed call pauses it for longer each time
          *     it fails in a row (5 minutes, then 15, 30, 60 minutes, 3, 6, 12 and 24
@@ -13533,19 +13995,26 @@ export interface components {
             grab?: components["schemas"]["Grab"];
             /** @description When nothing was accepted, the most common reasons, most first; else empty. */
             reasons: components["schemas"]["TitleSearchReason"][];
+            /**
+             * Format: date-time
+             * @description When `outcome` is `held`: when the release may be downloaded.
+             */
+            held_until?: string;
             /** @description Releases the indexers listed. */
             releases_found: number;
             indexers_asked: number;
         };
         /**
-         * @description `grabbed`: a release went to a download client. `nothing_accepted`:
+         * @description `grabbed`: a release went to a download client. `held`: a release was
+         *     accepted and waits before it is downloaded (see
+         *     `getDownloadQueue`). `nothing_accepted`:
          *     releases were found, none was accepted. `no_results`: no indexer
          *     listed anything (or none is enabled for automatic search).
          *     `grab_failed` (job only): releases were accepted but every grab
          *     failed.
          * @enum {string}
          */
-        TitleSearchOutcome: "grabbed" | "nothing_accepted" | "no_results" | "grab_failed";
+        TitleSearchOutcome: "grabbed" | "held" | "nothing_accepted" | "no_results" | "grab_failed";
         TitleSearchReason: {
             /**
              * @description A refusal code of `FoundRelease`, or `wrong_item` for a release
@@ -13558,7 +14027,7 @@ export interface components {
         };
         /**
          * @description The `result` (and `progress`) of a `title-search` job. Counts are of
-         *     items (films or episodes); once done, `grabbed + nothing_found +
+         *     items (films or episodes); once done, `grabbed + held + nothing_found +
          *     failed = wanted`.
          */
         TitleSearchJobResult: {
@@ -13568,6 +14037,8 @@ export interface components {
             searched: number;
             /** @description Items a grab covers; each episode of a grabbed pack counts. */
             grabbed: number;
+            /** @description Items with a release that waits before it is downloaded. */
+            held: number;
             /** @description Items with nothing accepted or no results. */
             nothing_found: number;
             /** @description Items whose accepted releases all failed to grab. */
@@ -13587,6 +14058,11 @@ export interface components {
                 release_title?: string;
                 /** @description Why the grab failed. */
                 message?: string;
+                /**
+                 * Format: date-time
+                 * @description When `outcome` is `held`: when the release may be downloaded.
+                 */
+                held_until?: string;
             }[];
         };
         /** @description One grab of a Wanted job or the RSS sync. */
@@ -13621,6 +14097,8 @@ export interface components {
          *     are of items (films or episodes).
          */
         WantedJobResult: {
+            /** @description Items with a release that waits before it is downloaded. */
+            held: number;
             /** @description Monitored titles looked at. */
             titles: number;
             /** @description Items to search, once the skips are taken out. */
@@ -13642,13 +14120,15 @@ export interface components {
             grabs: components["schemas"]["WantedGrab"][];
         };
         /**
-         * @description The `result` (and `progress`) of an `rss-sync` job (every 15
-         *     minutes). It reads the recent feed of each indexer with `rss` on
+         * @description The `result` (and `progress`) of an `rss-sync` job (every
+         *     `KOWNIP_ACQUISITION_RSS_INTERVAL_MINUTES`). It reads the recent feed of each indexer with `rss` on
          *     (honouring back-off and limits), skips items published no later than
          *     the newest one read before, matches the rest to monitored titles,
          *     and grabs the best release for each wanted item.
          */
         RssSyncJobResult: {
+            /** @description Of the wanted items judged, those with a release that waits before it is downloaded. */
+            held: number;
             indexers: {
                 indexer_id: string;
                 name: string;
@@ -13725,6 +14205,87 @@ export interface components {
                 /** @description Why it failed. */
                 error?: string;
             }[];
+        };
+        /** @description The `result` of a `tasks.prune` job, which is what the history clean-up deleted. */
+        PruneJobResult: {
+            /** @description Finished jobs deleted. */
+            jobs: number;
+            /** @description Tasks deleted. */
+            tasks: number;
+            /** @description Job log lines deleted. */
+            log_lines: number;
+        };
+        /** @description The `result` of a `metadata.sweep` job, which is what the sweep of stored provider data did. */
+        TitleSweepJobResult: {
+            /** @description Library titles whose provider data was fetched again. */
+            refreshed: number;
+            /** @description Stored titles that no library holds, deleted. */
+            deleted: number;
+            /** @description Refreshes that failed; they are tried again at the next sweep. */
+            failed: number;
+        };
+        /** @description The `result` of a `logs.purge` job, which is what the clean-up of stored logs and resolved issues deleted. */
+        LogPurgeJobResult: {
+            /** @description Log lines deleted because they were older than the retention of their priority. */
+            by_age: number;
+            /** @description Log lines deleted to get under the size limit. */
+            by_size: number;
+            /** @description Resolved issues deleted because they were old. */
+            issues: number;
+        };
+        /**
+         * @description The `result` of a `db.backup` job: the snapshot it wrote. A failed job has none; its
+         *     `error` says why.
+         */
+        SnapshotJobResult: {
+            /** @description The snapshot file. */
+            path: string;
+            /** @description Older snapshots deleted to keep the newest ones only. */
+            removed: number;
+        };
+        /** @description The `result` of a `usenet.layouts` job, which is how the Usenet post lists matched the catalog. */
+        PostListsJobResult: {
+            /** @description Post lists that a file uses. */
+            kept: number;
+            /** @description Post lists that no file uses, deleted. */
+            removed: number;
+            /** @description Post lists of another database taken over. */
+            adopted: number;
+            /** @description Post lists of another database whose library is not here yet. */
+            waiting: number;
+            /** @description Half-written post lists removed. */
+            partials: number;
+            /** @description Post lists that could not be read or changed. */
+            failed: number;
+        };
+        /** @description The `result` of a `downloads.refresh` job, which is what the open downloads did since the last one. */
+        DownloadRefreshJobResult: {
+            /** @description Open downloads looked at. */
+            checked: number;
+            /** @description Downloads imported into a library. */
+            imported: number;
+            /** @description Downloads that failed. */
+            failed: number;
+            /** @description Downloads their client no longer has. */
+            lost: number;
+        };
+        /** @description The `result` of a `downloads.held` job, which is what became of the releases that wait before a download. */
+        HeldReleasesJobResult: {
+            /** @description Items that still wait. */
+            waiting: number;
+            /** @description Releases sent to a download client. */
+            grabbed: number;
+            /** @description Downloads that did not start; they are tried again. */
+            failed: number;
+            /** @description Items let go: nothing is left to download, or it is no longer wanted. */
+            dropped: number;
+        };
+        /** @description The `result` of a `requests.sweep` job. */
+        RequestSweepJobResult: {
+            /** @description Wanted requests searched again. */
+            searched: number;
+            /** @description Of those, requests a release was downloaded for. */
+            grabbed: number;
         };
         /**
          * @description The `result` of a `segments`, `segments.now` or `segments.community`
@@ -13909,7 +14470,7 @@ export interface components {
             /** @description 1 is the best accepted release; null when refused. */
             rank: number | null;
             rejections: {
-                /** @description A decision engine code (`quality_not_allowed`, `blocklisted`, ...) or `not_enough_seeders`. */
+                /** @description A decision engine code (`quality_not_allowed`, `blocklisted`, `past_retention`, `above_size_limit`, `below_minimum_age`, `protocol_not_allowed`, ...) or `not_enough_seeders`. */
                 code: string;
                 text: string;
             }[];
@@ -14045,6 +14606,99 @@ export interface components {
              *     Usenet engine cannot pause.
              */
             can_pause: boolean;
+        };
+        /**
+         * @description What waits for one film, episode or season before an automatic
+         *     download. The release shown is the best one found so far.
+         */
+        HeldRelease: {
+            id: string;
+            target: components["schemas"]["StoredGrabTarget"];
+            release_title: string;
+            /** @enum {string} */
+            protocol: "usenet" | "torrent";
+            indexer_id: string;
+            indexer_name: string;
+            size: number | null;
+            /** @description A quality key. */
+            quality: string;
+            /** @description The quality's display name. */
+            quality_name: string | null;
+            custom_formats: {
+                name: string;
+                score: number;
+            }[];
+            languages: string[];
+            /** @description The release's page on its indexer. */
+            info_url: string | null;
+            /** @description How many releases wait, the shown one included. */
+            releases: number;
+            /**
+             * Format: date-time
+             * @description When it is downloaded, or tried again.
+             */
+            due_at: string;
+            /**
+             * @description `delay`: the delay profile waits for a better release.
+             *     `minimum_age`: the post is newer than the minimum age. `retry`:
+             *     the download did not start (`message` says why).
+             * @enum {string}
+             */
+            reason: "delay" | "minimum_age" | "retry";
+            /** @description Why the last download did not start. */
+            message: string | null;
+            /** @description The request it is for. */
+            request_id: string | null;
+            /** @description True when a person started the search; then only the minimum age holds it. */
+            by_hand: boolean;
+            /**
+             * Format: date-time
+             * @description When the first release was found.
+             */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        DelayProfileInput: {
+            /** @description Usenet releases may be downloaded. */
+            enable_usenet: boolean;
+            /** @description Torrents may be downloaded. */
+            enable_torrent: boolean;
+            /**
+             * @description Ranks first among otherwise equal releases. Null for no preference.
+             * @enum {string|null}
+             */
+            preferred_protocol?: "usenet" | "torrent" | null;
+            /** @description Minutes a Usenet release waits, counted from its post. 0: no wait. */
+            usenet_delay: number;
+            /** @description Minutes a torrent waits, counted from its release. 0: no wait. */
+            torrent_delay: number;
+            /** @description A release of the best quality the quality profile allows does not wait. */
+            bypass_if_highest_quality: boolean;
+            /** @description A release that scores `minimum_score` or more does not wait. */
+            bypass_if_above_score: boolean;
+            /** @description The custom format score of `bypass_if_above_score`. */
+            minimum_score: number;
+        };
+        /**
+         * @description With a preferred protocol, only its releases can skip the wait. The
+         *     minimum age of a Usenet post is never skipped.
+         */
+        DelayProfile: {
+            id: string;
+            enable_usenet: boolean;
+            enable_torrent: boolean;
+            /** @enum {string|null} */
+            preferred_protocol: "usenet" | "torrent" | null;
+            usenet_delay: number;
+            torrent_delay: number;
+            bypass_if_highest_quality: boolean;
+            bypass_if_above_score: boolean;
+            minimum_score: number;
+            /** @description Empty for `default`, which is for every title. */
+            tags: string[];
+            /** @description Its place in the list. */
+            order: number;
         };
         /**
          * @description One part of a title: the film, a whole season (`episodes` empty) or
@@ -14543,11 +15197,32 @@ export interface components {
         };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
+            origin: components["schemas"]["RuleOrigin"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
             updated_at: string;
         };
+        /**
+         * @description Where a custom format or a quality profile came from, when it was added
+         *     from a preset. A change of it keeps its origin; a copy has none. Null:
+         *     a person made it or took it from a file.
+         */
+        RuleOrigin: {
+            /** @enum {string} */
+            guide: "trash";
+            /** @description The commit of the guide it was added from. */
+            commit: string;
+            /**
+             * Format: date
+             * @description The date of that commit.
+             */
+            date: string;
+            /** @description It was changed here after it was added. A new name does not count. */
+            changed: boolean;
+            /** @description This server has a newer version of it. Nothing changes by itself. */
+            newer: boolean;
+        } | null;
         ConditionFlags: {
             /** @description A name for the person who edits the format. It has no effect on a match. Empty or absent means no name. */
             name?: string;
@@ -14565,7 +15240,7 @@ export interface components {
         TitleCondition: components["schemas"]["ConditionFlags"] & {
             /** @enum {string} */
             type: "title";
-            /** @description A regular expression on the whole release name. Case does not matter. No look-around or back-references. */
+            /** @description A regular expression on the whole release name. Case does not matter. Look-around and back-references work, with a limit on the work for one release: a format with a pattern that reaches it does not match that release. */
             pattern: string;
         } & {
             /**
@@ -14601,7 +15276,7 @@ export interface components {
         LanguageCondition: components["schemas"]["ConditionFlags"] & {
             /** @enum {string} */
             type: "language";
-            /** @description A language name, for example `French`. Case does not matter. */
+            /** @description A language name, for example `French`, or `Original`: the original language of the title. Case does not matter. A release that names no language counts as one in the original language. When that is not known, it has no language and `Original` does not match. */
             value: string;
         } & {
             /**
@@ -14610,6 +15285,11 @@ export interface components {
              */
             type: "language";
         };
+        /**
+         * @description A language that kownip reads from release names.
+         * @enum {string}
+         */
+        ReleaseLanguage: "English" | "French" | "German" | "Spanish" | "Spanish (Latino)" | "Italian" | "Japanese" | "Korean" | "Chinese" | "Russian" | "Portuguese" | "Portuguese (Brazil)" | "Dutch" | "Swedish" | "Norwegian" | "Danish" | "Finnish" | "Polish" | "Hindi" | "Tamil" | "Telugu" | "Malayalam" | "Turkish" | "Arabic" | "Hebrew" | "Greek" | "Czech" | "Hungarian" | "Thai" | "Vietnamese" | "Ukrainian" | "Romanian" | "Icelandic";
         SourceCondition: components["schemas"]["ConditionFlags"] & {
             /** @enum {string} */
             type: "source";
@@ -14785,6 +15465,193 @@ export interface components {
                 error?: string;
             }[];
         };
+        /** @enum {string} */
+        RuleFileKind: "custom-formats" | "quality-profiles" | "quality-definitions";
+        /**
+         * @description A kownip export. `formats` is in a file of custom formats and in one of
+         *     quality profiles, `profiles` only in one of quality profiles,
+         *     `qualities` only in one of quality definitions.
+         */
+        RuleFile: {
+            kownip: components["schemas"]["RuleFileKind"];
+            /**
+             * @description The version of this kind of file.
+             * @enum {integer}
+             */
+            version: 1;
+            formats?: components["schemas"]["CustomFormatInput"][];
+            /** @description In a file, a score names its custom format by name. */
+            profiles?: components["schemas"]["QualityProfileInput"][];
+            qualities?: (components["schemas"]["SizeLimits"] & {
+                /** @description A quality key. */
+                quality: string;
+                title: string;
+            })[];
+        };
+        /** @description Something that was changed or left out, and why. */
+        RuleFileNote: {
+            /** @enum {string} */
+            code: "pattern" | "language" | "flag" | "release_type" | "unknown_kind" | "bad_value" | "format_left_out" | "rewritten" | "approximate" | "renamed" | "unknown_quality" | "bad_size" | "cutoff_moved" | "score_left_out" | "score_changed" | "profile_language" | "profile_left_out";
+            /** @description A sentence for a person. */
+            text: string;
+            /** @description The name of the condition it is about. */
+            condition: string | null;
+        };
+        RuleFileReading: {
+            kind: components["schemas"]["RuleFileKind"];
+            /**
+             * @description The app the file is from. Null for a kownip file, and when it makes no difference.
+             * @enum {string|null}
+             */
+            app: "sonarr" | "radarr" | null;
+            /** @description The file means something else in each app. The lists are empty; send it again with `app`. */
+            needs_app: boolean;
+            /** @description The custom formats, also those a profile file carries. */
+            formats: components["schemas"]["RuleFileFormat"][];
+            profiles: components["schemas"]["RuleFileProfile"][];
+            qualities: components["schemas"]["RuleFileQuality"][];
+            /** @description Notes about the file as a whole. */
+            notes: components["schemas"]["RuleFileNote"][];
+        };
+        RuleFileFormat: {
+            /** @description Its key in this reading. The scores of the profiles name it so. */
+            ref: string;
+            /** @description Its name in the file. */
+            name: string;
+            /**
+             * @description `new`: no format here has its name. `same`: the format here with
+             *     its name has the same conditions. `clash`: it has other
+             *     conditions. `left_out`: it cannot be imported; the notes say why.
+             *     Only in a preset: `changed` is a format here that came from the
+             *     same entry of the guide and was changed here, `older` is one that
+             *     came from an older version of it. Either is used as it is.
+             * @enum {string}
+             */
+            state: "new" | "same" | "clash" | "changed" | "older" | "left_out";
+            /** @description The format here with the same name, or from the same entry of the guide. */
+            existing_id: string | null;
+            guide_id: components["schemas"]["GuideId"];
+            /** @description With `clash`: a free name, to add it beside the one here. */
+            free_name: string | null;
+            /** @description The translation does not match the same releases. A person takes it as translated or leaves it out. */
+            needs_choice: boolean;
+            /** @description With `needs_choice`: the conditions at issue, as the app has them. */
+            source: string[];
+            /** @description The format, ready to store. */
+            format: components["schemas"]["CustomFormatInput"] | null;
+            notes: components["schemas"]["RuleFileNote"][];
+        };
+        /** @description The entry of the guide, in the reading of a preset. Null in the reading of a file. */
+        GuideId: string | null;
+        RuleFileProfile: {
+            /** @description Its name in the file. */
+            name: string;
+            guide_id: components["schemas"]["GuideId"];
+            /**
+             * @description The profile under a name that is free. A score names its format by
+             *     the `ref` of a format of this reading or the id of a format here.
+             *     Null when the profile is left out; the notes say why.
+             */
+            profile: components["schemas"]["QualityProfileInput"] | null;
+            notes: components["schemas"]["RuleFileNote"][];
+        };
+        RuleFileQuality: {
+            /** @description A quality key. */
+            quality: string;
+            name: string;
+            /** @description The limits of the file. Null when it has none to use. */
+            limits: components["schemas"]["SizeLimits"] | null;
+            /** @description The title of the file. Null when it has none to use. */
+            title: string | null;
+            current_limits: components["schemas"]["SizeLimits"];
+            current_title: string;
+            /** @description The file has other values than this server. */
+            changed: boolean;
+        };
+        RuleImportInput: {
+            formats?: {
+                /** @description A key of its own in this request. */
+                ref: string;
+                format: components["schemas"]["CustomFormatInput"];
+                /** @description The `guide_id` of the reading of a preset. The server stores the origin with the format. */
+                guide_id?: string | null;
+            }[];
+            /** @description A score names its format by the `ref` of a new format in this request or the id of a stored one. */
+            profiles?: (components["schemas"]["QualityProfileInput"] & {
+                /** @description The `guide_id` of the reading of a preset. The server stores the origin with the profile. */
+                guide_id?: string | null;
+            })[];
+            qualities?: {
+                /** @description A quality key. */
+                quality: string;
+                /** @description Left out or null keeps the limits. The built-in ones remove the change. */
+                limits?: components["schemas"]["SizeLimits"] | null;
+                /** @description Left out or null keeps the title. An empty one, or the quality's name, clears it. */
+                title?: string | null;
+            }[];
+        };
+        RulePresetSource: {
+            /** @enum {string} */
+            guide: "trash";
+            /** @example TRaSH Guides */
+            name: string;
+            /** @description The site of the guide. */
+            url: string;
+            commit: string;
+            /**
+             * Format: date
+             * @description The date of the commit.
+             */
+            date: string;
+        };
+        /**
+         * @description What a preset is made for. A profile of one can still be used for the other.
+         * @enum {string}
+         */
+        RulePresetKind: "movies" | "series";
+        RulePresets: {
+            source: components["schemas"]["RulePresetSource"];
+            items: {
+                id: string;
+                kind: components["schemas"]["RulePresetKind"];
+                /** @description The guide's group of profiles, for example `Standard` or `Anime`. */
+                group: string;
+                name: string;
+                /** @description The steps the profile accepts, best first. A group of qualities is one step. */
+                qualities: string[];
+            }[];
+        };
+        RulePresetReading: {
+            source: components["schemas"]["RulePresetSource"];
+            kind: components["schemas"]["RulePresetKind"];
+            /**
+             * @description One profile with a score for every format of `formats`, also those
+             *     of the groups. Take the score of a format out of the profile to
+             *     leave the format out.
+             */
+            reading: components["schemas"]["RuleFileReading"];
+            /**
+             * @description The formats a person can take or leave. A format of `reading` in no
+             *     group belongs to the profile itself. No format is in two groups.
+             */
+            groups: {
+                name: string;
+                /** @description Plain text of the guide. It can be empty. */
+                description: string;
+                /** @description The guide takes this group for this profile. */
+                default: boolean;
+                /** @description The `ref`s of its formats. */
+                formats: string[];
+                /** @description The `ref`s that the guide takes when a person takes the group. */
+                picked: string[];
+                /** @description Formats of the group with no score for this profile. They are left out. */
+                unscored: number;
+            }[];
+            /** @description Sets of `ref`s of which a profile uses only one. */
+            exclusive: string[][];
+            /** @description Formats of the profile itself with no score. They are left out. */
+            unscored: number;
+        };
         CustomFormatInput: {
             name: string;
             conditions: components["schemas"]["FormatCondition"][];
@@ -14799,6 +15666,7 @@ export interface components {
         CustomFormat: components["schemas"]["CustomFormatInput"] & {
             conditions?: (Omit<components["schemas"]["FormatCondition"], "type"> & unknown)[];
             id: string;
+            origin: components["schemas"]["RuleOrigin"];
             /** Format: date-time */
             created_at: string;
             /** Format: date-time */
@@ -14815,6 +15683,7 @@ export interface components {
                 modifier: string;
                 group: string | null;
                 edition: string | null;
+                /** @description The languages the release counts as. With none in the name, the original language that was sent. */
                 languages: string[];
                 /** @enum {string|null} */
                 release_type: "single_episode" | "multi_episode" | "season_pack" | null;
@@ -14936,6 +15805,8 @@ export interface components {
             kind: "movie" | "episode";
             /** @description The movie's title, or the episode's. */
             title: string;
+            /** @description Episodes only: the series the episode belongs to. */
+            series_id?: string;
             /** @description Episodes only. */
             series_title?: string;
             /** @description Episodes only. 0 is specials. */
@@ -15735,6 +16606,15 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenOrNotRecent"];
+            /** @description You, or every administrator, could not sign in after the change (`sign_in_lockout`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     getMetricsHistory: {
@@ -16148,6 +17028,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Sessions per page. */
                 limit?: number;
+                /** @description Sessions to skip in the sorted list, to open a page by its number. Not together with `cursor`. */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -16168,7 +17050,8 @@ export interface operations {
              * @description A range parameter is invalid (`invalid_time`, `invalid_window`), or
              *     `invalid_kind` (`title_kind` or `mode`, or only one of `title_kind`
              *     and `title_id`), `invalid_query` (`failed_start`, `client_name`),
-             *     `invalid_cursor` or `invalid_limit`.
+             *     `invalid_cursor`, `invalid_limit` or `invalid_offset` (not a whole
+             *     number of 0 or more, or with a cursor).
              */
             400: {
                 headers: {
@@ -16364,9 +17247,8 @@ export interface operations {
                 };
             };
             /**
-             * @description The schedule starts no job: it is the NFS export or the library
-             *     mount (`not_runnable`); or its work is off (`export_off` for
-             *     `export.strm`).
+             * @description The schedule has no "Run now" (`not_runnable`); or its work is
+             *     off (`export_off` for `export.strm`).
              */
             409: {
                 headers: {
@@ -16413,6 +17295,28 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getServices: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The state of each service. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServicesState"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
         };
@@ -17022,6 +17926,11 @@ export interface operations {
                     /** @description Flags the indexer set, for example `freeleech`. */
                     flags?: string[];
                     format?: components["schemas"]["CustomFormatInput"];
+                    /**
+                     * @description The original language of the title, for a language
+                     *     condition. Left out or null: not known.
+                     */
+                    original_language?: components["schemas"]["ReleaseLanguage"] | null;
                 };
             };
         };
@@ -17038,6 +17947,161 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    exportRuleFile: {
+        parameters: {
+            query?: {
+                /** @description The formats or profiles to export, separated by commas. Left out, all of them. */
+                ids?: string;
+            };
+            header?: never;
+            path: {
+                kind: components["schemas"]["RuleFileKind"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The file. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleFile"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    readRuleFile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    kind: components["schemas"]["RuleFileKind"];
+                    /** @description The text of the file. The whole request is at most 1 MiB. */
+                    text: string;
+                    /**
+                     * @description The app the file is from, when a person said so.
+                     * @enum {string|null}
+                     */
+                    app?: "sonarr" | "radarr" | null;
+                };
+            };
+        };
+        responses: {
+            /** @description What the file holds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleFileReading"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    importRules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RuleImportInput"];
+            };
+        };
+        responses: {
+            /** @description How much was stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description New custom formats. */
+                        formats: number;
+                        /** @description New quality profiles. */
+                        profiles: number;
+                        /** @description Qualities whose values were set. */
+                        qualities: number;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description A name is taken: `format_name_taken` or `profile_name_taken`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listRulePresets: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The presets, in the order of the guide. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePresets"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    readRulePreset: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The `id` of a preset in `listRulePresets`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the preset holds. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RulePresetReading"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     listIndexers: {
@@ -17972,11 +19036,132 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["QueueEntry"][];
+                        held: components["schemas"]["HeldRelease"][];
                     };
                 };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    grabHeldRelease: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The grab. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Grab"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description Nothing is left to download (`held_release_gone`), or the
+             *     download did not start (`no_download_client`,
+             *     `indexer_limit_reached`, `grab_exists`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["GrabFailed"];
+        };
+    };
+    deleteHeldRelease: {
+        parameters: {
+            query?: {
+                /** @description Put the best release on the blocklist. */
+                blocklist?: boolean;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Removed. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listDelayProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profiles, in the order they are asked; `default` is last. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["DelayProfile"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    updateDelayProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DelayProfileInput"];
+            };
+        };
+        responses: {
+            /** @description The profile as stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DelayProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getAcquisitionDefaults: {
@@ -19666,6 +20851,8 @@ export interface operations {
                 cursor?: string;
                 /** @description Rows per page. */
                 limit?: number;
+                /** @description Rows to skip in the sorted list, to open a page by its number. Not together with `cursor`. */
+                offset?: number;
             };
             header?: never;
             path?: never;
@@ -19685,7 +20872,8 @@ export interface operations {
             /**
              * @description A filter is invalid: `invalid_level`, `invalid_priority`,
              *     `invalid_time` (a bad time, or `q` without `from`), `invalid_id`,
-             *     `invalid_query` (`q` too long), `invalid_cursor` or `invalid_limit`.
+             *     `invalid_query` (`q` too long), `invalid_cursor`, `invalid_limit` or
+             *     `invalid_offset` (not a whole number of 0 or more, or with a cursor).
              *     `error.details` is a `ValidationDetails`.
              */
             400: {
@@ -23579,7 +24767,7 @@ export interface operations {
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
                  *     | `recent-searches` | yes | `items` |
-                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
                  *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
                  *     hyphens, up to 128 characters. The user settings registry names
@@ -23656,7 +24844,7 @@ export interface operations {
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
                  *     | `recent-searches` | yes | `items` |
-                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
                  *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
                  *     hyphens, up to 128 characters. The user settings registry names
@@ -23746,7 +24934,7 @@ export interface operations {
                  *     | `browse` | yes | `pinnedLibraries`, `searchView` |
                  *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
                  *     | `recent-searches` | yes | `items` |
-                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings`, `dashboard` |
                  *
                  *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
                  *     hyphens, up to 128 characters. The user settings registry names
@@ -24022,7 +25210,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthenticated"];
-            /** @description The account has no passkey (`last_sign_in_method`). */
+            /** @description The account has no other way to sign in (`last_sign_in_method`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25117,7 +26305,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
-            /** @description The change would leave no enabled administrator (`last_admin`). */
+            /** @description The change would leave no enabled administrator who can sign in (`last_admin`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -25229,6 +26417,15 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+            /** @description You, or every administrator, could not sign in any more (`last_sign_in_method`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listUserSignInLinks: {
@@ -25280,6 +26477,15 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
+            /** @description You, or every administrator, could not sign in any more (`last_sign_in_method`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     createLoginCode: {
@@ -26381,7 +27587,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
-            /** @description `provider_label_taken`, `issuer_taken`, `issuer_has_links`, or `public_url_required`. */
+            /** @description `provider_label_taken`, `issuer_taken`, `issuer_has_links`, `public_url_required`, or `last_sign_in_method`. */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -26425,7 +27631,7 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
-            /** @description `provider_has_dependents`; `details.count` says how many people. */
+            /** @description `provider_has_dependents` (`details.count` says how many people), or `last_sign_in_method`. */
             409: {
                 headers: {
                     [name: string]: unknown;

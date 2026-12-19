@@ -62,6 +62,12 @@ export default async function ({ open, app, expect, step, evidence, saveJson, we
     const heroBox = await box(hero)
     expect(Math.round(heroBox.width)).toBe(viewport.width)
     expect(await hero.evaluate((el) => getComputedStyle(el).borderRadius)).toBe('0px')
+    // The page's body is at most 2200px wide (--page-w) and centred: the hero's text and the sections share its left edge.
+    const bodyLeft = (viewport.width - 2200) / 2
+    for (const part of ['.td .hero-copy h1', '.td-sec h2', '.td-sec .hm-row > .hm-card']) {
+      const loc = page.locator(part).first()
+      if (await loc.count()) expect(Math.round((await box(loc)).x), part).toBe(bodyLeft)
+    }
     await page.waitForTimeout(800) // the fill's fade-in
     await evidence(page, `uw-layout-${size}`)
 

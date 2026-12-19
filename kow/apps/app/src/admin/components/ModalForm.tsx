@@ -1,5 +1,5 @@
 import { cloneElement, useEffect, useId, useRef, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
-import { Collapse, FoldToggle, Switch } from '@kow/shared'
+import { BackIcon, Collapse, FoldToggle, Switch } from '@kow/shared'
 import './ModalForm.css'
 
 /** The layout of a form in a centred dialog (Drawer variant="modal"): titled groups of fields, labels above the
@@ -40,6 +40,12 @@ export function FormGroup({ title, lead, error, fold, columns = 2, children }: {
       <Collapse open={fold.open}><div className="mform-fold">{body}</div></Collapse>
     </fieldset>
   )
+}
+
+/** The way back from a form that took the place of a list in the dialog (an account, opened from Accounts): a line of
+    its own above the form's first group. */
+export function FormBack({ onClick, children }: { onClick: () => void; children: ReactNode }) {
+  return <button type="button" className="mform-back" onClick={onClick}><BackIcon />{children}</button>
 }
 
 /** One field: its label above, the control, then a hint and the refusal for it. The control gets the id, the
@@ -113,15 +119,24 @@ export function FormSections({ label, sections, value, onChange, aside, head }: 
   const current = sections.some((s) => s.id === value) ? value : sections[0]?.id
 
   // On a phone the tabs are a row that scrolls sideways: keep the chosen one in view, also when the caller chooses it
-  // (the section of an error).
+  // (the section of an error, or of an address). The row has no size until its dialog has opened, so it is asked again
+  // when it gets one.
   useEffect(() => {
     const tab = current ? document.getElementById(`${current}-tab`) : null
     const nav = tab?.parentElement
-    if (!tab || !nav || nav.scrollWidth <= nav.clientWidth) return
-    const t = tab.getBoundingClientRect()
-    const n = nav.getBoundingClientRect()
-    if (t.left < n.left) nav.scrollLeft -= n.left - t.left
-    else if (t.right > n.right) nav.scrollLeft += t.right - n.right
+    if (!tab || !nav) return
+    const show = () => {
+      if (nav.scrollWidth <= nav.clientWidth) return
+      const t = tab.getBoundingClientRect()
+      const n = nav.getBoundingClientRect()
+      if (t.left < n.left) nav.scrollLeft -= n.left - t.left
+      else if (t.right > n.right) nav.scrollLeft += t.right - n.right
+    }
+    show()
+    if (typeof ResizeObserver === 'undefined') return
+    const sized = new ResizeObserver(show)
+    sized.observe(nav)
+    return () => sized.disconnect()
   }, [current])
 
   // Focus goes to the tab, so it never stays in a section that is now hidden.

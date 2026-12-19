@@ -111,7 +111,7 @@ pub(super) async fn run() -> Report {
         ),
         (
             "admin-portal",
-            json!({"version": 1, "refreshSeconds": 15, "showAdvancedSettings": true}),
+            json!({"version": 1, "refreshSeconds": 15, "showAdvancedSettings": true, "dashboard": [{"id": "playback", "size": "large", "option": "24h"}]}),
             json!({"version": 1, "refreshSeconds": 7}),
         ),
     ];

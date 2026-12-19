@@ -1,6 +1,7 @@
 //! Task detail and retry, the job's task list, and the admin queue view with
 //! its live log stream. Port of `internal/admin/jobsapi/queue.go`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
@@ -12,11 +13,11 @@ fn is_zero(value: &Timestamp) -> bool {
     value.is_zero()
 }
 
-use moss_jobs::tasks::{self, Priority, TaskState};
+use moss_jobs::tasks::{self, Hold, Priority, TaskState, Work};
 use moss_platform::api::{self, Failure};
 use moss_platform::timestamp::Timestamp;
 
-use super::{internal, query_of, Handler};
+use super::{internal, query_of, Handler, SubjectRef};
 use moss_platform::api::query::query_param;
 
 /// The wire shape of a stored task. The payload is not exposed; `label` is the
@@ -186,57 +187,159 @@ pub(super) async fn retry_task(
     Ok(api::write_json(StatusCode::ACCEPTED, &task_json(&info)))
 }
 
-pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Response {
+pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
     let q = h.scheduler().queue();
-    let lanes: Vec<LaneJson> = q
-        .lanes
+    let running = h.scheduler().running_tasks();
+    let finished = h
+        .scheduler()
+        .store()
+        .finished_tasks(tasks::FINISHED_HOURS)
+        .await
+        .map_err(internal)?;
+
+    let mut shown: Vec<QueueTaskJson> = running
         .iter()
-        .map(|lane| LaneJson {
-            name: lane.name.clone(),
-            used: lane.used,
-            capacity: lane.capacity,
-            paused_until: lane.paused_until,
+        .map(|task| QueueTaskJson {
+            started_at: task.started_at,
+            ..QueueTaskJson::new(
+                &task.id,
+                &task.job_id,
+                &task.kind,
+                &task.key,
+                task.priority,
+                &task.lanes,
+            )
         })
+        .chain(q.next.iter().map(|task| {
+            QueueTaskJson::new(
+                &task.id,
+                &task.job_id,
+                &task.kind,
+                &task.key,
+                task.priority,
+                &task.lanes,
+            )
+        }))
         .collect();
-    let mut pending = std::collections::BTreeMap::new();
-    for priority in [
+    h.describe_tasks(&mut shown).await?;
+    let next = shown.split_off(running.len());
+
+    let pending = [
         Priority::Idle,
         Priority::Background,
         Priority::Normal,
         Priority::Requested,
-    ] {
-        pending.insert(
-            priority.as_str().to_string(),
-            q.pending.get(&priority).copied().unwrap_or(0),
-        );
-    }
-    let running: Vec<RunningJson> = h
-        .scheduler()
-        .running_tasks()
-        .iter()
-        .map(|task| RunningJson {
-            id: task.id.clone(),
-            job_id: task.job_id.clone(),
-            kind: task.kind.clone(),
-            key: task.key.clone(),
-        })
-        .collect();
-    #[derive(Serialize)]
-    struct Body {
-        lanes: Vec<LaneJson>,
-        pending: std::collections::BTreeMap<String, i64>,
-        running: i64,
-        running_tasks: Vec<RunningJson>,
-    }
-    api::write_json(
+    ]
+    .into_iter()
+    .map(|p| (p.as_str(), q.pending.get(&p).copied().unwrap_or(0)))
+    .collect();
+    Ok(api::write_json(
         StatusCode::OK,
-        &Body {
-            lanes,
+        &QueueJson {
+            work: q.work.iter().map(WorkJson::from).collect(),
+            lanes: q.lanes.into_iter().map(LaneJson::from).collect(),
             pending,
             running: q.running,
-            running_tasks: running,
+            running_tasks: shown,
+            next,
+            finished: finished_hours(
+                tasks::observe::first_hour(h.scheduler().clock().now(), tasks::FINISHED_HOURS),
+                finished
+                    .iter()
+                    .filter(|f| !h.hidden_kinds.contains(&f.job_kind.as_str())),
+            ),
         },
-    )
+    ))
+}
+
+impl Handler {
+    /// Adds each task's job and what it works on, in words.
+    async fn describe_tasks(&self, list: &mut [QueueTaskJson]) -> Result<(), Failure> {
+        let ids: BTreeSet<String> = list
+            .iter()
+            .map(|task| task.job_id.clone())
+            .filter(|id| !id.is_empty())
+            .collect();
+        let jobs = self
+            .scheduler()
+            .store()
+            .jobs_by_id(&ids)
+            .await
+            .map_err(internal)?;
+        let mut refs: BTreeSet<SubjectRef> = list
+            .iter()
+            .filter_map(|task| SubjectRef::of_task(&task.kind, &task.key))
+            .collect();
+        refs.extend(
+            jobs.values()
+                .filter_map(|job| SubjectRef::of_job(&job.kind, &job.key)),
+        );
+        let names = match &self.subjects {
+            Some(subjects) => subjects.names(&refs).await.map_err(internal)?,
+            None => Default::default(),
+        };
+        for task in list {
+            let job = jobs.get(&task.job_id);
+            let job_subject = job.and_then(|job| {
+                // The removed client of a redownload is named by its id.
+                let stored = job
+                    .subject
+                    .clone()
+                    .filter(|_| job.kind != moss_acquisition::client_redownload::JOB);
+                stored.or_else(|| {
+                    names
+                        .get(&SubjectRef::of_job(&job.kind, &job.key)?)
+                        .cloned()
+                })
+            });
+            task.subject = match SubjectRef::of_task(&task.kind, &task.key) {
+                Some(subject) => names.get(&subject).cloned(),
+                None => job_subject.clone(),
+            };
+            task.job = job.map(|job| QueueJobJson {
+                kind: job.kind.clone(),
+                subject: job_subject,
+                done: job.tasks_done + job.tasks_failed,
+                total: job.tasks_total,
+            });
+        }
+        Ok(())
+    }
+}
+
+/// The hours from `first`, each with the kinds of work that finished tasks in
+/// it.
+fn finished_hours<'a>(
+    first: Timestamp,
+    finished: impl Iterator<Item = &'a tasks::FinishedTasks>,
+) -> Vec<FinishedHourJson> {
+    let mut hours: BTreeMap<i64, BTreeMap<Work, FinishedJson>> = BTreeMap::new();
+    for f in finished.filter(|f| f.done + f.failed > 0) {
+        let work = Work::of_job(&f.job_kind);
+        let sum = hours
+            .entry(f.hour.0)
+            .or_default()
+            .entry(work)
+            .or_insert(FinishedJson {
+                id: work.as_str(),
+                done: 0,
+                failed: 0,
+            });
+        sum.done += f.done;
+        sum.failed += f.failed;
+    }
+    (0..tasks::FINISHED_HOURS as i64)
+        .map(|n| {
+            let start = first.0 + n * 3_600_000;
+            FinishedHourJson {
+                start: Timestamp(start),
+                work: hours
+                    .remove(&start)
+                    .map(|work| work.into_values().collect())
+                    .unwrap_or_default(),
+            }
+        })
+        .collect()
 }
 
 /// Streams every task's live log lines (all levels, stored or not),
@@ -304,23 +407,125 @@ pub(super) async fn queue_logs(
     Ok(stream.await)
 }
 
-/// One lane's use, for the queue view.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct LaneJson {
-    /// The lane's name.
-    pub name: String,
-    /// Slots in use.
-    pub used: i64,
-    /// Slots the governor allows now.
-    pub capacity: i64,
-    /// When the lane resumes; omitted when it is not paused.
-    #[serde(skip_serializing_if = "is_zero", rename = "paused_until")]
-    pub paused_until: Timestamp,
+/// The queue view.
+#[derive(Debug, Serialize)]
+struct QueueJson {
+    work: Vec<WorkJson>,
+    lanes: Vec<LaneJson>,
+    pending: BTreeMap<&'static str, i64>,
+    running: i64,
+    running_tasks: Vec<QueueTaskJson>,
+    next: Vec<QueueTaskJson>,
+    finished: Vec<FinishedHourJson>,
 }
 
-/// One running task, for the queue view.
-#[derive(Debug, Clone, Default, Serialize)]
-pub struct RunningJson {
+/// Why a lane starts nothing now.
+#[derive(Debug, Serialize)]
+struct HoldJson {
+    reason: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    until: Option<Timestamp>,
+}
+
+impl From<Hold> for HoldJson {
+    fn from(hold: Hold) -> HoldJson {
+        HoldJson {
+            reason: hold.reason.as_str(),
+            until: hold.until,
+        }
+    }
+}
+
+/// One kind of work.
+#[derive(Debug, Serialize)]
+struct WorkJson {
+    id: &'static str,
+    name: &'static str,
+    state: &'static str,
+    running: i64,
+    limit: Option<i64>,
+    waiting: i64,
+    held: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hold: Option<HoldJson>,
+}
+
+impl From<&tasks::WorkStat> for WorkJson {
+    fn from(w: &tasks::WorkStat) -> WorkJson {
+        let state = match w {
+            w if w.running > 0 => "working",
+            w if w.waiting == 0 => "idle",
+            w if w.held == w.waiting => "on_hold",
+            _ => "waiting",
+        };
+        WorkJson {
+            id: w.work.as_str(),
+            name: w.work.name(),
+            state,
+            running: w.running,
+            limit: w.limit,
+            waiting: w.waiting,
+            held: w.held,
+            hold: w.hold.map(HoldJson::from),
+        }
+    }
+}
+
+/// One lane's use.
+#[derive(Debug, Serialize)]
+struct LaneJson {
+    name: String,
+    used: i64,
+    capacity: i64,
+    waiting: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hold: Option<HoldJson>,
+}
+
+impl From<tasks::LaneStat> for LaneJson {
+    fn from(lane: tasks::LaneStat) -> LaneJson {
+        LaneJson {
+            name: lane.name,
+            used: lane.used,
+            capacity: lane.capacity,
+            waiting: lane.waiting,
+            hold: lane.hold.map(HoldJson::from),
+        }
+    }
+}
+
+/// One hour of finished work.
+#[derive(Debug, Serialize)]
+struct FinishedHourJson {
+    start: Timestamp,
+    work: Vec<FinishedJson>,
+}
+
+/// The tasks of one kind of work that finished in an hour.
+#[derive(Debug, Serialize)]
+struct FinishedJson {
+    id: &'static str,
+    done: i64,
+    failed: i64,
+}
+
+/// The job of a task in the queue view.
+#[derive(Debug, Clone, Serialize)]
+pub struct QueueJobJson {
+    /// Its kind.
+    pub kind: String,
+    /// What it runs on, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// Its tasks that succeeded or failed.
+    pub done: i64,
+    /// Its tasks so far.
+    pub total: i64,
+}
+
+/// One running or waiting task, for the queue view.
+#[derive(Debug, Clone, Serialize)]
+pub struct QueueTaskJson {
     /// The task id.
     pub id: String,
     /// Its job; omitted for a standalone task.
@@ -330,4 +535,40 @@ pub struct RunningJson {
     pub kind: String,
     /// Its dedup key.
     pub key: String,
+    /// Its kind of work.
+    pub work: &'static str,
+    /// What it works on, in words.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub subject: Option<String>,
+    /// The priority it is ordered by.
+    pub priority: &'static str,
+    /// Its job; omitted for a standalone task.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub job: Option<QueueJobJson>,
+    /// When it was claimed; omitted while it waits.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub started_at: Timestamp,
+}
+
+impl QueueTaskJson {
+    fn new(
+        id: &str,
+        job_id: &str,
+        kind: &str,
+        key: &str,
+        priority: Priority,
+        lanes: &[String],
+    ) -> QueueTaskJson {
+        QueueTaskJson {
+            id: id.to_string(),
+            job_id: job_id.to_string(),
+            kind: kind.to_string(),
+            key: key.to_string(),
+            work: Work::of_lanes(lanes).as_str(),
+            subject: None,
+            priority: priority.as_str(),
+            job: None,
+            started_at: Timestamp::ZERO,
+        }
+    }
 }

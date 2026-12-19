@@ -15,22 +15,22 @@ import { PlaybackSettingsNav } from './PlaybackSettingsNav'
 import { SettingsNav } from './SettingsNav'
 import './SystemShell.css'
 import {
-  DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOB_VIEWS, JOBS_PATH, JOBS_SETTINGS, SECURITY_PATH, SECURITY_TABS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH,
-  REQUEST_SETTINGS_TABS, REQUEST_VIEWS, REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
+  DOWNLOAD_PATH, DOWNLOAD_SETTINGS, DOWNLOAD_VIEWS, JOB_VIEWS, JOBS_PATH, JOBS_SETTINGS, SECURITY_PATH, SECURITY_TABS, SEGMENTS_PATH, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, navGroups, PLAYBACK_PATH,
+  REQUEST_VIEWS, RULE_VIEWS, rulePath, REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES, type NavItem,
 } from './navItems'
 
 /** The counts a page's sub items show. */
 interface SubCounts { openIssues: number }
 
-/** Requests' other page (Issues) carries the open issues as its badge. */
+/** Requests' Issues page carries the open issues as its badge. */
 const requestViews = ({ openIssues }: SubCounts) =>
   REQUEST_VIEWS.map((view) => (view.id === 'issues' && openIssues > 0 ? { ...view, badge: openIssues, badgeLabel: `${openIssues} open` } : view))
 
 /** The pages that list their other pages and settings under them in the side rail. */
 const SUB_NAVS: { page: string; sub: (counts: SubCounts) => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
-  { page: REQUESTS_PATH, sub: (counts) => <SettingsNav page={REQUESTS_PATH} views={requestViews(counts)} settings={REQUESTS_SETTINGS} tabs={REQUEST_SETTINGS_TABS} /> },
-  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
+  { page: REQUESTS_PATH, sub: (counts) => <SettingsNav page={REQUESTS_PATH} views={requestViews(counts)} settings={REQUESTS_SETTINGS} /> },
+  { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} settings={DOWNLOAD_SETTINGS} /> },
   // Security is a settings page with nothing else: its tabs are its pages.
   { page: SECURITY_PATH, sub: () => <SettingsNav page={SECURITY_PATH} views={SECURITY_TABS} /> },
   { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} views={JOB_VIEWS} settings={JOBS_SETTINGS} /> },
@@ -74,11 +74,12 @@ const groupsFor = (nav: NavItem[][], pathname: string, openIssues: number, waiti
   )
 const MORE = adminPath(MORE_PATH)
 /** A settings view's tabs are routes, but one page: moving between them slides the tab strip's capsule instead of remounting. */
-const settingsPrefixes = [LIBRARY_SETTINGS, REQUESTS_SETTINGS, SECURITY_PATH].map(adminPath)
-/** Pages that share one tab strip, one route per tab (History, Blocklist, Indexers and Clients): kept as one page for
-    the same reason. */
+const settingsPrefixes = [LIBRARY_SETTINGS, SECURITY_PATH].map(adminPath)
+/** Pages that share one tab strip, one route per tab (Downloads' pages, and the release rules of Requests): kept as one
+    page for the same reason. */
 const tabGroups = [
   DOWNLOAD_VIEWS.map((view) => adminPath(`${DOWNLOAD_PATH}/${view.id}`)),
+  RULE_VIEWS.map((view) => adminPath(rulePath(view.id))),
 ]
 /** The pages under the Segments tab (a series, a title, a file) are pages of their own, not tabs. */
 const inSegments = (pathname: string) => pathname.startsWith(`${SEGMENTS_PATH}/`)

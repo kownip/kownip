@@ -1,22 +1,20 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { ChevronIcon, Menu, PauseIcon, PlayIcon, Select, Surface, WarningIcon, useErrorToast, type MenuEntry } from '@kow/shared'
 import { useSaveClient } from '../../api/queries/downloadClients'
 import { downloaderInput, useResume, useSetPause, type Downloader, type DownloaderLive } from '../../api/queries/downloader'
-import { Sparkline } from '../../components/Sparkline'
 import { bytes } from '../acquisition/queueModel'
 import { LIMIT_CHOICES_MB, MAX_LIMIT_MB, MAX_PAUSE_MINUTES, MB, MIN_LIMIT_MB, PAUSE_CHOICES, count, isIdle, leftText, limitBytes, limitLabel, lowOnSpace, pausedText, rate } from './downloaderModel'
 import { hasControls } from './flavours'
 import { NumberDialog } from './NumberDialog'
 
-/** The line over a downloader's tabs. In download mode: the pause, the speed now (with a little history of it for
-    Usenet), the limit, and for Usenet what is left and the free space. On demand: the speed and, for Usenet, the
-    streams; no pause and no limit. `end` is the room at the right, for the page's Settings button. */
-export function StatusStrip({ client, live, end }: { client: Downloader; live: DownloaderLive; end?: ReactNode }) {
+/** The line at the top of a downloader's page. In download mode: the pause, the speed now, the limit, and for Usenet what
+    is left and the free space. On demand: the speed and, for Usenet, the streams; no pause and no limit. Usenet also
+    counts its warnings. */
+export function StatusStrip({ client, live }: { client: Downloader; live: DownloaderLive }) {
   const controls = hasControls(client)
   const paused = !!live.paused
   const usenet = live.kind === 'usenet' ? live : undefined
   const idle = usenet ? isIdle({ ...usenet, paused }) : live.rate_bytes_per_second === 0
-  const speedLabel = `Download speed over the last 5 minutes, now ${rate(live.rate_bytes_per_second)}`
   return (
     <Surface variant="panel" as="section" className="dlr-strip" aria-label="Downloader status" data-state={paused ? 'paused' : idle ? 'idle' : 'running'}>
       {controls && <PauseControl client={client} paused={paused} />}
@@ -28,10 +26,7 @@ export function StatusStrip({ client, live, end }: { client: Downloader; live: D
         ) : idle ? (
           <span className="dlr-val" data-tone="faint">Idle</span>
         ) : (
-          <span className="dlr-val dlr-now">
-            <span>{rate(live.rate_bytes_per_second)}</span>
-            {usenet && <Sparkline values={usenet.rate_history} label={speedLabel} />}
-          </span>
+          <span className="dlr-val">{rate(live.rate_bytes_per_second)}</span>
         )}
       </div>
 
@@ -53,7 +48,12 @@ export function StatusStrip({ client, live, end }: { client: Downloader; live: D
         </div>
       )}
 
-      {end && <div className="dlr-end">{end}</div>}
+      {usenet && (
+        <div className="dlr-stat" data-tone={usenet.warnings.length > 0 ? 'warning' : undefined}>
+          <span className="dlr-cap">Warnings</span>
+          <span className="dlr-val" data-tone={usenet.warnings.length > 0 ? undefined : 'faint'}>{usenet.warnings.length > 0 ? count(usenet.warnings.length) : 'None'}</span>
+        </div>
+      )}
     </Surface>
   )
 }

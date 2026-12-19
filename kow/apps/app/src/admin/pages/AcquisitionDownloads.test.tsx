@@ -6,6 +6,7 @@ import { AuthProvider } from '@kow/shared'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
 import { acquisitionClient } from '../../testAcquisition'
+import type { HeldRelease } from '../api/queries/downloads'
 
 const T = '2026-01-01T00:00:00Z'
 
@@ -22,7 +23,7 @@ const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; indexerTest?: Record<string, unknown>; clientRefusal?: { code: string; message: string; details?: unknown } } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; requestsOnly?: boolean; indexer?: Record<string, unknown>; indexerTest?: Record<string, unknown>; held?: HeldRelease[]; clientRefusal?: { code: string; message: string; details?: unknown } } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true, secret_problem: null as string | null,
@@ -59,6 +60,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     client_error: null,
   }]
   if (extraQueue.length) queue = [...queue, ...(extraQueue as typeof queue)]
+  let held = opts.held ?? []
   let defaults: { library_id: string; profile_id: string }[] = []
   let serverDefaults: { profile_id: string | null; movies_library_id: string | null; shows_library_id: string | null } = { profile_id: 'p1', movies_library_id: null, shows_library_id: null }
   let config = [{
@@ -120,7 +122,12 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
         : { items: [{ ...grab('g1', 'Done.Release', 'imported', null), info_url: 'https://feed.example/details/g1' }], next_cursor: 'c2' }
       return json(200, page)
     }
-    if (path === '/api/v1/admin/download-queue') return json(200, { items: queue })
+    if (path === '/api/v1/admin/download-queue') return json(200, { items: queue, held })
+    if (path === '/api/v1/admin/held-releases/h1/grab' && method === 'POST') {
+      held = []
+      return json(201, grab('g7', 'Waiting.Release', 'grabbed', null))
+    }
+    if (path === '/api/v1/admin/held-releases/h1' && method === 'DELETE') { held = []; return new Response(null, { status: 204 }) }
     if (path === '/api/v1/admin/grabs/q2/import' && method === 'POST') return new Response(null, { status: 202 })
     if (/^\/api\/v1\/admin\/grabs\/[^/]+\/(pause|resume)$/.test(path) && method === 'POST') return new Response(null, { status: 204 })
     if (path === '/api/v1/admin/grabs/q1' && method === 'DELETE') { queue = []; return new Response(null, { status: 204 }) }
@@ -203,6 +210,40 @@ function renderPage(path: string) {
 
 const sent = (method: string, path: string) => server.calls.filter((c) => c.method === method && c.path === path)
 
+/** A film's release that waits for the delay. */
+const waiting: HeldRelease = {
+  id: 'h1', target: { kind: 'movie', library_id: 'l1', title: 'The Film', year: 2021, imdb_id: null, tmdb_id: null }, release_title: 'Waiting.Release', protocol: 'usenet', indexer_id: 'i1', indexer_name: 'Feed', size: 1_000_000_000,
+  quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], info_url: null, releases: 2,
+  due_at: new Date(Date.now() + 3 * 86_400_000).toISOString(), reason: 'delay', message: null, request_id: null, by_hand: false, created_at: T, updated_at: T,
+}
+const withWaiting = async () => {
+  server = fakeServer([], [], [], { held: [waiting] })
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  return within(await screen.findByRole('table', { name: 'Waiting releases' }))
+}
+
+test('a release that waits is under the queue, with until when and why, and can be downloaded at once', async () => {
+  const table = await withWaiting()
+  expect(table.getByText(/^Waiting until /)).toBeInTheDocument()
+  expect(table.getByTitle('For a better release · the best of 2 releases')).toBeInTheDocument()
+  fireEvent.click(table.getByRole('button', { name: 'Download Waiting.Release now' }))
+  await waitFor(() => expect(sent('POST', '/api/v1/admin/held-releases/h1/grab')).toHaveLength(1))
+  // The queue is read again: nothing waits, so the table goes.
+  await waitFor(() => expect(screen.queryByRole('table', { name: 'Waiting releases' })).toBeNull())
+})
+
+test.each([false, true])('a waiting release is removed after a question, with the blocklist as a choice (%s)', async (block) => {
+  const table = await withWaiting()
+  fireEvent.click(table.getByRole('button', { name: 'Remove Waiting.Release' }))
+  const dialog = within(await screen.findByRole('alertdialog', { name: 'Remove Waiting.Release?' }))
+  expect(sent('DELETE', '/api/v1/admin/held-releases/h1')).toEqual([])
+  if (block) fireEvent.click(dialog.getByRole('switch', { name: 'Add the release to the blocklist' }))
+  fireEvent.click(dialog.getByRole('button', { name: 'Remove' }))
+  await waitFor(() => expect(sent('DELETE', '/api/v1/admin/held-releases/h1').map((c) => c.url)).toEqual([`/api/v1/admin/held-releases/h1?blocklist=${block}`]))
+  await waitFor(() => expect(screen.queryByRole('table', { name: 'Waiting releases' })).toBeNull())
+})
+
 test('an indexer with an unreadable key shows a warning on its card and in its form', async () => {
   server = fakeServer([], [], [], { indexer: { secret_problem: 'secret_unreadable' } })
   vi.stubGlobal('fetch', server.fetcher)
@@ -262,6 +303,22 @@ test('shows a paused indexer, resumes it, and saves its limits', async () => {
   expect(sent('POST', '/api/v1/admin/indexers')[0]!.body).toMatchObject({
     query_limit: 50, grab_limit: 5, limit_period: 'hour', search_pages: 1, cache_minutes: 120, download_client_id: 'c1',
   })
+})
+
+test('the languages of MULTi releases are picked from a list, and a save keeps what the form does not show', async () => {
+  server = fakeServer([], [], [], { indexer: { tags: ['anime'], extra_query: 'attrs=poster', multi_languages: ['German'] } })
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/indexers')
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Feed' }))
+  const panel = within(await screen.findByRole('dialog', { name: 'Edit Feed' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Languages of MULTi releases: German' }))
+  fireEvent.click(await screen.findByRole('menuitemcheckbox', { name: 'Original' }))
+  expect(screen.getByRole('menuitemcheckbox', { name: 'German' })).toBeChecked()
+  // A click outside an open menu only closes it.
+  fireEvent.keyDown(document, { key: 'Escape' })
+  fireEvent.click(panel.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(sent('PUT', '/api/v1/admin/indexers/i1')).toHaveLength(1))
+  expect(sent('PUT', '/api/v1/admin/indexers/i1')[0]!.body).toMatchObject({ multi_languages: ['Original', 'German'], tags: ['anime'], extra_query: 'attrs=poster' })
 })
 
 test('shows a client and its queue; path mappings are not a list of their own', async () => {
@@ -618,10 +675,10 @@ describe('the Requests page', () => {
     expect(screen.queryByText('All caught up')).toBeNull()
   })
 
-  test('the request settings stay their own page, on its General tab', async () => {
+  test('the request settings are their own page, without tabs', async () => {
     renderPage('/requests/settings')
     expect(await settingRow('Requests need approval')).toBeTruthy()
-    expect(screen.getByRole('tab', { name: 'General' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.queryByRole('tab')).toBeNull()
     expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull()
   })
 })
@@ -636,7 +693,7 @@ const choose = async (row: HTMLElement, choice: string) => {
 }
 
 test('the request settings change approval, the defaults and a library default profile, each row with its stamp', async () => {
-  renderPage('/requests/settings/general')
+  renderPage('/requests/settings')
   const approval = within(await settingRow('Requests need approval')).getByRole('switch')
   expect(approval).toHaveAttribute('aria-checked', 'true')
   fireEvent.click(approval)
@@ -645,8 +702,8 @@ test('the request settings change approval, the defaults and a library default p
   await waitFor(() => expect(within(approval.closest('li')!).getByRole('switch')).toHaveAttribute('aria-checked', 'false'))
   expect(await within(approval.closest('li')!).findByText('Saved')).toBeTruthy()
 
-  const films = await settingRow('Library for films')
-  await waitFor(() => expect(within(films).getByRole('button', { name: 'Default library for films: None' })).not.toBeDisabled())
+  const films = await settingRow('Library for movies')
+  await waitFor(() => expect(within(films).getByRole('button', { name: 'Default library for movies: None' })).not.toBeDisabled())
   await choose(films, 'Films')
   await waitFor(() => expect(sent('PUT', '/api/v1/admin/acquisition-defaults')).toHaveLength(1))
   expect(sent('PUT', '/api/v1/admin/acquisition-defaults')[0]!.body).toEqual({ movies_library_id: 'l1' })
@@ -701,7 +758,7 @@ describe('download row helpers', () => {
     expect(episodeLabel(ep(3, [{ number: 12, absolute: 60, title: '' }]))).toEqual({ main: '3x12', absolute: 60 })
     expect(episodeLabel(ep(2, Array.from({ length: 10 }, (_, i) => ({ number: 10 - i, title: `E${10 - i}` }))))).toEqual({ main: '2x01–10', sub: '10 episodes' })
     expect(episodeLabel(ep(2, []))).toEqual({ main: 'Season 2' })
-    expect(episodeLabel({ kind: 'movie', library_id: 'l', title: 'Dune', year: null, ...ids })).toEqual({ main: 'Film' })
+    expect(episodeLabel({ kind: 'movie', library_id: 'l', title: 'Dune', year: null, ...ids })).toEqual({ main: 'Movie' })
     expect(episodeLabel(null)).toBeNull()
   })
 
@@ -856,7 +913,7 @@ test('the queue shows the title over the release name, and the episode', async (
   expect(within(row).getByText('The Long Night')).toBeTruthy()
   expect(within(row).getByText('Not in the client')).toHaveClass('tone-muted')
   const film = within(table).getByText('The Movie (2021)').closest('tr')!
-  expect(within(film).getByText('Film')).toBeTruthy()
+  expect(within(film).getByText('Movie')).toBeTruthy()
   expect(film.querySelector('td.dl-quality')).toBeEmptyDOMElement()
   // A download with no target shows its release name alone.
   const plain = within(table).getByText('Busy.Release').closest('td')!
@@ -950,7 +1007,7 @@ describe('a client that library files stream from', () => {
     fireEvent.click(again.getByRole('button', { name: 'Delete' }))
     const last = await ask('Delete News?')
     expect(last.getByText('It is the last client with a Usenet provider.')).toBeTruthy()
-    expect(last.getByText('2 episodes and 1 film stream from Usenet.')).toBeTruthy()
+    expect(last.getByText('2 episodes and 1 movie stream from Usenet.')).toBeTruthy()
     expect(last.getByText(/unavailable until a Usenet provider is back/)).toBeTruthy()
     fireEvent.click(last.getByRole('button', { name: 'Re-download' }))
     await waitFor(() => expect(urls('DELETE')).toEqual(['?dependents=redownload']))

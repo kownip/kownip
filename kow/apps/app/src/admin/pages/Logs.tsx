@@ -13,11 +13,12 @@ import {
   downloadText,
   useErrorToast, EmptyState, PageHeader
 } from '@kow/shared'
-import { EMPTY_FILTER, logFileHref, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/queries/logs'
+import { EMPTY_FILTER, LOG_PAGE_SIZES, logFileHref, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/queries/logs'
 import { usePatchSettings } from '../api/queries/settings'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { LineTabs, lineTabIds } from '../components/LineTabs'
-import { Pagination } from '../components/Pagination'
+import { PageSizeMenu } from '../components/PageSizeMenu'
+import { LeadPager, Pagination } from '../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
@@ -113,6 +114,7 @@ function LogStatusPanel() {
   )
 }
 
+type LogPageSize = (typeof LOG_PAGE_SIZES)[number]
 type ColumnId = 'time' | 'level' | 'message' | 'request' | 'priority' | 'target' | 'job'
 const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.logs)
 const DEFAULT_HIDDEN: ColumnId[] = ['priority', 'target', 'job']
@@ -134,12 +136,14 @@ function filterFrom(params: URLSearchParams): LogFilter {
 function LogView() {
   const [params, setParams] = useSearchParams()
   const filter = filterFrom(params)
-  const logs = useLogs(filter)
+  const [size, setSize] = useState<LogPageSize>(25)
+  const logs = useLogs(filter, size)
   const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
   const [open, setOpen] = useState<LogRow>()
   const [draft, setDraft] = useState({ q: filter.q, requestId: filter.requestId, job: filter.job })
   const ids = { q: useId(), requestId: useId(), job: useId() }
   const rows = logs.query.data?.items ?? []
+  const total = logs.query.data?.total ?? 0
 
   const set = (changes: Partial<Record<'level' | 'since' | 'q' | 'request_id' | 'job', string>>) => {
     const next = new URLSearchParams(params)
@@ -156,8 +160,8 @@ function LogView() {
   const filtered = Boolean(filter.level || filter.since || filter.q || filter.requestId || filter.job)
 
   const columns: DataTableColumn<LogRow, ColumnId>[] = [
-    { id: 'time', header: 'Time', defaultWidth: 224, cellClassName: 'time dim mono', cellTitle: (r) => r.time, render: (r) => rowTime(r.time) },
-    { id: 'level', header: 'Level', defaultWidth: 100, cellClassName: 'level', render: (r) => <span className={`pill${r.level === 'error' ? ' neg' : r.level === 'warn' ? ' warn' : ''}`}>{levelLabel(r.level)}</span> },
+    { id: 'time', header: 'Time', defaultWidth: 224, minWidth: 210, cellClassName: 'time dim mono', cellTitle: (r) => r.time, render: (r) => rowTime(r.time) },
+    { id: 'level', header: 'Level', defaultWidth: 100, minWidth: 92, cellClassName: 'level', render: (r) => <span className={`pill${r.level === 'error' ? ' neg' : r.level === 'warn' ? ' warn' : ''}`}>{levelLabel(r.level)}</span> },
     {
       id: 'message',
       header: 'Message',
@@ -201,7 +205,12 @@ function LogView() {
     <>
       <Toolbar
         label="Log actions"
-        lead={<span className="count">{logs.query.isPending ? '' : `${rows.length} ${rows.length === 1 ? 'row' : 'rows'} on this page${filtered ? ' · filtered' : ''}`}</span>}
+        lead={
+          <>
+            <span className="count">{logs.query.data ? `${total.toLocaleString()} ${total === 1 ? 'row' : 'rows'}${filtered ? ' · filtered' : ''}` : ''}</span>
+            {logs.pages > 1 && <LeadPager page={logs.page} pages={logs.pages} onPage={logs.go} />}
+          </>
+        }
       >
         <ToolGroup>
           <Menu
@@ -279,16 +288,12 @@ function LogView() {
             onRowOpen={(id) => setOpen(rows.find((r) => String(r.id) === id))}
             plainClickOpens
             loading={logs.query.isPending}
+            serverPage={logs.query.data?.page ?? 1}
           />
-          <Pagination
-            label="Log pages"
-            page={logs.pageNumber}
-            hasPrev={logs.hasNewer}
-            hasNext={logs.hasOlder}
-            busy={logs.query.isFetching}
-            onPrev={logs.newer}
-            onNext={logs.older}
-          />
+          <div className="pager-row">
+            <Pagination label="Log pages" page={logs.page} pages={logs.pages} busy={logs.query.isPlaceholderData} onPage={logs.go} />
+            <PageSizeMenu noun="Log rows" size={size} sizes={LOG_PAGE_SIZES} onChange={setSize} />
+          </div>
         </>
       )}
 

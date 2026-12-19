@@ -1,8 +1,9 @@
 // A section's pages at phone width: a selector under the title for its pages, and a gear on the title row for its
 // settings view. Both come from SECTION_PAGES; a wide screen keeps the title row's toggles and the tab strips. Both replace
 // the history entry, so Back (or a swipe back) leaves the section instead of stepping through its pages.
-import { SlidersIcon, Tabs, usePhoneLayout } from '@kow/shared'
+import { Tabs, usePhoneLayout } from '@kow/shared'
 import { SECTION_PAGES } from './navItems'
+import { SettingsButton } from './SettingsToggle'
 import { useLocation, useNavigate } from '../router'
 import './SectionNav.css'
 
@@ -17,12 +18,7 @@ export function SectionGear({ page }: { page: string }) {
   const settings = SECTION_PAGES[page]?.find((p) => p.settings)
   if (!phone || !settings) return null
   const open = isIn(pathname, settings.to)
-  return (
-    <button type="button" className="icon-btn section-gear" data-material="control" aria-label={settings.label} title={settings.label} aria-pressed={open}
-      onClick={() => navigate(open ? page : settings.to, { replace: true })}>
-      <SlidersIcon />
-    </button>
-  )
+  return <SettingsButton title={settings.label} open={open} onClick={() => navigate(open ? page : settings.to, { replace: true })} />
 }
 
 /** The selector of a section's pages under its title (phone only), when the section has more than one. The current page

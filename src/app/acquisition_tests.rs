@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use moss_acquisition::clients::model::{ClientSettings, IndexerSettings};
 use moss_acquisition::clients::store::Store as ClientStore;
+use moss_admin::settings::service::SERVER;
 use moss_platform::config::Source;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
@@ -96,7 +97,7 @@ async fn setting(app: &App) -> (String, Source, bool) {
 async fn set(app: &App, key: &str, value: &str) {
     let value = RawValue::from_string(json!(value).to_string()).expect("raw");
     app.settings
-        .patch(BTreeMap::from([(key.to_string(), value)]))
+        .patch(SERVER, BTreeMap::from([(key.to_string(), value)]))
         .await
         .unwrap_or_else(|e| panic!("patch {key}: {e}"));
 }
@@ -158,6 +159,19 @@ async fn an_upgrade_counts_a_client_that_does_not_read() {
     assert!(install.runs(None).await);
 }
 
+/// A lane without a kind of work would have no name on the Activity page.
+#[tokio::test]
+async fn every_registered_lane_has_a_kind_of_work() {
+    let install = Install::new();
+    let app = install.start(Some(true)).await;
+    assert_eq!(
+        app.tasks.unnamed_lanes(),
+        Vec::<String>::new(),
+        "add the lanes to LANE_WORK in crates/jobs/src/tasks/lanes.rs"
+    );
+    app.close().await.expect("close");
+}
+
 /// Off, the timers are the ones of a media server and no acquisition job can
 /// start.
 #[tokio::test]
@@ -182,6 +196,7 @@ async fn off_starts_no_acquisition_timers_or_jobs() {
     assert_eq!(
         gone,
         [
+            "downloads.held",
             "downloads.refresh",
             "requests.sweep",
             "usenet.health",

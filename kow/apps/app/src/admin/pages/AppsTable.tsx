@@ -12,9 +12,9 @@ type AppColumnInfo = Omit<AppColumn, 'render' | 'sortValue'>
 
 export const APP_COLUMNS: readonly AppColumnInfo[] = [
   { id: 'name', header: 'Name', hideable: false, label: false, cellClassName: 'name', minWidth: 160 },
-  { id: 'client_id', header: 'Client ID', defaultWidth: 300, cellClassName: 'cid' },
-  { id: 'type', header: 'Type', defaultWidth: 120, cellClassName: 'kind' },
-  { id: 'created', header: 'Created', numeric: true, defaultWidth: 124, cellClassName: 'created dim' },
+  { id: 'client_id', header: 'Client ID', defaultWidth: 300, minWidth: 160, cellClassName: 'cid' },
+  { id: 'type', header: 'Type', defaultWidth: 120, minWidth: 100, cellClassName: 'kind' },
+  { id: 'created', header: 'Created', numeric: true, defaultWidth: 124, minWidth: 108, cellClassName: 'created dim' },
   {
     id: 'act',
     header: 'Actions',

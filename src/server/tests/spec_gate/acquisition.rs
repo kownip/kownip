@@ -481,5 +481,93 @@ pub(super) async fn grabs() -> Report {
         .await;
     assert_eq!(gone.json["deleted"], json!([added.id]), "{}", gone.json);
     g.send(post(bulk).json(json!({"ids": []})), 400).await;
+    delays_and_held(&s).await;
     s.w.g.report()
+}
+
+/// A hold of `title_id` with the release `guid` of the fake indexer. It waits
+/// for its next try, so the job leaves it alone.
+async fn hold(s: &Shop, id: &str, title_id: &str, item: &str, guid: &str) {
+    let now = Timestamp::now().0;
+    let target = json!({"kind": "episode", "library_id": s.w.shows, "title": "Breaking Bad",
+        "year": 2008, "tmdb_id": 1396, "tvdb_id": 81189, "imdb_id": "tt0903747", "title_id": title_id,
+        "season": 1, "episodes": [{"number": 3, "id": item, "title": "Third", "absolute": 3}]});
+    let release = moss_download::indexer::IndexerRelease {
+        title: "Breaking.Bad.S01E03.1080p.WEB-DL.H.264-GRP".into(),
+        guid: guid.into(),
+        download_url: Some(format!("{}/get/{guid}", s.market.url())),
+        size: Some(4_294_967_296),
+        ..Default::default()
+    };
+    let releases = json!([{"indexer_id": s.indexer, "indexer_name": "Feed", "protocol": "usenet",
+        "found_at": now, "quality": "webdl-1080p", "languages": ["English"],
+        "custom_formats": [{"name": "x264", "score": 5}], "release": release}]);
+    let db = &s.w.g.env.app.db;
+    db.query(
+        "INSERT INTO held_releases (id, wanted_key, title_kind, title_id, item_ids, by_hand, \
+         monitored, target, releases, due_at, reason, attempts, message, created_at, updated_at) \
+         VALUES (?, ?, 'series', ?, ?, FALSE, FALSE, ?, ?, ?, 'retry', 1, 'no client', ?, ?)",
+    )
+    .bind(id)
+    .bind(format!("series:{title_id}:episodes:{item}"))
+    .bind(title_id)
+    .bind(json!([item]).to_string())
+    .bind(target.to_string())
+    .bind(releases.to_string())
+    .bind(now + 3_600_000)
+    .bind(now)
+    .bind(now)
+    .execute(db)
+    .await
+    .expect("a hold");
+}
+
+/// The delay profile, and the releases that wait.
+async fn delays_and_held(s: &Shop) {
+    let (w, g) = (&s.w, &s.w.g);
+    g.send(get("/api/v1/admin/delay-profiles"), 200).await;
+    let profile = put("/api/v1/admin/delay-profiles/{id}");
+    let body = json!({"enable_usenet": true, "enable_torrent": true, "preferred_protocol": "usenet",
+        "usenet_delay": 0, "torrent_delay": 60, "bypass_if_highest_quality": true,
+        "bypass_if_above_score": false, "minimum_score": 0});
+    g.send(profile.clone().p("id", "default").json(body.clone()), 200)
+        .await;
+    g.send(profile.clone().p("id", "other").json(body.clone()), 404)
+        .await;
+    g.send(
+        profile
+            .p("id", "default")
+            .json(without(body, "usenet_delay")),
+        400,
+    )
+    .await;
+
+    // The guide's third episode has no file.
+    let episodes = g
+        .send(get("/api/v1/series/{id}/episodes").p("id", &w.series), 200)
+        .await;
+    let missing = episodes.json["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|e| e["number"] == 3))
+        .and_then(|e| e["id"].as_str())
+        .expect("an episode without a file")
+        .to_string();
+    hold(s, "h1", &w.series, &missing, "third").await;
+    hold(s, "h2", "gone", "gone", "third-again").await;
+    hold(s, "h3", "gone", "gone-too", "third-too").await;
+    let queue = g.send(get("/api/v1/admin/download-queue"), 200).await;
+    assert_eq!(
+        queue.json["held"].as_array().map(Vec::len),
+        Some(3),
+        "{}",
+        queue.json
+    );
+    let now = post("/api/v1/admin/held-releases/{id}/grab");
+    g.send(now.clone().p("id", "h1"), 201).await;
+    g.send(now.clone().p("id", "h2"), 409).await;
+    g.send(now.p("id", "h1"), 404).await;
+    let remove = delete("/api/v1/admin/held-releases/{id}").p("id", "h3");
+    g.send(remove.clone().q("blocklist=later"), 400).await;
+    g.send(remove.clone(), 204).await;
+    g.send(remove, 404).await;
 }

@@ -1,4 +1,5 @@
 use super::*;
+use crate::ways_in::Ways;
 use moss_platform::db::dbtest::open_test_db;
 
 fn provider(id: &str, label: &str, issuer: &str) -> Provider {
@@ -72,14 +73,14 @@ async fn delete_refuses_dependents_unless_told_and_removes_links() {
         .execute(&db)
         .await
         .unwrap();
-    assert_eq!(store.dependents("p1").await.unwrap(), 1);
+    assert_eq!(store.dependents("p1", &Open::default()).await.unwrap(), 1);
     // A link of a turned-off provider is no other way in.
     db.query("UPDATE signin_providers SET enabled = ? WHERE id = 'p2'")
         .bind(false)
         .execute(&db)
         .await
         .unwrap();
-    assert_eq!(store.dependents("p1").await.unwrap(), 2);
+    assert_eq!(store.dependents("p1", &Open::default()).await.unwrap(), 2);
     db.query("UPDATE signin_providers SET enabled = ? WHERE id = 'p2'")
         .bind(true)
         .execute(&db)
@@ -103,11 +104,17 @@ async fn delete_refuses_dependents_unless_told_and_removes_links() {
         .await
         .unwrap();
     }
+    let ways = Ways::default();
     assert!(matches!(
-        store.delete("p1", false, Timestamp(7)).await,
+        store
+            .delete("p1", false, Timestamp(7), &ways.hold().await, "root")
+            .await,
         Err(Error::HasDependents(1))
     ));
-    let ended = store.delete("p1", true, Timestamp(7)).await.unwrap();
+    let ended = store
+        .delete("p1", true, Timestamp(7), &ways.hold().await, "root")
+        .await
+        .unwrap();
     assert_eq!(
         ended.sessions,
         ["s1"],
@@ -139,7 +146,9 @@ async fn delete_refuses_dependents_unless_told_and_removes_links() {
     }
     assert_eq!(store.links_of("u3").await.unwrap().len(), 1);
     assert!(matches!(
-        store.delete("p1", true, Timestamp(8)).await,
+        store
+            .delete("p1", true, Timestamp(8), &ways.hold().await, "root")
+            .await,
         Err(Error::NotFound)
     ));
 }
@@ -184,7 +193,11 @@ async fn delete_waits_for_a_held_user_row() {
         .unwrap();
     let delete = tokio::spawn({
         let store = Store::new(db.db().clone());
-        async move { store.delete("p1", false, Timestamp(7)).await }
+        async move {
+            let ways = Ways::default();
+            let held = ways.hold().await;
+            store.delete("p1", false, Timestamp(7), &held, "root").await
+        }
     });
     // Wait until the delete is blocked on the row lock.
     loop {

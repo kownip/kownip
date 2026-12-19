@@ -28,6 +28,9 @@
 //!   a client (see [`grabs`]).
 //! - `GET`, `DELETE /api/v1/admin/grabs/{id}`, `POST .../pause`, `POST .../resume`,
 //!   `GET /api/v1/admin/download-queue` (see `queue.rs`).
+//! - `GET /api/v1/admin/delay-profiles`, `PUT .../delay-profiles/{id}` (see
+//!   `delays.rs`); `POST /api/v1/admin/held-releases/{id}/grab`, `DELETE
+//!   /api/v1/admin/held-releases/{id}` (see `held.rs`).
 //! - `GET /api/v1/admin/blocklist`, `DELETE /api/v1/admin/blocklist/{id}`,
 //!   `POST /api/v1/admin/blocklist/delete`.
 //! - `POST /api/v1/admin/release-searches`: search every enabled indexer and
@@ -38,8 +41,10 @@
 //! the indexer or client fails; only a bad request body is a 4xx.
 
 mod blocked;
+mod delays;
 mod downloader;
 mod grabs;
+mod held;
 mod queue;
 mod searches;
 
@@ -340,6 +345,9 @@ pub struct Handler {
     grabber: moss_acquisition::grab::Grabber,
     grab_store: moss_acquisition::grab::GrabStore,
     blocklist: moss_acquisition::blocklist::Blocklist,
+    delays: moss_acquisition::delays::DelayStore,
+    rules: moss_acquisition::live_rules::LiveRules,
+    holds: Option<moss_acquisition::holds::Holds>,
     indexer_http: indexer::Outbound,
     client_http: reqwest::Client,
     scheduler: Option<Arc<moss_jobs::tasks::Scheduler>>,
@@ -397,6 +405,9 @@ impl Handler {
             grabber: moss_acquisition::grab::Grabber::new(store.clone(), grab_store.clone(), waker),
             grab_store,
             blocklist: moss_acquisition::blocklist::Blocklist::new(store.db()),
+            delays: moss_acquisition::delays::DelayStore::new(store.db()),
+            rules: moss_acquisition::live_rules::LiveRules::default(),
+            holds: None,
             searcher: moss_acquisition::search::Searcher::new(
                 store.clone(),
                 quality,
@@ -441,6 +452,20 @@ impl Handler {
     /// their grab).
     pub fn with_events(mut self, events: Arc<dyn moss_acquisition::poll::GrabEvents>) -> Handler {
         self.events = Some(events);
+        self
+    }
+
+    /// Judges releases with the limits in `rules`, and looks at the held
+    /// releases again through it after a change of the delay profile.
+    pub fn with_rules(mut self, rules: moss_acquisition::live_rules::LiveRules) -> Handler {
+        self.searcher = self.searcher.with_rules(rules.clone());
+        self.rules = rules;
+        self
+    }
+
+    /// Shows and acts on the releases that wait in `holds`.
+    pub fn with_holds(mut self, holds: moss_acquisition::holds::Holds) -> Handler {
+        self.holds = Some(holds);
         self
     }
 
@@ -567,6 +592,26 @@ impl Handler {
                 "GET /api/v1/admin/download-queue",
                 Level::Admin,
                 queue::queue,
+            )
+            .add(
+                "POST /api/v1/admin/held-releases/{id}/grab",
+                Level::Admin,
+                held::grab_held,
+            )
+            .add(
+                "DELETE /api/v1/admin/held-releases/{id}",
+                Level::Admin,
+                held::delete_held,
+            )
+            .add(
+                "GET /api/v1/admin/delay-profiles",
+                Level::Admin,
+                delays::list_delay_profiles,
+            )
+            .add(
+                "PUT /api/v1/admin/delay-profiles/{id}",
+                Level::Admin,
+                delays::put_delay_profile,
             )
             .add(
                 "GET /api/v1/admin/acquisition-defaults",

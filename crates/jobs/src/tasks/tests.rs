@@ -118,3 +118,95 @@ fn live_log_stream_scrubs_secrets() {
     let attrs = event.line.attrs.expect("attrs").to_string();
     assert!(!attrs.contains("s3cr3t"), "{attrs}");
 }
+
+// --- the kinds of work and the finished tasks of the queue view -----------
+
+/// A lane with a size and no row in [`LANE_WORK`] would have no name on the
+/// Activity page.
+#[test]
+fn every_sized_lane_has_a_kind_of_work() {
+    for lane in LaneSizes::default().resolve(8).into_keys() {
+        assert!(
+            lane == LANE_WORKERS || Work::of_lane(&lane).is_some(),
+            "{lane}: add it to LANE_WORK"
+        );
+    }
+    let names: std::collections::BTreeSet<&str> = Work::ALL.iter().map(|w| w.name()).collect();
+    assert_eq!(names.len(), Work::ALL.len(), "two kinds share a name");
+}
+
+#[test]
+fn a_task_belongs_to_the_kind_of_its_most_specific_lane() {
+    let of =
+        |lanes: &[&str]| Work::of_lanes(&lanes.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+    assert_eq!(of(&[LANE_WORKERS, LANE_DISK]), Work::Files);
+    assert_eq!(of(&[LANE_WORKERS, LANE_DISK, LANE_SEGMENTS]), Work::Intros);
+    assert_eq!(of(&[LANE_WORKERS, LANE_TMDB_DETAILS]), Work::Details);
+    assert_eq!(of(&["kind:tasks.prune"]), Work::Other);
+}
+
+#[tokio::test]
+async fn finished_tasks_are_counted_by_hour_and_job_kind() {
+    const HOUR: i64 = 3_600_000;
+    let f = Fixture::new().await;
+    let now = f.store.now().0;
+    let hour = now - now % HOUR;
+    let ended =
+        |key: &str, kind: &str, created: i64, finished: Option<i64>, done: i64, failed: i64| {
+            let (db, key, kind) = (f.db.clone(), key.to_string(), kind.to_string());
+            async move {
+                db.query(
+                    "INSERT INTO jobs (id, kind, key, priority, state, tasks_total, tasks_done, \
+                 tasks_failed, created_at, finished_at) VALUES (?, ?, ?, 2, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(key.as_str())
+                .bind(kind.as_str())
+                .bind(key.as_str())
+                .bind(if finished.is_some() {
+                    "completed"
+                } else {
+                    "running"
+                })
+                .bind(done + failed)
+                .bind(done)
+                .bind(failed)
+                .bind(created)
+                .bind(finished)
+                .execute(&db)
+                .await
+                .expect("insert job");
+            }
+        };
+    ended("a", "scan", hour, Some(now), 10, 1).await;
+    ended("b", "scan", hour - 5 * HOUR, Some(hour), 5, 0).await;
+    ended("c", "metadata", hour - HOUR, Some(hour - 1), 3, 0).await;
+    // The first hour of the 24 counts whole, the hour before it does not.
+    ended("d", "scan", hour - 24 * HOUR, Some(hour - 23 * HOUR), 7, 2).await;
+    ended(
+        "e",
+        "scan",
+        hour - 24 * HOUR,
+        Some(hour - 23 * HOUR - 1),
+        90,
+        0,
+    )
+    .await;
+    // A job that still runs has no hour.
+    ended("f", "scan", hour, None, 40, 0).await;
+
+    let got = f.store.finished_tasks(24).await.expect("finished tasks");
+    let row = |at: i64, kind: &str, done: i64, failed: i64| FinishedTasks {
+        hour: Timestamp(at),
+        job_kind: kind.to_string(),
+        done,
+        failed,
+    };
+    assert_eq!(
+        got,
+        [
+            row(hour - 23 * HOUR, "scan", 7, 2),
+            row(hour - HOUR, "metadata", 3, 0),
+            row(hour, "scan", 15, 1),
+        ]
+    );
+}

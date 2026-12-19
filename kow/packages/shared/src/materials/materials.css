@@ -10,6 +10,7 @@
      the side rail and tab capsules) stay with their component, as MATERIALS.md says.
    - content (panel, tile): the hairline is an inset ring instead of a border (a border would take
      2px of layout), and the lit top edge is the ::before hairline that fades toward the corners.
+   - data: the same inset ring, and no lit edge.
    - pending: dashed, no edge, no shadow. well: no line at all.
    Fallbacks for a browser without backdrop-filter and for reduced transparency live here once. */
 
@@ -141,6 +142,15 @@
   height: 1px;
   background: linear-gradient(90deg, transparent, var(--mat-tile-edge) 14%, var(--mat-tile-edge) 86%, transparent);
   pointer-events: none;
+}
+
+/* data: the card behind figures and charts. A nearly opaque fill and one hairline; no lit edge, and no sheen below. */
+[data-material="data"] {
+  border-radius: var(--mat-data-radius);
+  background: var(--mat-all-live, var(--mat-data-fill)) var(--mat-all-solid, var(--mat-data-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-data-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-data-blur)) var(--mat-all-solid, none);
+  box-shadow: inset 0 0 0 1px var(--mat-data-line);
 }
 
 /* pending: "not available yet". Dashed, transparent and deliberately unlit. */

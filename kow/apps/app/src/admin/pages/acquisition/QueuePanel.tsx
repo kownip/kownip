@@ -5,6 +5,7 @@ import { useDownloaderIds } from '../../api/queries/downloader'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
 import { PageSizeMenu, rowsPerPage, usePageSize } from '../../components/PageSizeMenu'
+import { HeldReleases } from './HeldReleases'
 import { QUEUE_TABLE } from './tables'
 import { useQueueRemove } from './useQueueRemove'
 import { bytes, episodeLabel, episodeSort, queueSummary, statusWord, targetTitle } from './queueModel'
@@ -55,6 +56,7 @@ export function QueuePanel() {
           <DataTable className="dl-table dt-flat" rows={items} columns={columns} rowKey={(e) => e.id} label="Queue" prefs={prefs} fit pageSize={rowsPerPage(size)} pagerExtra={<PageSizeMenu noun="Downloads" size={size} onChange={setSize} />} loading={queueQ.isPending} />
         </>
       )}
+      <HeldReleases items={queueQ.data?.held ?? []} />
       {removal.dialog}
     </>
   )

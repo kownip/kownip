@@ -22,6 +22,15 @@ function jumpCapsule(bar: HTMLElement, link: HTMLElement) {
   pill.style.transition = ''
 }
 
+/** The innermost current link: a page in a destination's own list, not the destination itself, which keeps only its colour.
+    A tab hidden on the phone keeps its aria-current but has no box, and a link in a folded list (the side rail's own, or a
+    fold inside it) is hidden even while it keeps one: then it is the first current link that shows. */
+function currentLink(bar: HTMLElement): HTMLElement | undefined {
+  const visible = Array.from(bar.querySelectorAll<HTMLElement>('a[aria-current="page"]'))
+    .filter((el) => el.offsetWidth > 0 && !el.closest('.side-rail-sub[data-folded], .kow-collapse:not([data-open])'))
+  return visible.find((el) => el.closest('.side-rail-sub')) ?? visible[0]
+}
+
 /** What the side rail looked like on the page before. Some pages mount their own Shell, so a move between them rebuilds
     the side rail; remembering this lets the new one start where the old one was and then glide (capsule) or unfold
     (a sub-list) to where it should be, instead of appearing there. */
@@ -295,14 +304,7 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
     if (!bar) return
     const placeCapsule = () => {
       if (bar.hasAttribute('data-scrub')) return // the lens is being dragged: it rests on the page when it is let go
-      // A tab hidden on the phone keeps its aria-current but has no box, so take the first visible one.
-      // The capsule rests on the innermost current link: a page in a destination's own list, not the destination itself,
-      // which keeps only its colour. Links in a list come after their destination, so the last one wins.
-      // A link in a folded list (the side rail's own, or a fold inside it) is hidden even while it keeps a box, so the
-      // capsule goes back to its destination.
-      const visible = Array.from(bar.querySelectorAll<HTMLElement>('a[aria-current="page"]'))
-        .filter((el) => el.offsetWidth > 0 && !el.closest('.side-rail-sub[data-folded], .kow-collapse:not([data-open])'))
-      const current = visible.find((el) => el.closest('.side-rail-sub')) ?? visible[0]
+      const current = currentLink(bar)
       if (current) bar.toggleAttribute('data-sub', !!current.closest('.side-rail-sub'))
       // A list that draws its own capsule (marked data-own-capsule, as the library tree is) shows the selection itself.
       if (!current || current.closest('[data-own-capsule]')) {
@@ -342,6 +344,11 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
       scrollTimer = window.setTimeout(() => bar.removeAttribute('data-scrolling'), 120)
     }
     list?.addEventListener('scroll', onListScroll, { passive: true })
+    // In a low window the list scrolls: a new page brings its link into view, at once and again when its list is unfolded.
+    const reveal = () => {
+      if (list && list.scrollHeight > list.clientHeight) currentLink(bar)?.scrollIntoView?.({ behavior: scrollBehavior(), block: 'nearest' })
+    }
+    const revealing = requestAnimationFrame(reveal)
     // Layout can change without a route change or a window resize: web fonts arriving, tabs being
     // shown or hidden, the browser's own toolbar. Watch the bar and its tabs so the capsule follows.
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(placeCapsule)
@@ -368,6 +375,7 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
       if (event.type === 'transitionrun') bar.setAttribute('data-folding', '')
       else bar.removeAttribute('data-folding')
       placeCapsule()
+      if (event.type === 'transitionend') reveal()
     }
     bar.addEventListener('transitionrun', folding)
     bar.addEventListener('transitionend', folding)
@@ -375,6 +383,7 @@ export function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pi
     void document.fonts?.ready.then(placeCapsule)
     return () => {
       window.removeEventListener('resize', placeCapsule)
+      cancelAnimationFrame(revealing)
       list?.removeEventListener('scroll', onListScroll)
       window.clearTimeout(scrollTimer)
       bar.removeAttribute('data-scrolling')

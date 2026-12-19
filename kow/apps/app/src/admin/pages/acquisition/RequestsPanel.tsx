@@ -37,21 +37,23 @@ export function RequestsPanel({ states, label }: { states: readonly RequestState
   const libraryName = (id: string) => librariesQ.data?.items.find((l) => l.id === id)?.name ?? ''
 
   const columns: DataTableColumn<TitleRequest, RequestColumn>[] = [
-    { id: 'what', header: 'Title', render: (r) => <RequestTitleLink r={r} className="acq-title-link" text={requestTitle(r)} />, sortValue: requestTitle, defaultWidth: 320 },
-    { id: 'by', header: 'Requested by', render: (r) => r.requested_by ?? '', sortValue: (r) => r.requested_by ?? '' },
-    { id: 'library', header: 'Library', render: (r) => libraryName(r.library_id), sortValue: (r) => libraryName(r.library_id) },
+    { id: 'what', header: 'Title', render: (r) => <RequestTitleLink r={r} className="acq-title-link" text={requestTitle(r)} />, sortValue: requestTitle, minWidth: 200 },
+    { id: 'by', header: 'Requested by', defaultWidth: 150, minWidth: 110, render: (r) => r.requested_by ?? '', sortValue: (r) => r.requested_by ?? '' },
+    { id: 'library', header: 'Library', defaultWidth: 160, minWidth: 110, render: (r) => libraryName(r.library_id), sortValue: (r) => libraryName(r.library_id) },
     ...(waiting
       ? []
       : [
-          { id: 'state', header: 'State', render: (r: TitleRequest) => <RequestStatePill r={r} />, sortValue: requestLabel },
-          { id: 'episodes', header: 'Episodes', render: (r: TitleRequest) => episodesLine(r), sortValue: (r: TitleRequest) => r.episodes_total ?? -1 },
-          { id: 'reason', header: 'Last result', render: (r: TitleRequest) => r.reason ?? '', defaultWidth: 280 },
+          { id: 'state', header: 'State', defaultWidth: 150, minWidth: 120, render: (r: TitleRequest) => <RequestStatePill r={r} />, sortValue: requestLabel },
+          { id: 'episodes', header: 'Episodes', defaultWidth: 130, minWidth: 100, render: (r: TitleRequest) => episodesLine(r), sortValue: (r: TitleRequest) => r.episodes_total ?? -1 },
+          { id: 'reason', header: 'Last result', render: (r: TitleRequest) => r.reason ?? '', defaultWidth: 280, minWidth: 140 },
         ] satisfies DataTableColumn<TitleRequest, RequestColumn>[]),
-    { id: 'when', header: 'Asked', render: (r) => when(r.created_at), sortValue: (r) => r.created_at },
+    { id: 'when', header: 'Asked', defaultWidth: 130, minWidth: 110, render: (r) => when(r.created_at), sortValue: (r) => r.created_at },
     {
       id: 'actions',
       header: 'Actions',
       headerHidden: true,
+      defaultWidth: 260,
+      resizable: false,
       render: (r) => (
         <span className="acq-row-actions">
           {r.state === 'pending' && <button type="button" className="btn text" onClick={() => actions.approve(r)}>Approve</button>}

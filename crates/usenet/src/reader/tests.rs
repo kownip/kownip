@@ -38,11 +38,14 @@ fn budget() -> Budget {
     Budget::new(64 << 20)
 }
 
-/// Playback with up to `window` segments in flight.
+/// Playback with up to `window` segments in flight. It does not hedge: these tests count
+/// requests, and on a slow machine a hedge comes due on the real clock. The hedge has tests
+/// of its own, on a paused clock ([`hedging`]).
 fn playback(window: usize) -> ReaderOpts {
     ReaderOpts {
         max_ahead: window,
         initial_ahead: 8.min(window),
+        hedge: false,
         ..ReaderOpts::playback()
     }
 }
@@ -364,7 +367,7 @@ async fn a_reader_that_let_go_of_its_read_ahead_reads_on_from_where_it_stood() {
 #[tokio::test]
 async fn playback_read_ahead_grows_with_what_the_reader_read() {
     const READ: usize = 10;
-    let opts = ReaderOpts::playback();
+    let opts = playback(64);
     let corpus = Corpus::generate(17, 4 * opts.max_ahead, ARTICLE_SIZE);
     let server = LoopbackServer::start(corpus.articles.clone())
         .await
@@ -448,6 +451,14 @@ async fn a_fetch_the_provider_is_sending_outlives_a_seek_away() {
         released.push(release);
     }
     read_article(&mut parse, &corpus.data, ARTICLES - 1).await;
+    // The seek freed the room of the head. The next article of the old read-ahead does not
+    // take it: its request would go before the one of the seek, on the only idle connection.
+    let asked = requests(&server, &corpus.articles);
+    assert_eq!(
+        asked[SENT.end..ARTICLES - 1],
+        [0; ARTICLES - 1 - SENT.end],
+        "asked for after the seek away: {asked:?}"
+    );
     for release in released {
         release.send(()).unwrap();
     }
@@ -576,8 +587,9 @@ async fn a_reader_left_behind_asks_for_no_more_and_holds_no_room() {
 }
 
 /// A reader that leaves gives up the fetches whose request is not sent yet, and only those.
-/// One handed to a connection at that very moment, and one answered whose body is not in
-/// the cache yet, go on: the next reader would ask for them again.
+/// One on a connection, and one answered whose body is not in the cache yet, go on: the next
+/// reader would ask for them again. One that could be sent at the moment the reader leaves
+/// is not sent any more.
 #[tokio::test]
 async fn a_fetch_is_given_up_only_before_its_request_is_sent() {
     use super::{unless_left, Stage, Step};
@@ -601,10 +613,9 @@ async fn a_fetch_is_given_up_only_before_its_request_is_sent() {
             Ok(())
         };
         let mut task = std::pin::pin!(unless_left(fetch, &left, &rx));
-        assert!(futures_util::poll!(&mut task).is_pending());
-        // Both before its task runs again.
-        left.notify_one();
         moves.notify_one();
+        assert!(futures_util::poll!(&mut task).is_pending());
+        left.notify_one();
         assert_eq!(
             futures_util::poll!(&mut task).is_ready(),
             given_up,
@@ -658,8 +669,8 @@ async fn the_remux_stepping_back_asks_for_no_article_again() {
     let (client, layout) = setup(&corpus, &[&server]);
     let cache = Arc::new(Cache::new((ARTICLES * ARTICLE) as u64));
     let (arrived, release) = server.hold_article(&corpus.articles[HELD].message_id);
-    let mut remux = SegmentReader::new(client, layout, ReaderOpts::playback(), budget())
-        .with_cache(Arc::clone(&cache));
+    let mut remux =
+        SegmentReader::new(client, layout, playback(64), budget()).with_cache(Arc::clone(&cache));
     let read = |at: u64, len: usize| {
         let at = usize::try_from(at).unwrap();
         corpus.data[at..at + len].to_vec()
@@ -693,7 +704,7 @@ async fn the_remux_stepping_back_keeps_its_read_ahead() {
     const SEGMENT: usize = 20;
     const BACK: usize = 6;
     const SEGMENTS: usize = 6;
-    let opts = ReaderOpts::playback();
+    let opts = playback(64);
     let read = SEGMENTS * SEGMENT + BACK;
     let corpus = Corpus::generate(1031, read + 2 * opts.max_ahead, ARTICLE_SIZE);
     for cached in [true, false] {
@@ -899,7 +910,10 @@ fn hedging(
     SegmentReader::new(
         Arc::clone(client),
         Arc::clone(layout),
-        playback(window),
+        ReaderOpts {
+            hedge: true,
+            ..playback(window)
+        },
         budget,
     )
     .with_cache(Arc::clone(cache))

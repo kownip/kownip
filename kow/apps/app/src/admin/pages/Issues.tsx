@@ -17,7 +17,8 @@ import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Toolbar, ToolGroup } from '../components/Toolbar'
-import { REQUESTS_PATH } from '../components/navItems'
+import { REQUESTS_PATH, REQUESTS_SETTINGS } from '../components/navItems'
+import { SettingsToggle } from '../components/SettingsToggle'
 import { SectionGear, SectionNav } from '../components/SectionNav'
 import { IssueDrawer } from './IssueDrawer'
 import { when } from './librariesModel'
@@ -71,7 +72,7 @@ export function Issues() {
     )
 
   const columns: Column[] = [
-    { id: 'status', header: 'Status', defaultWidth: 112, sortValue: (i) => i.status, render: (i) => <StatusPill status={i.status} /> },
+    { id: 'status', header: 'Status', defaultWidth: 112, minWidth: 104, sortValue: (i) => i.status, render: (i) => <StatusPill status={i.status} /> },
     {
       id: 'title',
       header: 'Error',
@@ -87,11 +88,12 @@ export function Issues() {
         </>
       ),
     },
-    { id: 'reporter', header: 'Sent by', defaultWidth: 160, sortValue: (i) => i.reporter_name.toLowerCase(), render: (i) => i.reporter_name },
+    { id: 'reporter', header: 'Sent by', defaultWidth: 160, minWidth: 110, sortValue: (i) => i.reporter_name.toLowerCase(), render: (i) => i.reporter_name },
     {
       id: 'time',
       header: 'Sent',
       defaultWidth: 160,
+      minWidth: 130,
       cellClassName: 'dim',
       sortValue: (i) => i.created_at,
       cellTitle: (i) => new Date(i.created_at).toLocaleString(),
@@ -144,6 +146,7 @@ export function Issues() {
     <div className="list-page page-head issues-page">
       <div className="kow-page-title">
         <h1>Issues</h1>
+        {acquisition && <SettingsToggle open={false} page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} title="Requests settings" />}
         {acquisition && <SectionGear page={REQUESTS_PATH} />}
       </div>
       {acquisition && <SectionNav page={REQUESTS_PATH} />}

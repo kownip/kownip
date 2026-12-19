@@ -444,6 +444,149 @@ fn nt(kind: &str, key: &str) -> NewTask {
 // scheduler_test.go
 // =====================================================================
 
+/// A governor that closes the segments lane for the quiet hours and the urgent
+/// one for a transcode, until `open`.
+#[derive(Default)]
+struct Closed {
+    open: std::sync::atomic::AtomicBool,
+}
+
+const QUIET_AT: Timestamp = Timestamp(1_700_000_000_000 + 3_600_000);
+
+impl Governor for Closed {
+    fn capacity(&self, lane: &str, configured: i64) -> i64 {
+        self.hold(lane).map_or(configured, |_| 0)
+    }
+
+    fn hold(&self, lane: &str) -> Option<Hold> {
+        if self.open.load(std::sync::atomic::Ordering::SeqCst) {
+            return None;
+        }
+        match lane {
+            LANE_SEGMENTS => Some(Hold {
+                reason: HoldReason::QuietHours,
+                until: Some(QUIET_AT),
+            }),
+            LANE_SEGMENTS_NOW => Some(Hold {
+                reason: HoldReason::Transcoding,
+                until: None,
+            }),
+            _ => None,
+        }
+    }
+}
+
+fn work(q: &QueueStat, work: Work) -> WorkStat {
+    let found = q.work.iter().find(|w| w.work == work);
+    found.expect("every kind of work is listed").clone()
+}
+
+fn lane(q: &QueueStat, name: &str) -> LaneStat {
+    let found = q.lanes.iter().find(|lane| lane.name == name);
+    found.expect("every sized lane is listed").clone()
+}
+
+#[tokio::test]
+async fn an_idle_queue_lists_every_kind_of_work() {
+    let h = Harness::new(LaneSizes::default(), Vec::new()).await;
+    let q = h.scheduler.queue();
+    assert_eq!(
+        q.work.iter().map(|w| w.work).collect::<Vec<_>>(),
+        Work::ALL.to_vec()
+    );
+    assert!(q
+        .work
+        .iter()
+        .all(|w| (w.running, w.waiting, w.held, w.hold) == (0, 0, 0, None)));
+    assert_eq!(work(&q, Work::Details).limit, Some(2), "two lanes of one");
+    assert_eq!(
+        work(&q, Work::Other).limit,
+        None,
+        "only the workers limit it"
+    );
+    assert!(q.next.is_empty() && q.pending.is_empty() && q.running == 0);
+}
+
+#[tokio::test]
+async fn the_queue_says_what_waits_what_is_on_hold_and_what_starts_next() {
+    let gate = Gate::new();
+    let mut walk = owned_kind("walk", gate.handler());
+    walk.lanes = vec![LANE_DISK.to_string()];
+    let mut read = owned_kind("read", gate.handler());
+    read.lanes = vec![LANE_DISK.to_string(), LANE_SEGMENTS.to_string()];
+    let mut read_now = owned_kind("read_now", gate.handler());
+    read_now.lanes = vec![LANE_DISK.to_string(), LANE_SEGMENTS_NOW.to_string()];
+    let sizes = LaneSizes {
+        workers: 4,
+        disk: 1,
+        ..LaneSizes::default()
+    };
+    let governor = Arc::new(Closed::default());
+    let kinds = vec![walk, read, read_now, owned_kind("tidy", gate.handler())];
+    let h = Harness::with_governor(sizes, kinds, Some(governor.clone())).await;
+    h.run();
+    h.enqueue(Priority::Normal, vec![nt("walk", "a")]).await;
+    gate.expect_start(&["a"]).await;
+
+    for (level, kind, key) in [
+        (Priority::Background, "walk", "c"),
+        (Priority::Requested, "walk", "b"),
+        (Priority::Normal, "read", "r1"),
+        (Priority::Normal, "read", "r2"),
+        (Priority::Requested, "read_now", "n1"),
+    ] {
+        h.enqueue(level, vec![nt(kind, key)]).await;
+        h.advance(MILLISECOND);
+    }
+    // One that waits for its time is neither on hold nor next.
+    let mut later = nt("walk", "later");
+    later.run_after = h.now().add(HOUR);
+    h.enqueue(Priority::Requested, vec![later]).await;
+
+    let q = h.scheduler.queue();
+    let next: Vec<&str> = q.next.iter().map(|t| t.key.as_str()).collect();
+    assert_eq!(
+        next,
+        ["b", "c"],
+        "by priority, without the held and the later"
+    );
+    assert_eq!(q.next[0].priority, Priority::Requested);
+
+    let files = work(&q, Work::Files);
+    assert_eq!((files.running, files.limit), (1, Some(1)));
+    assert_eq!((files.waiting, files.held, files.hold), (3, 0, None));
+    let intros = work(&q, Work::Intros);
+    assert_eq!((intros.running, intros.limit), (0, Some(2)));
+    assert_eq!((intros.waiting, intros.held), (3, 3));
+    let quiet = Some(Hold {
+        reason: HoldReason::QuietHours,
+        until: Some(QUIET_AT),
+    });
+    assert_eq!(intros.hold, quiet, "the hold of most of them");
+
+    assert_eq!(lane(&q, LANE_DISK).waiting, 6, "a read needs the disk too");
+    let segments = lane(&q, LANE_SEGMENTS);
+    assert_eq!((segments.waiting, segments.capacity), (2, 0));
+    assert_eq!(segments.hold, quiet);
+    let now = lane(&q, LANE_SEGMENTS_NOW);
+    assert_eq!(now.waiting, 1);
+    assert_eq!(now.hold.map(|h| h.reason), Some(HoldReason::Transcoding));
+    assert_eq!(
+        q.work.iter().map(|w| w.waiting).sum::<i64>(),
+        q.pending.values().sum::<i64>(),
+        "the kinds of work and the priorities count the same tasks"
+    );
+
+    governor
+        .open
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let q = h.scheduler.queue();
+    assert_eq!(work(&q, Work::Intros).hold, None);
+    let next: Vec<&str> = q.next.iter().map(|t| t.key.as_str()).collect();
+    assert_eq!(next, ["b", "n1", "r1", "r2", "c"]);
+    h.stop().await;
+}
+
 /// A "late" kind that waits for "early" tasks, each on a lane of its own;
 /// "other" shares the lane of "early".
 async fn early_and_late() -> (Harness, Gate) {
@@ -742,7 +885,9 @@ async fn unavailable_pauses_the_lane() {
                 .lanes()
                 .into_iter()
                 .find(|lane| lane.name == LANE_TMDB)
-                .map(|lane| lane.paused_until)
+                .and_then(|lane| lane.hold)
+                .inspect(|hold| assert_eq!(hold.reason, HoldReason::Unavailable))
+                .and_then(|hold| hold.until)
                 .unwrap_or_default();
             if !found.is_zero() {
                 break found;

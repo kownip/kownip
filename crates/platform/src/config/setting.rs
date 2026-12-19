@@ -149,6 +149,8 @@ pub enum Rule {
     Trimmed,
     /// An absolute path; empty for none.
     AbsolutePath,
+    /// A whole number: 0 for off, else at least this.
+    ZeroOrAtLeast(i64),
 }
 
 /// One parsed setting value: `Integer` for integer settings, `Text` for every
@@ -232,6 +234,14 @@ impl Setting {
                         self.key, self.max
                     )));
                 }
+                if let Rule::ZeroOrAtLeast(least) = self.rule {
+                    if n != 0 && n < least {
+                        return Err(Error::msg(format!(
+                            "{} must be 0 (off) or at least {least}",
+                            self.key
+                        )));
+                    }
+                }
                 Ok(SettingValue::Integer(n))
             }
             SettingType::Duration => {
@@ -278,7 +288,8 @@ impl Setting {
     /// Validates a text or path value by the setting's [`Rule`].
     fn parse_text(&self, raw: &str) -> Result<SettingValue, Error> {
         let text = match self.rule {
-            Rule::Plain => raw.to_string(),
+            // The second one is a rule of whole numbers, checked in `parse`.
+            Rule::Plain | Rule::ZeroOrAtLeast(_) => raw.to_string(),
             Rule::DebugUntil => parse_debug_until(&self.key, raw)?,
             Rule::TimeZone => {
                 if !raw.trim().is_empty() {

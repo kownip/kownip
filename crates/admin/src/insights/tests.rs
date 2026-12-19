@@ -955,6 +955,19 @@ async fn history_lists_sessions_newest_first() {
         }
     }
     assert_eq!(seen, ["h7", "h6", "h5", "h4", "h3", "h2", "h1"]);
+
+    // A page by its number: skip the pages before it. The total is the same on each.
+    let second = env
+        .ok("history", &format!("{RANGE}&limit=3&offset=3"))
+        .await;
+    assert_eq!(ids(&second["items"]), ["h4", "h3", "h2"]);
+    assert_eq!(second["total"], 7);
+    let past = env
+        .ok("history", &format!("{RANGE}&limit=3&offset=30"))
+        .await;
+    assert_eq!(past["items"], json!([]));
+    assert_eq!(past["total"], 7);
+    assert_eq!(past["next_cursor"], Value::Null);
 }
 
 #[tokio::test]

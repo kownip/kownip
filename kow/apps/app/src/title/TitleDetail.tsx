@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName, useStored } from '@kow/shared'
+import { CheckIcon, DotsIcon, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, PlayIcon, RefreshIcon, useAuth, useOriginName, useStored, ViewSwitch } from '@kow/shared'
 import { TopBar } from '../home/page/TopBar'
 import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
@@ -25,7 +25,6 @@ import { MovieMenus, MovieSelectors } from './detail/MovieMenus'
 import { MoreTitles, MovieDetails, PhoneTitleHeader, TitleHero } from './detail/TitleHeader'
 import { SeasonList } from './detail/SeasonList'
 import { Tip } from './detail/pieces'
-import { EpisodeViewSwitch } from './detail/EpisodeViewSwitch'
 import { EPISODE_VIEW } from '../storageKeys'
 
 /** Play, My list, watched and more, then (for a movie) the Video, Audio and Subtitles choices on the same row. */
@@ -93,7 +92,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const admin = auth.status === 'signedIn' && auth.user.is_admin
   const [episodeView, setEpisodeView] = useStored(EPISODE_VIEW)
   // The table is an administrator's view: everyone else sees the list.
-  const viewSwitch = title.kind === 'series' && admin ? <EpisodeViewSwitch view={episodeView} onChange={setEpisodeView} /> : undefined
+  const viewSwitch = title.kind === 'series' && admin ? <ViewSwitch label="Episode view" views={['list', 'table']} value={episodeView} onChange={setEpisodeView} /> : undefined
   // More: the admin title actions first, then the general items (titleMore.tsx). Download saves the version picked in
   // the Version menu, else the one Play starts with.
   const { more, dialogs, openInfo } = useTitleMore({ kind: title.kind, id: info.id, name: info.title, title, fileId, canOpenInfo: false, onDeleted: () => closeTitle(navigate) })

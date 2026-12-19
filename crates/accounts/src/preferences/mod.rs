@@ -160,7 +160,7 @@ fn spec(key: &str) -> Option<(usize, Shape)> {
         keys::BROWSE => (16 << 10, Shape::Browse),
         keys::SWIPE_ACTIONS => (256, Shape::SwipeActions),
         keys::RECENT_SEARCHES => (16 << 10, Shape::RecentSearches),
-        keys::ADMIN_PORTAL => (128, Shape::AdminPortal),
+        keys::ADMIN_PORTAL => (16 << 10, Shape::AdminPortal),
         _ => {
             if key
                 .strip_prefix(ITEM_SUBTITLE_PREFIX)

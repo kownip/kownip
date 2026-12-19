@@ -30,12 +30,13 @@ use serde::{Deserialize, Serialize};
 
 use self::plan::{Item, Proposal, Status};
 use moss_acquisition::naming::Store;
+use moss_acquisition::quality::BuiltFormats;
 use moss_catalog::libraries::{can_delete_files, Busy, Invalidator};
 use moss_catalog::Store as Catalog;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::timestamp::Timestamp;
 use moss_release::naming::{Config, FormatKind, Limits};
-use moss_release::{CustomFormat, Quality};
+use moss_release::Quality;
 
 /// How long a plan can be applied after its preview.
 const PLAN_TTL: Duration = Duration::from_secs(600);
@@ -175,19 +176,9 @@ fn check(config: &Config) -> Result<(), Failure> {
 }
 
 impl Handler {
-    /// The saved custom formats with their ids, and the titles set for
-    /// qualities.
-    async fn name_sources(
-        &self,
-    ) -> Result<(Vec<(String, CustomFormat)>, HashMap<Quality, String>), Failure> {
-        let formats = self
-            .quality
-            .list_formats()
-            .await
-            .map_err(internal)?
-            .into_iter()
-            .map(|f| (f.id, f.format))
-            .collect();
+    /// The saved custom formats, and the titles set for qualities.
+    async fn name_sources(&self) -> Result<(Arc<BuiltFormats>, HashMap<Quality, String>), Failure> {
+        let formats = self.quality.formats().await.map_err(internal)?;
         let titles = self.quality.titles().await.map_err(internal)?;
         Ok((formats, titles))
     }
@@ -248,7 +239,6 @@ async fn test_names(State(h): State<Arc<Handler>>, request: Request) -> Result<R
         None => h.store.get().await.map_err(internal)?,
     };
     let (formats, titles) = h.name_sources().await?;
-    let formats = facts::Formats::new(&formats);
     let limits = Limits::default();
     let mut names = samples::Names::default();
     match (&body.movie_id, &body.episode_id) {
@@ -272,7 +262,9 @@ async fn test_names(State(h): State<Arc<Handler>>, request: Request) -> Result<R
                     .list_tracks(&file.id)
                     .await
                     .map_err(library_error)?;
-                let file_info = facts::file_info(file, &tracks, &titles, &formats);
+                let format_names =
+                    facts::format_names(file, &movie.original_language, &formats).await;
+                let file_info = facts::file_info(file, &tracks, &titles, format_names);
                 names.movie_file = Some(config.movie_file_name(&info, &file_info));
             }
             names.movie_folder = Some(config.movie_folder_name(&info));
@@ -311,7 +303,9 @@ async fn test_names(State(h): State<Arc<Handler>>, request: Request) -> Result<R
                     .list_tracks(&file.id)
                     .await
                     .map_err(library_error)?;
-                let file_info = facts::file_info(file, &tracks, &titles, &formats);
+                let format_names =
+                    facts::format_names(file, &series.original_language, &formats).await;
+                let file_info = facts::file_info(file, &tracks, &titles, format_names);
                 names.episode_file = config
                     .episode_file_name(
                         &series_info,
@@ -397,7 +391,6 @@ async fn rename_preview(
     let library = h.catalog.get_library(&id).await.map_err(library_error)?;
     let config = h.store.get().await.map_err(internal)?;
     let (formats, titles) = h.name_sources().await?;
-    let formats = facts::Formats::new(&formats);
     let limits = Limits::default();
     let mut proposals = Vec::new();
     if library.kind == "movies" {
@@ -419,7 +412,9 @@ async fn rename_preview(
                     .list_tracks(&file.id)
                     .await
                     .map_err(library_error)?;
-                let file_info = facts::file_info(&file, &tracks, &titles, &formats);
+                let format_names =
+                    facts::format_names(&file, &movie.original_language, &formats).await;
+                let file_info = facts::file_info(&file, &tracks, &titles, format_names);
                 let name = config.movie_file_name(&info, &file_info);
                 let to = (!name.is_empty()).then(|| {
                     let dir = if body.folders {
@@ -469,7 +464,9 @@ async fn rename_preview(
                             .list_tracks(&file.id)
                             .await
                             .map_err(library_error)?;
-                        let file_info = facts::file_info(&file, &tracks, &titles, &formats);
+                        let format_names =
+                            facts::format_names(&file, &series.original_language, &formats).await;
+                        let file_info = facts::file_info(&file, &tracks, &titles, format_names);
                         let to = config
                             .episode_file_name(
                                 &series_info,

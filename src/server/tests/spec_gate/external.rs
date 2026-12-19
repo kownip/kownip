@@ -288,6 +288,21 @@ async fn links(g: &Gate, mock: &MockProvider, id: &str, off_id: &str, carol: &st
 
     let user_links = "/api/v1/admin/users/{id}/sign-in-links";
     g.send(get(user_links).p("id", &carol_id), 200).await;
+    // As an administrator she still cannot remove her own last way in.
+    g.env
+        .app
+        .users
+        .set_admin(&carol_id, true)
+        .await
+        .expect("admin");
+    g.send(
+        delete("/api/v1/admin/users/{id}/sign-in-links/{link_id}")
+            .token(carol)
+            .p("id", &carol_id)
+            .p("link_id", &carol_link),
+        409,
+    )
+    .await;
     g.send(
         delete("/api/v1/admin/users/{id}/sign-in-links/{link_id}")
             .p("id", &carol_id)

@@ -72,12 +72,20 @@ async fn off_has_none_of_the_acquisition_routes() {
         "GET /api/v1/admin/grabs",
         "POST /api/v1/admin/grabs",
         "GET /api/v1/admin/download-queue",
+        "POST /api/v1/admin/held-releases/x/grab",
+        "GET /api/v1/admin/delay-profiles",
+        "PUT /api/v1/admin/delay-profiles/default",
         "GET /api/v1/admin/blocklist",
         "GET /api/v1/admin/library-profiles",
         "GET /api/v1/admin/libraries/x/quality-profile",
         "GET /api/v1/admin/quality-profiles",
         "GET /api/v1/admin/custom-formats",
         "POST /api/v1/admin/custom-format-tests",
+        "GET /api/v1/admin/rule-files/custom-formats",
+        "GET /api/v1/admin/rule-presets",
+        "GET /api/v1/admin/rule-presets/x",
+        "POST /api/v1/admin/rule-file-readings",
+        "POST /api/v1/admin/rule-file-imports",
         "PUT /api/v1/admin/qualities/webdl-1080p",
         "DELETE /api/v1/admin/qualities/webdl-1080p",
         "GET /api/v1/admin/series/x/monitoring",
@@ -190,7 +198,14 @@ async fn off_shows_only_the_switch_in_the_settings_search() {
     assert_eq!(found(&off().await).await, [switch]);
     assert_eq!(
         found(&new_env().await).await,
-        [switch, "admin.settings.acquisition.require_approval"]
+        [
+            switch,
+            "admin.settings.acquisition.maximum_size_mb",
+            "admin.settings.acquisition.minimum_age_minutes",
+            "admin.settings.acquisition.require_approval",
+            "admin.settings.acquisition.retention_days",
+            "admin.settings.acquisition.rss_interval_minutes",
+        ]
     );
 }
 
