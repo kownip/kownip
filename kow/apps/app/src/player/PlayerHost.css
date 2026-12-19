@@ -40,11 +40,18 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl[data-mode="full"] .pl-vol input { touch-action: pan-x; }
 .pl[data-mode="mini"] .pl-video { cursor: inherit; }
 
+/* ---- showing and hiding the controls ----
+   A group of controls (.pl-head, .pl-foot, .pl-corner-top...) sets --pl-shown to 1 or 0, and each control in it fades itself.
+   Never set `opacity` on the group: an element below opacity 1 cuts its children off from the picture behind them, so their
+   glass has nothing to blur until the fade ends. --pl-fade is the time of the fade. */
+.pl-btn, .pl-name, .pl-track, .pl-times, .pl-tally, .pl-ep-card, .pl-corner-title, .pl .wp-clock { opacity: var(--pl-shown, 1); }
+.pl-name, .pl-track, .pl-times, .pl-ep-card, .pl-corner-title, .pl .wp-clock { transition: opacity var(--pl-fade, var(--dur-base)) var(--ease-soft); }
+
 /* ---- the glass buttons ---- */
 @property --pl-scrim { syntax: '<number>'; inherits: false; initial-value: 0.22; }
 /* Black under the glass fill, set per button from the picture behind it (useScrim). */
 .pl-btn[data-material="control"] {
-  --pl-scrim: 0.22; transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot);
+  --pl-scrim: 0.22; transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot), opacity var(--pl-fade, var(--dur-base)) var(--ease-soft);
   background: linear-gradient(color-mix(in srgb, var(--ground) calc(var(--pl-scrim) * 100%), transparent), color-mix(in srgb, var(--ground) calc(var(--pl-scrim) * 100%), transparent)),
     var(--mat-chrome-live, var(--mat-control-fill)) var(--mat-chrome-solid, var(--mat-control-fallback));
 }
@@ -53,7 +60,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-btn { position: relative; }
 .pl-tip { position: absolute; top: calc(100% + 10px); left: 0; padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); z-index: 30; }
 .pl-btn:hover .pl-tip, .pl-btn:focus-visible:where([data-input-mode="keyboard"] *) .pl-tip { opacity: 1; visibility: visible; }
-.pl-btn:disabled { opacity: 0.5; cursor: default; }
+.pl-btn:disabled { opacity: calc(var(--pl-shown, 1) * 0.5); cursor: default; }
 .pl-btn:disabled:active { transform: none; }
 .pl-btn svg { width: 55%; height: 55%; }
 /* Icons come on different grids (20 or 24); a screen-pixel stroke keeps them one weight. */
@@ -66,9 +73,8 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-fade { position: absolute; left: 0; right: 0; height: 32%; pointer-events: none; opacity: 0; transition: opacity var(--dur-base) var(--ease-soft); }
 .pl-top { top: 0; background: linear-gradient(color-mix(in srgb, var(--ground) 65%, transparent), transparent); }
 .pl-bottom { bottom: 0; background: linear-gradient(transparent, color-mix(in srgb, var(--ground) 72%, transparent)); }
-.pl-head, .pl-mid, .pl-foot { transition: opacity var(--dur-base) var(--ease-soft); }
 .pl[data-up] .pl-fade { opacity: 1; }
-.pl[data-mode="full"]:not([data-up]) :is(.pl-head, .pl-mid, .pl-foot) { opacity: 0; pointer-events: none; }
+.pl[data-mode="full"]:not([data-up]) :is(.pl-head, .pl-mid, .pl-foot) { --pl-shown: 0; pointer-events: none; }
 /* Hidden controls take no taps either (their buttons set pointer-events back on): a tap on the picture then reaches the
    video, which shows the controls on a touch screen instead of pressing an unseen button. */
 .pl[data-mode="full"]:not([data-up]) :is(.pl-head, .pl-mid, .pl-foot) * { pointer-events: none; }
@@ -78,7 +84,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
    one. An open menu keeps them until it closes. The title is already on the screen. */
 .pl[data-mode="full"][data-boot]:not([data-pour]) :is(.pl-head, .pl-foot),
 .pl[data-mode="full"]:has(.pl-head [aria-expanded="true"]) .pl-head,
-.pl[data-mode="full"]:has(.pl-foot [aria-expanded="true"]) .pl-foot { opacity: 1; pointer-events: auto; }
+.pl[data-mode="full"]:has(.pl-foot [aria-expanded="true"]) .pl-foot { --pl-shown: 1; pointer-events: auto; }
 .pl[data-mode="full"][data-boot]:not([data-pour]) .pl-toast { opacity: 1; }
 .pl[data-mode="full"][data-boot]:not([data-pour]) .pl-name { visibility: hidden; }
 .pl-mid > .pl-btn[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-overshoot), opacity var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-overshoot); }
@@ -101,7 +107,7 @@ html:has(.pl[data-mode="full"]) body { overflow: hidden; overscroll-behavior: no
 .pl-loaded { width: var(--loaded); background: color-mix(in srgb, var(--text) 32%, transparent); }
 .pl-played { width: var(--played); background: var(--text); }
 .pl-track em { position: absolute; left: var(--played); width: 13px; height: 13px; border-radius: 50%; background: var(--text); transform: translateX(-50%) scale(0); transition: transform var(--dur-fast) var(--ease-elastic); box-shadow: 0 0 0 4px color-mix(in srgb, var(--text) 20%, transparent); }
-.pl-track[aria-disabled] { opacity: 0.5; cursor: default; }
+.pl-track[aria-disabled] { opacity: calc(var(--pl-shown, 1) * 0.5); cursor: default; }
 .pl-track:not([aria-disabled]):hover em, .pl-track:focus-visible:where([data-input-mode="keyboard"] *) em { transform: translateX(-50%) scale(1); }
 .pl-track:not([aria-disabled]):hover::before, .pl-track:not([aria-disabled]):hover i { height: 6px; }
 .pl-times { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; margin-bottom: 10px; }
@@ -187,7 +193,7 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-error-link[aria-expanded="true"] .pl-error-chev { rotate: 180deg; }
 .pl-error-details { align-self: stretch; max-height: 120px; overflow: auto; margin: 20px 0 0; padding: 10px 12px; border: 1px solid var(--surface-line); border-radius: var(--radius-nested); background: var(--well); color: var(--faint); font-family: var(--mono); font-size: var(--fs-xs); line-height: 1.5; text-align: left; white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Keep the bottom controls usable above the error, including when the controls had faded out. */
-.pl[data-mode="full"][data-failed] .pl-foot { z-index: 1; opacity: 1; pointer-events: auto; }
+.pl[data-mode="full"][data-failed] .pl-foot { z-index: 1; --pl-shown: 1; pointer-events: auto; }
 .pl[data-failed] :is(.pl-mid, .pl-times, .pl-track, .wp-clock) { visibility: hidden; }
 .pl[data-mode="mini"] .pl-error { padding: 8px; }
 .pl[data-mode="mini"] .pl-error h2 { font-size: var(--fs-sm); }
@@ -195,10 +201,9 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl[data-mode="mini"] .pl-actions { margin-top: 8px; }
 
 /* ---- corner card: the controls show on hover or focus, and always on a touch screen ---- */
-.pl-corner { position: absolute; inset: 0; pointer-events: none; }
-.pl-corner-top, .pl-corner-mid, .pl-corner-title { opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
-.pl[data-mode="mini"]:is(:hover, :focus-within) :is(.pl-corner-top, .pl-corner-mid, .pl-corner-title) { opacity: 1; }
-@media (hover: none) { .pl-corner-top, .pl-corner-mid, .pl-corner-title { opacity: 1; } }
+.pl-corner { --pl-shown: 0; --pl-fade: var(--dur-fast); position: absolute; inset: 0; pointer-events: none; }
+.pl[data-mode="mini"]:is(:hover, :focus-within) .pl-corner { --pl-shown: 1; }
+@media (hover: none) { .pl-corner { --pl-shown: 1; } }
 .pl-corner-top { position: absolute; top: 8px; left: 8px; right: 8px; display: flex; pointer-events: auto; }
 .pl-corner-top .pl-btn { width: 32px; height: 32px; }
 .pl-corner-mid { position: absolute; inset: 0; display: flex; gap: 12px; justify-content: center; align-items: center; pointer-events: none; }
@@ -208,18 +213,15 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 @container (min-width: 300px) { .pl-corner-mid .pl-more { display: inline-grid; } }
 
 /* Open player: the card's bottom-right corner. The title keeps clear of it. */
-.pl-corner-open { position: absolute; right: 8px; bottom: 10px; opacity: 0; pointer-events: auto; transition: opacity var(--dur-fast) var(--ease-soft); }
+.pl-corner-open { position: absolute; right: 8px; bottom: 10px; pointer-events: auto; }
 .pl-corner-open .pl-btn { width: 32px; height: 32px; }
-.pl[data-mode="mini"]:is(:hover, :focus-within) .pl-corner-open { opacity: 1; }
-@media (hover: none) { .pl-corner-open { opacity: 1; } }
 
 /* The same opening as the player page: the ring turns where the play button will be, closes, the button rises out of it,
    and the card goes back to its hover controls once the picture starts. Everything else on the card waits until then. */
-.pl[data-mode="mini"][data-opening] .pl-corner-mid { opacity: 1; }
-.pl[data-mode="mini"][data-opening] :is(.pl-corner-top, .pl-corner-title, .pl-corner-open),
-.pl[data-mode="mini"][data-opening]:is(:hover, :focus-within) :is(.pl-corner-top, .pl-corner-title, .pl-corner-open) { opacity: 0; pointer-events: none; }
+.pl[data-mode="mini"][data-opening] .pl-corner-mid { --pl-shown: 1; }
+.pl[data-mode="mini"][data-opening] :is(.pl-corner-top, .pl-corner-title, .pl-corner-open) { --pl-shown: 0; pointer-events: none; }
 .pl[data-opening] .pl-corner-mid > .pl-more { opacity: 0; pointer-events: none; }
-.pl-corner-mid > .pl-play[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-overshoot), opacity var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-overshoot); transition-delay: 0s, calc(var(--dur-fast) * 1.2), calc(var(--dur-fast) * 1.2); }
+.pl[data-opening] .pl-corner-mid > .pl-play[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-overshoot), opacity var(--dur-base) var(--ease-out), scale var(--dur-base) var(--ease-overshoot); transition-delay: 0s, calc(var(--dur-fast) * 1.2), calc(var(--dur-fast) * 1.2); }
 .pl[data-boot]:not([data-pour]) .pl-corner-mid > .pl-play { opacity: 0; transform: scale(.55); }
 .pl-corner-title { position: absolute; left: 12px; right: 48px; bottom: 12px; font-size: var(--fs-xs); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; text-shadow: 0 1px 6px color-mix(in srgb, var(--ground) 70%, transparent); }
 .pl-corner-line { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--text) 25%, transparent); }
@@ -293,7 +295,7 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 /* The volume slider opens beside the mute button when the pointer or focus is on them (not on touch screens). */
 .pl-vol { display: flex; align-items: center; }
 .pl-vol input { appearance: none; background: none; margin: 0; width: 0; height: 24px; opacity: 0; cursor: pointer; transition: width var(--dur-base) var(--ease-out), opacity var(--dur-base) var(--ease-soft), margin var(--dur-base) var(--ease-out); }
-.pl-vol:has(input:enabled):is(:hover, :focus-within) input { width: 88px; opacity: 1; margin: 0 8px 0 4px; }
+.pl-vol:has(input:enabled):is(:hover, :focus-within) input { width: 88px; opacity: var(--pl-shown, 1); margin: 0 8px 0 4px; }
 .pl-vol input::-webkit-slider-runnable-track { height: 4px; border-radius: var(--radius-control); background: linear-gradient(to right, var(--text) var(--v), color-mix(in srgb, var(--text) 25%, transparent) var(--v)); }
 .pl-vol input::-moz-range-track { height: 4px; border-radius: var(--radius-control); background: linear-gradient(to right, var(--text) var(--v), color-mix(in srgb, var(--text) 25%, transparent) var(--v)); }
 .pl-vol input::-webkit-slider-thumb { appearance: none; width: 12px; height: 12px; margin-top: -4px; border-radius: 50%; background: var(--text); border: 0; }
@@ -301,9 +303,8 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 .pl-vol input:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; border-radius: var(--radius-control); }
 @media (hover: none) { .pl-vol input { display: none; } }
 
-/* Hiding the controls: the centre buttons carry it, shrinking and turning away (the container only gets out of the way
-   afterwards), and coming back they pop up again through the buttons' own overshoot. */
-.pl[data-mode="full"]:not([data-up]) .pl-mid { transition: opacity 0s var(--ease-out) var(--dur-base); }
+/* Hiding the controls: the centre buttons shrink and turn away as they fade, and coming back they pop up again through the
+   buttons' own overshoot. */
 .pl[data-mode="full"]:not([data-up]) .pl-mid > .pl-btn { opacity: 0; transform: scale(.6) rotate(-30deg); transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-base) var(--ease-in-out), opacity var(--dur-base) var(--ease-in-out), scale var(--dur-base) var(--ease-overshoot); }
 
 /* Hovering a button swells it with a bounce. */
@@ -329,7 +330,9 @@ html[data-reduced-motion] .pl-ring:not([data-closing]) .pl-ring-arc { stroke-das
 /* The skip button (Skip intro, Skip credits...) and the Up Next countdown pill sit at the bottom right, above the controls.
    They stay while the controls hide, and move down to the edge then. */
 :is(.pl-skip, .pl-upnext) { position: absolute; z-index: 6; right: max(28px, env(safe-area-inset-right)); bottom: max(140px, calc(env(safe-area-inset-bottom) + 116px));
-  zoom: var(--pl-ui, 1); translate: 0 0; animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; --reduced-animation: var(--reduced-fade); }
+  zoom: var(--pl-ui, 1); translate: 0 0; }
+/* The prompt's parts arrive, not the prompt itself, so their glass keeps the picture behind it (see --pl-shown). */
+.pl-skip, .pl-upnext-note, .pl-upnext-row > * { animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; --reduced-animation: var(--reduced-fade); }
 .pl-skip { height: 44px; padding: 0 20px; font-size: var(--fs-sm); font-weight: 600; }
 .pl-skip[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot), translate var(--dur-slow) var(--ease-in-out); }
 .pl-upnext { display: grid; justify-items: end; gap: 8px; transition: translate var(--dur-slow) var(--ease-in-out); }

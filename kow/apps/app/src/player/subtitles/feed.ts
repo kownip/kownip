@@ -12,6 +12,8 @@ export type SubtitleSegments = NonNullable<StartSubtitle['segments']>
 export interface SegmentRange {
   start: number
   end: number
+  /** The segment's number, from its name in the playlist. The numbers can skip: a long key-frame interval takes several. */
+  index: number
 }
 
 /** Segments fetched ahead of the one under the playhead. */
@@ -33,15 +35,21 @@ export function absoluteSegments(s: SubtitleSegments, base: string): SubtitleSeg
   }
 }
 
-/** The segments of an HLS media playlist, from its `#EXTINF` durations. */
+/** The segments of an HLS media playlist: the length from each `#EXTINF`, the number from the name on the line after it
+    (`seg-12-t1.vtt`). Throws on a name without a number. */
 export function parsePlaylist(text: string): SegmentRange[] {
   const ranges: SegmentRange[] = []
   let at = 0
-  for (const m of text.matchAll(/^#EXTINF:\s*([\d.]+)/gm)) {
-    const length = Number(m[1])
-    if (!Number.isFinite(length)) continue
-    ranges.push({ start: at, end: at + length })
+  let length: number | undefined
+  for (const line of text.split(/\r\n|\r|\n/)) {
+    const duration = /^#EXTINF:\s*([\d.]+)/.exec(line)
+    if (duration) { length = Number(duration[1]); continue }
+    if (length === undefined || !line || line.startsWith('#')) continue
+    const index = /(?:^|\/)seg-(\d+)/.exec(line)
+    if (!index || !Number.isFinite(length)) throw new Error(`subtitles: cannot read the playlist entry ${line}`)
+    ranges.push({ start: at, end: at + length, index: Number(index[1]) })
     at += length
+    length = undefined
   }
   return ranges
 }
@@ -71,6 +79,7 @@ interface Cached {
   key: string
   ranges?: SegmentRange[]
   header?: string
+  /** By position in the playlist. */
   texts: Map<number, string>
 }
 let cache: Cached | undefined
@@ -114,9 +123,8 @@ export interface FeedOptions {
 /** Starts a feed. It runs until `signal` aborts. */
 export function startFeed({ video, segments, signal, onHeader, onSegment, onFail }: FeedOptions): void {
   const entry = cacheFor(segments.segment_url)
-  const first = segments.first_index
   const lookback = segments.lookback_ms / 1000
-  const urlOf = (pos: number) => segments.segment_url.replaceAll('{index}', String(first + pos))
+  const urlOf = (pos: number) => segments.segment_url.replaceAll('{index}', String(ranges[pos]!.index))
   let ranges: SegmentRange[] = []
   let failed = false
   const fail = () => {
@@ -149,7 +157,7 @@ export function startFeed({ video, segments, signal, onHeader, onSegment, onFail
       inFlight.add(pos)
       fetchText(urlOf(pos), signal)
         .then(
-          (text) => { entry.texts.set(first + pos, text); deliver(pos, text) },
+          (text) => { entry.texts.set(pos, text); deliver(pos, text) },
           () => { if (signal.aborted) return; broken.add(pos); fail() },
         )
         .finally(() => { inFlight.delete(pos); if (!signal.aborted) pump() })
@@ -158,7 +166,7 @@ export function startFeed({ video, segments, signal, onHeader, onSegment, onFail
   const evaluate = () => {
     queue = []
     for (const pos of wanted(ranges, video.currentTime, lookback)) {
-      const text = entry.texts.get(first + pos)
+      const text = entry.texts.get(pos)
       if (text !== undefined) deliver(pos, text)
       else if (!inFlight.has(pos) && !broken.has(pos)) queue.push(pos)
     }
@@ -182,7 +190,7 @@ export function startFeed({ video, segments, signal, onHeader, onSegment, onFail
     }
     if (signal.aborted) return
     if (header !== undefined) onHeader?.(header)
-    for (const [n, text] of [...entry.texts].sort(([a], [b]) => a - b)) deliver(n - first, text)
+    for (const [pos, text] of [...entry.texts].sort(([a], [b]) => a - b)) deliver(pos, text)
     for (const e of events) video.addEventListener(e, evaluate)
     // Before the stream's metadata the playhead is not yet where the picture will start.
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) evaluate()

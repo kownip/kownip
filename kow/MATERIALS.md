@@ -117,6 +117,13 @@ that needs a fallback uses the same pair form and never its own media query. A t
 other CSS under `packages/shared/src` and `apps/*/src` declares a `backdrop-filter`, unless the line is `none` or carries a
 `material-allow:` comment (the two scrub lenses, and `control`'s lit state).
 
+## Fading glass
+
+Fade the glass element itself, never an element around it. An element with `opacity` below 1 (or a `filter` or a `mask`) cuts its
+children off from the page behind them, so glass in it shows with no blur until the fade ends, and then the blur appears at
+once. To show and hide a group of glass controls, set a custom property on the group and let each control read it
+(`--pl-shown` in `PlayerHost.css`).
+
 ## Adding a theme
 
 1. Copy `packages/shared/src/tokens/themes/glass.css` to `.../themes/<name>.css`.

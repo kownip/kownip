@@ -9,6 +9,7 @@ import {
 } from '../queries/titleAdmin'
 import { seriesEpisodesQuery } from '../queries/titles'
 import { TitleDialog } from './TitleDialog'
+import { seasonLabel } from './detail/model'
 import { markOld } from '../changed'
 import './MonitoringDialog.css'
 
@@ -83,7 +84,6 @@ export function monitoringChanges(base: SeriesMonitoring, draft: SeriesMonitorin
 }
 
 const isEmpty = (c: MonitoringChanges) => c.series === undefined && c.seasons.length === 0 && c.episodes.length === 0
-const seasonName = (n: number) => (n === 0 ? 'Specials' : `Season ${n}`)
 const episodeName = (season: number, n: number) => (season === 0 ? `Special ${n}` : `Season ${season} episode ${n}`)
 const airDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: d.length === 10 ? 'UTC' : undefined }) : '')
 
@@ -206,9 +206,9 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
             return (
               <li key={s.id} className="mon-season" data-material="well">
                 <div className="mon-season-row">
-                  <Checkbox aria-label={`Monitor ${seasonName(s.number)}`} checked={all} indeterminate={some} onChange={() => setSeason(s.id, !all)} />
+                  <Checkbox aria-label={`Monitor ${seasonLabel(s.number)}`} checked={all} indeterminate={some} onChange={() => setSeason(s.id, !all)} />
                   <button type="button" className="mon-season-btn" aria-expanded={expanded} aria-controls={listId} disabled={eps.length === 0} onClick={() => toggleOpen(s.number)}>
-                    <span className="mon-season-name">{seasonName(s.number)}</span>
+                    <span className="mon-season-name">{seasonLabel(s.number)}</span>
                     <span className="mon-count">{on}/{eps.length}</span>
                     {eps.length > 0 && <ChevronIcon />}
                   </button>

@@ -224,7 +224,7 @@ describe('the stream', () => {
 
   it('a text subtitle swaps the subtitle and keeps the stream; a burned-in one is a new stream', async () => {
     await loaded()
-    fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 1, subtitle: 3 }, subtitle: { format: 'vtt', segments: { playlist_url: '/s.m3u8', segment_url: '/s/{index}.vtt', first_index: 0, lookback_ms: 0 } } }))
+    fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 1, subtitle: 3 }, subtitle: { format: 'vtt', segments: { playlist_url: '/s.m3u8', segment_url: '/s/{index}.vtt', lookback_ms: 0 } } }))
     controller.setSubtitle({ track: 2, fileId: 'f1' }, 2)
     await flush()
     expect(streams()).toEqual(['/a.m3u8'])
