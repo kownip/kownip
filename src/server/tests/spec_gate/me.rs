@@ -1,4 +1,5 @@
-//! The signed-in user's own data: preferences, settings and shortcuts.
+//! The signed-in user's own data: preferences, settings, shortcuts and the
+//! calendar.
 
 use serde_json::json;
 
@@ -110,6 +111,11 @@ pub(super) async fn run() -> Report {
             json!({"version": 1, "items": [""]}),
         ),
         (
+            "calendar",
+            json!({"version": 1, "enabled": true, "view": "week", "weekStart": "monday", "specials": false}),
+            json!({"version": 1, "view": "year"}),
+        ),
+        (
             "admin-portal",
             json!({"version": 1, "refreshSeconds": 15, "showAdvancedSettings": true, "dashboard": [{"id": "playback", "size": "large", "option": "24h"}]}),
             json!({"version": 1, "refreshSeconds": 7}),
@@ -171,5 +177,39 @@ pub(super) async fn run() -> Report {
     .await;
     g.send(delete("/api/v1/me/shortcuts/{id}").p("id", &id), 204)
         .await;
+    calendar(&w).await;
     w.g.report()
+}
+
+/// Breaking Bad's first episodes aired on 2008-01-20 and 2008-01-27.
+async fn calendar(w: &World) {
+    let g = &w.g;
+    let range = "/api/v1/me/calendar";
+    let list = "/api/v1/me/calendar/series";
+    let suggestions = "/api/v1/me/calendar/suggestions";
+    let one = "/api/v1/me/calendar/series/{id}";
+    let today = "from=2008-01-21";
+
+    let suggested = g.send(get(suggestions).q(today), 200).await;
+    assert_eq!(suggested.json["items"][0]["id"], json!(w.series));
+    g.send(put(one).p("id", &w.series), 204).await;
+    g.send(put(one).p("id", "nope"), 404).await;
+    let added = g.send(get(list).q(today), 200).await;
+    assert_eq!(
+        added.json["items"][0]["next_episode"]["id"],
+        json!(w.episode2)
+    );
+    let aired = g
+        .send(get(range).q("from=2008-01-01&to=2008-01-31"), 200)
+        .await;
+    assert_eq!(aired.json["items"][0]["id"], json!(w.episode));
+    let over = g.send(get(list).q("from=2030-01-01"), 200).await;
+    assert!(over.json["items"][0]["next_episode"].is_null());
+
+    g.send(get(range).q("from=2008-01-01"), 400).await;
+    g.send(get(range).q("from=2008-01-01&to=2009-01-01"), 400)
+        .await;
+    g.send(get(list), 400).await;
+    g.send(get(suggestions).q("from=today"), 400).await;
+    g.send(delete(one).p("id", &w.series), 204).await;
 }

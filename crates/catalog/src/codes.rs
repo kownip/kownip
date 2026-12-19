@@ -4,6 +4,7 @@ moss_platform::error_codes! {
     // 400
     EMPTY_PATCH = "empty_patch", BAD_REQUEST, "The patch sets no field.";
     INVALID_COLLECTION_ID = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
+    INVALID_DATE = "invalid_date", BAD_REQUEST, "A date is missing or is not a calendar date (YYYY-MM-DD), or the last date is before the first or too far after it.";
     INVALID_GENRE = "invalid_genre", BAD_REQUEST, "The genre filter is too long.";
     INVALID_ID = "invalid_id", BAD_REQUEST, "The id in the body does not match the path.";
     INVALID_ITEMS = "invalid_items", BAD_REQUEST, "The import holds too few or too many folders.";

@@ -14227,7 +14227,7 @@ components:
             cut to 64 characters.
         expected:
           type: string
-          enum: [string, integer, year, duration, time, cursor, absolute_path, directory, one_of, list, object, path_id]
+          enum: [string, integer, year, date, duration, time, cursor, absolute_path, directory, one_of, list, object, path_id]
           description: |
             The kind of value the field takes. `one_of` lists the values in
             `allowed`. `path_id` is the id in the request path.
@@ -14265,6 +14265,7 @@ components:
         - `invalid_client_version` (400): The client version is too long.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_date` (400): A date is missing or is not a calendar date (YYYY-MM-DD), or the last date is before the first or too far after it.
         - `invalid_delay_profile` (400): The delay profile is invalid. `details.field` names the field.
         - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
         - `invalid_device` (400): A device field is empty, longer than 128 characters or has a control character; `details.field` names it.
@@ -14451,6 +14452,7 @@ components:
         - invalid_client_version
         - invalid_collection_id
         - invalid_cursor
+        - invalid_date
         - invalid_delay_profile
         - invalid_dependents
         - invalid_device

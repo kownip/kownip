@@ -9,6 +9,14 @@ fn a_library_reaches_who_may_see_it_and_every_administrator() {
     assert!(change.audience.reaches("root", true, |_| false));
 }
 
+#[test]
+fn a_calendar_change_reaches_its_user_only() {
+    let change = Change::calendar("u1", "s1");
+    assert_eq!((change.kind.name(), change.id.as_str()), ("calendar", "s1"));
+    assert!(change.audience.reaches("u1", false, |_| false));
+    assert!(!change.audience.reaches("root", true, |_| true));
+}
+
 /// A listener on `kinds` that counts its runs and wakes `ran` on each.
 fn counting(
     bus: &Bus,

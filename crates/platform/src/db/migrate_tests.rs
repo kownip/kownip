@@ -83,6 +83,10 @@ const FROZEN: &[(&str, &str)] = &[
         "0016_rule_origin",
         "eeaf39df81275c288c18ebcc44a4fbb2c55ed9332d9454af56225bee9e575132",
     ),
+    (
+        "0017_calendar_series",
+        "215fbaf9063f8dc26be43f9e98ba47f5b1a7f6bed4ee1f06b94706ada063d37f",
+    ),
 ];
 
 type Migrations = Vec<(&'static str, &'static str)>;
@@ -1691,4 +1695,43 @@ async fn rules_from_before_their_origin_was_stored_keep_their_rows_and_have_none
         assert_eq!(rows[0].get::<i64>("updated_at").unwrap(), 2);
         assert_eq!(rows[0].get::<Option<String>>("origin").unwrap(), None);
     }
+}
+
+/// `0017_calendar_series` on a server with series: the rows stay, and every
+/// calendar starts empty.
+#[tokio::test]
+async fn the_calendar_migration_keeps_the_series_and_episodes_it_indexes() {
+    let test = dbtest::open_empty_db().await;
+    let db = test.db();
+    let at = MIGRATIONS
+        .iter()
+        .position(|(version, _)| *version == "0017_calendar_series")
+        .expect("0017_calendar_series is registered");
+    migrate_with(db, &MIGRATIONS[..at]).await.unwrap();
+    for sql in [
+        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'Shows', 'shows', '/s', 1)",
+        "INSERT INTO series (id, library_id, title, sort_title, added_at, updated_at) VALUES ('s1', 'lib', 'Show', 'show', 1, 1)",
+        "INSERT INTO seasons (id, series_id, number, added_at, updated_at) VALUES ('se1', 's1', 1, 1, 1)",
+        "INSERT INTO episodes (id, season_id, series_id, number, title, air_date, added_at, updated_at) VALUES ('e1', 'se1', 's1', 1, 'Dated', '2026-12-20', 1, 1)",
+        "INSERT INTO episodes (id, season_id, series_id, number, title, added_at, updated_at) VALUES ('e2', 'se1', 's1', 2, 'Undated', 1, 1)",
+    ] {
+        exec(db, sql).await;
+    }
+
+    migrate_with(db, MIGRATIONS).await.unwrap();
+
+    let episodes = db
+        .fetch_all("SELECT title, air_date FROM episodes ORDER BY number")
+        .await
+        .unwrap();
+    let dates: Vec<Option<String>> = episodes
+        .iter()
+        .map(|row| row.get("air_date").unwrap())
+        .collect();
+    assert_eq!(dates, [Some("2026-12-20".to_string()), None]);
+    let calendar = db
+        .fetch_all("SELECT user_id, series_id, added_at FROM calendar_series")
+        .await
+        .unwrap();
+    assert!(calendar.is_empty());
 }

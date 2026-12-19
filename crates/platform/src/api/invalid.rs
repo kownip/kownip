@@ -23,6 +23,8 @@ pub enum Expected {
     Integer,
     /// A four-digit year.
     Year,
+    /// A calendar date such as `2026-01-31`.
+    Date,
     /// A duration such as `30s` or `1h`.
     Duration,
     /// An RFC 3339 time such as `2026-01-02T15:04:05Z`.

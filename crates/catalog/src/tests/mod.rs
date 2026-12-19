@@ -11,6 +11,7 @@
 //! that drives the axum router the way `httptest` drove Go's mux.
 
 mod browse;
+mod calendar;
 mod collections;
 mod guess_kind;
 mod import;

@@ -164,7 +164,7 @@ impl Store {
     /// `sort_title` as ORDER BY and cursor comparisons need it. Postgres sorts
     /// text by the locale collation; `COLLATE "C"` gives byte order, as SQLite
     /// has.
-    fn sort_col(&self) -> &'static str {
+    pub(crate) fn sort_col(&self) -> &'static str {
         if self.db.is_postgres() {
             r#"sort_title COLLATE "C""#
         } else {

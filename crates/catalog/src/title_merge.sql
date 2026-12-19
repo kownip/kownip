@@ -115,6 +115,15 @@ UPDATE watch_progress SET owner_id = (SELECT t.keep_id FROM title_merge t
     WHERE EXISTS (SELECT 1 FROM title_merge t
         WHERE t.kind = watch_progress.owner_kind AND t.drop_id = watch_progress.owner_id);
 
+-- Calendars: a user who follows either series follows the kept one, since
+-- the first time they added one. The dropped rows go with their series.
+INSERT INTO calendar_series (user_id, series_id, added_at)
+SELECT c.user_id, t.keep_id, MIN(c.added_at) FROM calendar_series c
+    JOIN title_merge t ON t.kind = 'series' AND t.drop_id = c.series_id
+    WHERE TRUE GROUP BY c.user_id, t.keep_id
+ON CONFLICT (user_id, series_id) DO UPDATE SET added_at = excluded.added_at
+    WHERE excluded.added_at < calendar_series.added_at;
+
 -- Keyed rows: the kept row's wins, then the smallest dropped id's.
 DELETE FROM external_ids WHERE EXISTS (
     SELECT 1 FROM title_merge t JOIN external_ids o

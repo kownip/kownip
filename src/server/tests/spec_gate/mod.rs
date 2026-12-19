@@ -491,8 +491,9 @@ impl Gate {
 
     /// Sends `req`, expects `status`, and checks the answer against the spec.
     /// Before the first request of an operation that has to succeed, each of
-    /// its ids is replaced by an unknown one, which must be a 404, and its JSON
-    /// body by text that is no JSON, which must be a 400.
+    /// its ids is replaced by an unknown one, which must be a 404 (`status`
+    /// when the spec documents no 404, as for an idempotent delete), and its
+    /// JSON body by text that is no JSON, which must be a 400.
     pub(super) async fn send(&self, req: Req, status: u16) -> Answer {
         let answered = self
             .seen
@@ -501,11 +502,17 @@ impl Gate {
             .get(&req.op())
             .is_some_and(|seen| seen.iter().any(|status| *status < 400));
         if status < 400 && !answered {
+            let documented = self.spec.statuses(req.method.as_str(), req.template);
+            let want = if documented.contains(&404) {
+                404
+            } else {
+                status
+            };
             for i in 0..req.params.len() {
                 if req.params[i].0.ends_with("id") {
                     let mut unknown = req.clone();
                     unknown.params[i].1 = UNKNOWN.to_string();
-                    self.exec(&unknown, 404).await;
+                    self.exec(&unknown, want).await;
                 }
             }
             if matches!(req.payload, Payload::Json(_)) {
